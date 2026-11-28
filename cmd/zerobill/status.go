@@ -53,6 +53,7 @@ type statusSnapshot struct {
 	GitHubMinutes   float64                   `json:"github_minutes"`
 	States          map[string]policy.State   `json:"states"`
 	Applied         map[string]policy.Applied `json:"applied,omitempty"`
+	RoutingWarnings []string                  `json:"routing_warnings,omitempty"`
 	HostedOnlyCI    []string                  `json:"hosted_only_ci,omitempty"`
 	UsesCI          bool                      `json:"uses_ci,omitempty"`
 	UsesBot         bool                      `json:"uses_bot,omitempty"`
@@ -96,6 +97,9 @@ func (c *controller) saveStatus(checked time.Time, states map[string]policy.Stat
 	s := c.a.snapshot(checked, c.repos, states)
 	s.DiscoveryFailed = c.discoverErr != "" || len(c.workflowErrors) > 0
 	s.Incomplete = incomplete || s.DiscoveryFailed
+	if c.coverage.State == "complete" {
+		s.RoutingWarnings = c.a.routingWarnings(c.repos)
+	}
 	st, err := apply.LoadState(c.a.appliedPath())
 	if err != nil {
 		return err
@@ -205,6 +209,9 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		}
 		fmt.Fprintln(w)
 	}
+	for _, warning := range s.RoutingWarnings {
+		fmt.Fprintln(w, warning)
+	}
 	if s.DiscoveryFailed {
 		fmt.Fprintln(w, "Workflow discovery was incomplete.")
 	} else if !s.UsesCI && !s.UsesBot {
@@ -286,7 +293,7 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 	}
 	fmt.Fprintf(w, "\nRepositories: %d read %s.\n", len(found.Repos), variables)
 
-	var problems []string
+	problems := a.routingWarnings(found.Repos)
 	for i, f := range found.Fixed {
 		if i == maxFixed {
 			problems = append(problems, fmt.Sprintf("and %d more jobs with a fixed runner", len(found.Fixed)-maxFixed))

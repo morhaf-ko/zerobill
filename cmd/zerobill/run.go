@@ -185,28 +185,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		c.writer.GH = gh.WithContext(writeCtx)
 	}
 	result := collector.Observe(providers)
-	if c.apply && len(result.Errors) == 0 && c.discoverErr == "" {
-		var waitingRepos []string
-		for _, rt := range c.a.routes {
-			if rt.Repository == "" || policy.Decide(rt, result.States).Label == config.WaitingLabel {
-				continue
-			}
-			for _, repo := range c.repos {
-				if c.a.routeApplies(rt, repo) {
-					waitingRepos = append(waitingRepos, repo.Name)
-				}
-			}
-		}
-		if len(waitingRepos) != 0 {
-			runs, err := collector.Waiting(waitingRepos)
-			if err != nil {
-				result.WaitingError = err
-			} else {
-				result.Movable["waiting"] = runs
-			}
-		}
-	}
-	if err := c.step(w, now, result); err != nil {
+	if err := c.step(w, now, result, collector.Waiting); err != nil {
 		return err
 	}
 	if (c.foundAt.IsZero() || now.Sub(c.foundAt) >= rediscover) && ctx.Err() == nil {
@@ -233,13 +212,6 @@ func (c *controller) updateDiscovery(now time.Time, found discover.Result, err e
 		c.coverage.State = "partial"
 	default:
 		c.coverage.State = "complete"
-		for _, rt := range c.a.routes {
-			if rt.Repository != "" && !slices.ContainsFunc(found.Repos, func(repo discover.Repo) bool {
-				return c.a.routeApplies(rt, repo)
-			}) {
-				c.workflowErrors = append(c.workflowErrors, fmt.Sprintf("hosted-only %s has no discovered CI_RUNNER caller", rt.Repository))
-			}
-		}
 	}
 	if c.writer != nil {
 		next := make(map[string]discover.Repo, len(found.Repos))
@@ -268,6 +240,7 @@ type line struct {
 	Repositories int                 `json:"repositories"`
 	Paused       map[string]string   `json:"paused,omitempty"`
 	Errors       map[string]string   `json:"errors,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
 	Alerts       []capacityAlert     `json:"alerts,omitempty"`
 	// Cancelled and Rerun list runs moved off a down runner, as owner/name#id.
 	Cancelled []string          `json:"cancelled,omitempty"`
@@ -304,10 +277,13 @@ type observed struct {
 	OldestQueued string                    `json:"oldest_queued,omitempty"`
 }
 
-func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
+func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) error {
 	l := line{Time: now, Apply: c.apply, Observed: map[string]observed{}, Repositories: len(c.repos), Errors: map[string]string{}}
 	if c.coverage.State != "" {
 		l.Discovery = &c.coverage
+		if c.coverage.State == "complete" {
+			l.Warnings = c.a.routingWarnings(c.repos)
+		}
 	}
 	interval := c.a.cfg.CheckInterval
 	if interval == 0 {
@@ -356,9 +332,6 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 	write := c.apply && readsOK
 	if c.apply && !write {
 		l.Errors["write"] = "skipped: a read failed"
-	}
-	if r.WaitingError != nil {
-		l.Errors["waiting recovery"] = r.WaitingError.Error()
 	}
 	targets := apply.Targets{}
 	stuck := c.stuck(states, r)
@@ -422,6 +395,24 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 			c.state.Routes[rt.Key()] = applied
 		}
 		l.Routes = append(l.Routes, rl)
+	}
+	if write && scanWaiting != nil {
+		var repos []string
+		for _, repo := range c.repos {
+			if targets[repo.Name]["CI_RUNNER"] != "" && slices.ContainsFunc(c.a.routes, func(rt policy.Route) bool {
+				return rt.Repository != "" && c.a.routeApplies(rt, repo)
+			}) {
+				repos = append(repos, repo.Name)
+			}
+		}
+		if len(repos) != 0 {
+			runs, err := scanWaiting(repos)
+			if err != nil {
+				l.Warnings = append(l.Warnings, "waiting recovery: "+err.Error())
+			} else {
+				stuck = append(stuck, runs...)
+			}
+		}
 	}
 	if c.apply {
 		checkpoint := func() error { return apply.SaveState(c.a.appliedPath(), c.state) }
@@ -510,6 +501,18 @@ func (c *controller) replacementEligible(route routeLine, states map[string]poli
 	return false
 }
 
+func (a *app) routingWarnings(repos []discover.Repo) []string {
+	var warnings []string
+	for _, rt := range a.routes {
+		if rt.Repository != "" && !slices.ContainsFunc(repos, func(repo discover.Repo) bool {
+			return a.routeApplies(rt, repo)
+		}) {
+			warnings = append(warnings, fmt.Sprintf("hosted-only %s has no discovered CI_RUNNER caller", rt.Repository))
+		}
+	}
+	return warnings
+}
+
 func reads(r discover.Repo, variable string) bool {
 	for _, v := range r.Vars {
 		if v == variable {
@@ -588,9 +591,9 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 	return states
 }
 
-// stuck returns candidates on a stalled self-hosted pool or the reserved waiting label.
+// stuck returns candidate runs for an unusable self-hosted pool.
 func (c *controller) stuck(states map[string]policy.State, r collect.Result) []collect.Run {
-	runs := append([]collect.Run(nil), r.Movable["waiting"]...)
+	var runs []collect.Run
 	for _, p := range c.a.providers {
 		if p.Kind != policy.SelfHosted {
 			continue

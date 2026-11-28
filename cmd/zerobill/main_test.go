@@ -162,13 +162,15 @@ func testRecoveryJourney(t *testing.T, source string) {
 	defer gh.Close()
 	c.a.gh.BaseURL = gh.URL
 	r := result(policy.State{Registered: true, OldestQueued: 20 * time.Minute})
-	queue := "runner"
+	run := collect.Run{Repo: "acme/app", ID: 1, Attempt: 1, Label: source}
+	var scanWaiting func([]string) ([]collect.Run, error)
 	if source == config.WaitingLabel {
-		queue = "waiting"
 		r.States["runner"] = policy.State{Online: true, Registered: true}
+		scanWaiting = func([]string) ([]collect.Run, error) { return []collect.Run{run}, nil }
+	} else {
+		r.Movable = map[string][]collect.Run{"runner": {run}}
 	}
-	r.Movable = map[string][]collect.Run{queue: {{Repo: "acme/app", ID: 1, Attempt: 1, Label: source}}}
-	l := step(t, c, 0, r)
+	l := stepWithWaiting(t, c, 0, r, scanWaiting)
 	if len(l.Cancelled) != 1 {
 		t.Fatalf("first check: %+v", l)
 	}
@@ -323,8 +325,13 @@ func newTestController(t *testing.T, write bool) (*controller, *variables) {
 
 func step(t *testing.T, c *controller, at time.Duration, r collect.Result) line {
 	t.Helper()
+	return stepWithWaiting(t, c, at, r, nil)
+}
+
+func stepWithWaiting(t *testing.T, c *controller, at time.Duration, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) line {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := c.step(&buf, now.Add(at), r); err != nil {
+	if err := c.step(&buf, now.Add(at), r, scanWaiting); err != nil {
 		t.Fatal(err)
 	}
 	var l line

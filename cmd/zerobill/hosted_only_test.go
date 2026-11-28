@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -46,11 +48,7 @@ func TestHostedOnlyRepositoryRouting(t *testing.T) {
 	}
 
 	r.States["github"] = policy.State{UsedMinutes: 2000}
-	r.WaitingError = errors.New("waiting queue read failed")
-	l = step(t, c, 2*time.Minute, r)
-	if l.Errors["waiting recovery"] == "" || l.Errors["write"] != "" {
-		t.Fatalf("waiting discovery must report errors without blocking capacity writes: %+v", l.Errors)
-	}
+	step(t, c, 2*time.Minute, r)
 	if got := vars.values["acme/app/CI_RUNNER"]; got != config.WaitingLabel {
 		t.Fatalf("scoped CI = %q, want waiting when both quotas are exhausted", got)
 	}
@@ -91,5 +89,23 @@ func TestHostedOnlyRecoveryLeavesForgeRunQueuedAtQuota(t *testing.T) {
 	step(t, c, 0, r)
 	if got := vars.values["acme/app/CI_RUNNER"]; got != config.WaitingLabel {
 		t.Fatalf("scoped recovery route = %q, want waiting", got)
+	}
+}
+
+func TestWaitingScanFollowsCapacityWrites(t *testing.T) {
+	c, vars := newTestController(t, true)
+	c.a.cfg.HostedOnlyRepositories = []string{"app"}
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	r := result(policy.State{Online: true, Registered: true})
+	var output bytes.Buffer
+	err := c.step(&output, now, r, func(repos []string) ([]collect.Run, error) {
+		if len(repos) != 1 || repos[0] != "acme/app" || vars.values["acme/app/CI_RUNNER"] != blacksmithLabel {
+			t.Fatalf("waiting scan ran before scoped reconciliation: %v, %v", repos, vars.values)
+		}
+		return nil, errors.New("waiting queue read failed")
+	})
+	var l line
+	if err != nil || json.Unmarshal(output.Bytes(), &l) != nil || len(l.Warnings) != 1 || len(l.Errors) != 0 {
+		t.Fatalf("waiting scan must warn without blocking writes: %s (%v)", output.String(), err)
 	}
 }
