@@ -134,14 +134,14 @@ startup window.
 
 The exact released code passed the focused conditional pagination, late-job
 discovery and guarded recovery tests again. The production result demonstrates
-minute poll starts and failed routing verification. Task 2.4 remains open
-for a healthy live comparison. No recovery operation was forced in production.
+minute poll starts and failed routing verification. That window left
+task 2.4 unverified. No recovery operation was forced in production.
 
 ### v0.6.3 fix-forward regression
 
 A controller regression replays 40 monthly history requests with
-simulated transport time and production-like cache pressure. On v0.6.2, the cold check times out and
-evicts early pages. The next check redownloads them, hits the deadline
+simulated transport time and production-like cache pressure. On v0.6.2,
+the cold check times out and evicts early pages. The next check redownloads them, hits the deadline
 again and skips writes. With compressed history pages in the same byte
 budget, the next check revalidates the cached prefix, finishes all providers
 and reconciles variables. An incomplete cold check still blocks writes.
@@ -182,13 +182,13 @@ checks with all three providers and 15 managed repositories. Check starts
 were 60 seconds apart, including the longest gap. The window contained
 4,565 HTTP attempts, 4,472 HTTP 304s, 91 HTTP 200s and two HTTP 404s. There
 were zero access-denied or throttled responses and zero transport failures.
-No variables changed, cancellations occurred or reruns were requested.
+The window recorded zero variable changes, cancellations and reruns.
 
 The v0.6.1 production baseline made 4,424 HTTP attempts over 49 healthy
 checks. The v0.6.3 hour made 3.2% more HTTP attempts with 11 more completed
 checks. Attempts per check fell from 90.29 to 76.08 (15.7%). Responses
 other than 304 fell from 90.29 to 1.55 per check (98.3%). Authorized
-HTTP 304s do not consume primary REST quota. Non-304 responses are the
+HTTP 304s are exempt from primary REST charges. Non-304 responses are the
 comparison proxy for potential charges. The independent quota check is
 recorded separately below.
 
@@ -238,8 +238,8 @@ leaves acceptance unverified.
 
 The operator confirmed that normal multi-mission work would be underway.
 The quota sampler did not start because v0.6.2 failed the completed routing
-check gate. Task 2.6 remains open and has no personal CLI sample or pass/fail
-result. The ZeroBill response-header minimum above is a separate observation.
+check gate. That release produced no personal CLI acceptance result. The
+ZeroBill response-header minimum above is a separate observation.
 
 For v0.6.3, the first quota hour ran from 20:53 to 21:53 UTC on 2026-11-28
 under the default first-healthy-check assumption for normal multi-mission
@@ -248,3 +248,20 @@ The hour **failed** with a minimum of 1,486 and 19 samples at or below
 2,500. It started at 1,653, before the bucket reset at 21:11:28 UTC, and
 finished at 4,730. The next sample window began after the bucket had
 replenished on the healthy v0.6.3 deployment.
+
+### Replenished quota window
+
+The second window ran from 21:53:45 to 22:53:45 UTC on 2026-11-28 after the
+bucket had replenished. It used the same personal CLI identity and normal
+multi-mission work assumption. It returned 61 valid samples across
+61 scheduled reads. The minimum remaining quota was 4,476,
+from 4,729 at the start to 4,476
+at the end. The API reported reset times of 22:11:33, 23:11:46, 23:11:49 UTC.
+The window **passed** with 0 samples at or below 2,500.
+
+The second hour began on v0.6.3. The production v0.8.0 pod started at 22:22:49 UTC.
+That release descends from the fix-forward commit and uses the same
+`internal/github` code. After discovery and one cold deadline, all three
+providers returned a healthy check at 22:25:29 UTC. This window measures
+the operator's shared personal bucket across both releases. The v0.6.3
+live request comparison used its own full hour.
