@@ -207,7 +207,10 @@ Hourly workflow discovery runs after routing work, within the interval budget.
 When interrupted, discovery resumes on a subsequent check. Startup waits for
 discovery before making routing changes. Discovery downloads
 new or changed workflow blobs. Retained directory entries and REST validators
-live in memory and are rebuilt after restart. Hosted usage is still read each
+live in memory and are rebuilt after restart. Blacksmith history pages are
+compressed within the existing cache budget. A cold check can reach the
+interval deadline before collecting complete usage. Subsequent checks
+revalidate the history pages that remain cached. Hosted usage is still read each
 check because neither report currently establishes a safe five-minute upper
 bound. A quota error pauses REST attempts until GitHub's retry or reset time,
 and failed required reads leave routing unchanged.

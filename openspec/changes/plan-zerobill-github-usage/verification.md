@@ -137,6 +137,27 @@ discovery and guarded recovery tests again. The production result demonstrates
 minute poll starts and failed routing verification. Task 2.4 remains open
 for a healthy live comparison. No recovery operation was forced in production.
 
+### v0.6.3 fix-forward regression
+
+A controller regression replays 40 monthly history requests with
+simulated transport time and production-like cache pressure. On v0.6.2, the cold check times out and
+evicts early pages. The next check redownloads them, hits the deadline
+again and skips writes. With compressed history pages in the same byte
+budget, the next check revalidates the cached prefix, finishes all providers
+and reconciles variables. An incomplete cold check still blocks writes.
+A separate 100-run REST page measured 1,270,475 JSON bytes and 75,558
+bytes with fast DEFLATE compression.
+
+A two-request CLI diagnostic returned 304 with a weakly equivalent ETag.
+v0.6.2 needed an unconditional GET in a fixture reproducing that response.
+v0.6.3 accepts the weak match for `If-None-Match` and still verifies the
+response URL and cached body. Both fixes preserve pagination, the
+one-minute interval and fresh capacity reads.
+
+The [verified rollback](https://github.com/morhaf-ko/zerobill/pull/32#issuecomment-7243501861)
+restored v0.6.1 and ten healthy completed checks. Use its existing image
+digest as the rollback target for the next promotion.
+
 ### Personal REST core quota
 
 The operator added this acceptance on 2026-11-28 when retiring the dotfiles

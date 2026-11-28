@@ -185,3 +185,31 @@ func TestFullLastInventoryPageFindsNewlyLinkedRepositories(t *testing.T) {
 		t.Fatalf("expanded inventory: %d repositories, %v", len(repos), err)
 	}
 }
+
+func TestConditionalReadAcceptsWeaklyMatchingValidator(t *testing.T) {
+	gh := New("fixture")
+	gh.EnableConditionalReads()
+	calls := 0
+	gh.HTTP.Transport = telemetryTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+		res.Header.Set("ETag", `W/"stable"`)
+		body := `{"workflow_runs":[]}`
+		if r.Header.Get("If-None-Match") == `W/"stable"` {
+			res.StatusCode, body = http.StatusNotModified, ""
+			res.Header.Set("ETag", `"stable"`)
+		}
+		res.Body = io.NopCloser(strings.NewReader(body))
+		return res, nil
+	})
+	path := "/repos/org/repo/actions/runs?status=queued"
+	for range 2 {
+		var body map[string]any
+		if err := gh.ConditionalGet(path, &body); err != nil || body["workflow_runs"] == nil {
+			t.Fatalf("body = %v, err = %v", body, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("weakly matching 304 caused a redundant GET: %d attempts", calls)
+	}
+}

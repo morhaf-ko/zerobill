@@ -236,12 +236,12 @@ func (c *Client) do(method, u string, in, out any, endpoint, root string) (strin
 		finalURL = resp.Request.URL.String()
 	}
 	if resp.StatusCode == http.StatusNotModified && root != "" {
-		if !match || finalURL != cached.finalURL || (etag != "" && etag != cached.etag) {
+		if !match || finalURL != cached.finalURL || (etag != "" && !sameValidator(etag, cached.etag)) {
 			c.pages.remove(c.pages.pages[key])
 			resp.Body.Close()
 			return c.do(method, u, in, out, endpoint, "")
 		}
-		if err := json.Unmarshal(cached.body, out); err != nil {
+		if err := cached.decode(out); err != nil {
 			c.pages.remove(c.pages.pages[key])
 			resp.Body.Close()
 			return c.do(method, u, in, out, endpoint, "")
