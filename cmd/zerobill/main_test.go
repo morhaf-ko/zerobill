@@ -257,12 +257,16 @@ func TestConfiguredReserveRoutesAndHolds(t *testing.T) {
 					states[p.Name] = policy.State{UsedMinutes: want}
 				}
 			}
+			wantProvider := "runner"
+			if rt.Variable == "HOSTED_VM_RUNNER" {
+				wantProvider = "waiting"
+			}
 			d := policy.Decide(rt, states)
-			if d.Provider != "runner" {
-				t.Fatalf("reserve %d: %+v", reserve, d)
+			if d.Provider != wantProvider {
+				t.Fatalf("reserve %d, variable %s: %+v", reserve, rt.Variable, d)
 			}
 			held, ok := policy.Hold(d, policy.Applied{Provider: "blacksmith", Label: blacksmithLabel, Since: now}, rt, states, now)
-			if ok || held.Provider != "runner" {
+			if ok || held.Provider != wantProvider {
 				t.Fatalf("reserve %d held exhausted provider: %+v", reserve, held)
 			}
 		}

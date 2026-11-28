@@ -76,7 +76,7 @@ func TestParseRunsOn(t *testing.T) {
 
 func TestDiscover(t *testing.T) {
 	files := map[string]string{
-		"acme/app":  "jobs:\n  ci:\n    runs-on: ${{ vars.CI_RUNNER }}\n  lint:\n    runs-on: ubuntu-latest\n",
+		"acme/app":  "jobs:\n  ci:\n    runs-on: ${{ vars.CI_RUNNER }}\n  lint:\n    runs-on: ubuntu-latest\n  publish:\n    runs-on: ${{ vars.HOSTED_VM_RUNNER }}\n",
 		"acme/bots": "jobs:\n  ci:\n    runs-on: ${{ github.actor == 'renovate[bot]' && vars.BOT_RUNNER || vars.CI_RUNNER }}\n",
 		"acme/docs": "jobs:\n  build:\n    runs-on: ubuntu-24.04\n",
 	}
@@ -108,7 +108,7 @@ func TestDiscover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ExampleRepo != "acme/app" || got.PrivateRepos != 4 || len(got.Repos) != 2 || got.Repos[0].Name != "acme/app" || !slices.Equal(got.Repos[0].Vars, []string{"CI_RUNNER"}) ||
+	if got.ExampleRepo != "acme/app" || got.PrivateRepos != 4 || len(got.Repos) != 2 || got.Repos[0].Name != "acme/app" || !slices.Equal(got.Repos[0].Vars, []string{"CI_RUNNER", "HOSTED_VM_RUNNER"}) ||
 		!slices.Equal(got.Repos[1].Vars, []string{"BOT_RUNNER", "CI_RUNNER"}) {
 		t.Fatalf("repos %+v", got.Repos)
 	}

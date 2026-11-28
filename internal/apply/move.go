@@ -176,9 +176,6 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 			return nil, fmt.Errorf("job %q depends on %q and GitHub could rerun it", route.Dependent, j.Name)
 		}
 		variable := route.Variable
-		if r.Label == config.WaitingLabel && variable != "CI_RUNNER" {
-			return nil, fmt.Errorf("job %q does not use CI_RUNNER for waiting recovery", j.Name)
-		}
 		label, verified := targets[variable]
 		if variable != "" && !verified {
 			return nil, fmt.Errorf("%w for %s", errUnverifiedRoute, variable)
@@ -311,8 +308,14 @@ func (m Moved) PendingStatus() string {
 
 // Move checkpoints mutation intent before each POST. An uncertain POST is reconciled,
 // never resubmitted; GitHub offers no atomic attempt condition on these endpoints.
-func (w *Writer) Move(st *State, stuck []collect.Run, targets Targets, now time.Time, checkpoint func() error) (Moves, error) {
+func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Targets, now time.Time, checkpoint func() error) (Moves, error) {
 	out := Moves{Recovery: map[string]string{}}
+	replacements := func(run collect.Run) map[string]string {
+		if run.Label == config.WaitingLabel {
+			return waitingTargets[run.Repo]
+		}
+		return targets[run.Repo]
+	}
 	if st.Cancelled == nil {
 		st.Cancelled = map[string]Moved{}
 	}
@@ -500,7 +503,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets Targets, now time.
 			err = fmt.Errorf("saved cancellation has no job and replacement route evidence")
 		}
 		if err == nil {
-			_, err = w.migration(m.Run, run, affected, targets[m.Repo], m.Jobs)
+			_, err = w.migration(m.Run, run, affected, replacements(m.Run), m.Jobs)
 		}
 		if errors.Is(err, errUnverifiedRoute) {
 			out.Recovery[k] = action + " delayed: " + err.Error()
@@ -577,7 +580,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets Targets, now time.
 		if _, ok := st.Rerun[k]; ok {
 			continue
 		}
-		if len(targets[r.Repo]) == 0 {
+		if len(replacements(r)) == 0 {
 			out.Recovery[k] = "cancel skipped: no fresh replacement routes for repository"
 			continue
 		}
@@ -600,7 +603,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets Targets, now time.
 			out.Recovery[k] = "cancel skipped: " + err.Error()
 			continue
 		}
-		plan, err := w.migration(r, run, affected, targets[r.Repo], nil)
+		plan, err := w.migration(r, run, affected, replacements(r), nil)
 		if err != nil {
 			out.Recovery[k] = "cancel skipped: " + err.Error()
 			continue

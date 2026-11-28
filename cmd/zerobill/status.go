@@ -56,6 +56,7 @@ type statusSnapshot struct {
 	RoutingWarnings []string                  `json:"routing_warnings,omitempty"`
 	HostedOnlyCI    []string                  `json:"hosted_only_ci,omitempty"`
 	UsesCI          bool                      `json:"uses_ci,omitempty"`
+	UsesHostedVM    bool                      `json:"uses_hosted_vm,omitempty"`
 	UsesBot         bool                      `json:"uses_bot,omitempty"`
 	DiscoveryFailed bool                      `json:"discovery_failed,omitempty"`
 	Incomplete      bool                      `json:"incomplete,omitempty"`
@@ -81,6 +82,7 @@ func (a *app) snapshot(checked time.Time, repos []discover.Repo, states map[stri
 			}
 		}
 		s.UsesBot = s.UsesBot || reads(repo, "BOT_RUNNER")
+		s.UsesHostedVM = s.UsesHostedVM || reads(repo, discover.HostedVMRunner)
 	}
 	return s
 }
@@ -180,14 +182,15 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		return err
 	}
 	fmt.Fprintln(w)
-	if s.UsesCI || s.UsesBot {
+	if s.UsesCI || s.UsesBot || s.UsesHostedVM {
 		fmt.Fprintln(w, "Routing")
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "VARIABLE\tLAST APPLIED\tRECOMMENDED\tREASON")
 		for _, rt := range routes {
 			if rt.Repository != "" && !slices.Contains(s.HostedOnlyCI, rt.Repository) ||
 				rt.Repository == "" && rt.Variable == "CI_RUNNER" && !s.UsesCI ||
-				rt.Variable == "BOT_RUNNER" && !s.UsesBot {
+				rt.Variable == "BOT_RUNNER" && !s.UsesBot ||
+				rt.Variable == discover.HostedVMRunner && !s.UsesHostedVM {
 				continue
 			}
 			applied := s.Applied[rt.Key()]
@@ -275,7 +278,7 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 		for _, repo := range found.Repos {
 			used = used || a.routeApplies(rt, repo)
 		}
-		if (rt.Variable == "BOT_RUNNER" || rt.Repository != "") && !used {
+		if (rt.Variable != "CI_RUNNER" || rt.Repository != "") && !used {
 			continue
 		}
 		d, _ := policy.Hold(policy.Decide(rt, states), applied[rt.Key()], rt, states, now)
@@ -284,14 +287,13 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	variables := "CI_RUNNER"
-	for _, repo := range found.Repos {
-		if reads(repo, "BOT_RUNNER") {
-			variables = "CI_RUNNER or BOT_RUNNER"
-			break
+	var variables []string
+	for _, variable := range discover.Variables {
+		if slices.ContainsFunc(found.Repos, func(repo discover.Repo) bool { return reads(repo, variable) }) {
+			variables = append(variables, variable)
 		}
 	}
-	fmt.Fprintf(w, "\nRepositories: %d read %s.\n", len(found.Repos), variables)
+	fmt.Fprintf(w, "\nRepositories: %d read %s.\n", len(found.Repos), strings.Join(variables, " or "))
 
 	problems := a.routingWarnings(found.Repos)
 	for i, f := range found.Fixed {
@@ -417,7 +419,7 @@ func renderIncomplete(w io.Writer, a *app, found discover.Result, result collect
 	if found.PrivateRepos == 0 && len(found.Repos) == 0 {
 		fmt.Fprintln(tw, "Private repositories\tnone visible. The owner may have none, or this credential may lack access.")
 	} else if len(found.Repos) == 0 && len(found.Errors) == 0 {
-		fmt.Fprintf(tw, "Private repositories\t%d visible; no workflows use CI_RUNNER or BOT_RUNNER yet.\n", found.PrivateRepos)
+		fmt.Fprintf(tw, "Private repositories\t%d visible; no workflows use CI_RUNNER, BOT_RUNNER or HOSTED_VM_RUNNER yet.\n", found.PrivateRepos)
 	}
 	if err := tw.Flush(); err != nil {
 		return err

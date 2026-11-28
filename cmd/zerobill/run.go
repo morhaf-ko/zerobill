@@ -342,6 +342,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	for _, run := range c.state.Cancelled {
 		recovery[run.Repo] = true
 	}
+	waitingTargets := apply.Targets{}
 	var changes []string
 	for _, rt := range c.a.routes {
 		applied := c.state.Routes[rt.Key()]
@@ -373,6 +374,12 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 				if eligible {
 					targets[repo.Name][rt.Variable] = d.Label
 				}
+				if rt.Repository != "" || rt.Variable == discover.HostedVMRunner {
+					if waitingTargets[repo.Name] == nil {
+						waitingTargets[repo.Name] = map[string]string{}
+					}
+					waitingTargets[repo.Name][rt.Variable] = targets[repo.Name][rt.Variable]
+				}
 				// A partial write still moves jobs, so it starts the hold.
 				took = true
 				if changed {
@@ -399,9 +406,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	if write && scanWaiting != nil {
 		var repos []string
 		for _, repo := range c.repos {
-			if targets[repo.Name]["CI_RUNNER"] != "" && slices.ContainsFunc(c.a.routes, func(rt policy.Route) bool {
-				return rt.Repository != "" && c.a.routeApplies(rt, repo)
-			}) {
+			if waitingTargets[repo.Name]["CI_RUNNER"] != "" || waitingTargets[repo.Name][discover.HostedVMRunner] != "" {
 				repos = append(repos, repo.Name)
 			}
 		}
@@ -416,7 +421,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	}
 	if c.apply {
 		checkpoint := func() error { return apply.SaveState(c.a.appliedPath(), c.state) }
-		moves, err := c.writer.Move(&c.state, stuck, targets, now, checkpoint)
+		moves, err := c.writer.Move(&c.state, stuck, targets, waitingTargets, now, checkpoint)
 		l.Cancelled, l.Forced, l.Rerun, l.Recovery = moves.Cancelled, moves.Forced, moves.Rerun, moves.Recovery
 		if err != nil {
 			l.Errors["move"] = err.Error()

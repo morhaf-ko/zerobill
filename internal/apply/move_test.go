@@ -59,7 +59,7 @@ func newMoveFixture(t *testing.T) *moveFixture {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(f.workflow))})
 				return
-			case "/repos/acme/app/actions/variables/CI_RUNNER":
+			case "/repos/acme/app/actions/variables/CI_RUNNER", "/repos/acme/app/actions/variables/HOSTED_VM_RUNNER":
 				if f.onVariable != nil {
 					f.onVariable()
 				}
@@ -150,7 +150,7 @@ func (f *moveFixture) complete() {
 
 func (f *moveFixture) move(t *testing.T, st *State, at time.Duration, stuck ...collect.Run) Moves {
 	t.Helper()
-	out, err := f.writer.Move(st, stuck, moveTargets, moveTime.Add(at), noop)
+	out, err := f.writer.Move(st, stuck, moveTargets, nil, moveTime.Add(at), noop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestMovePersistsIntentBeforeEveryPostAndSurvivesRestart(t *testing.T) {
 		}
 	}
 	for _, at := range []time.Duration{0, 5 * time.Minute, 6 * time.Minute, 7 * time.Minute} {
-		if _, err := f.writer.Move(&st, []collect.Run{moveRun}, moveTargets, moveTime.Add(at), checkpoint); err != nil {
+		if _, err := f.writer.Move(&st, []collect.Run{moveRun}, moveTargets, nil, moveTime.Add(at), checkpoint); err != nil {
 			t.Fatal(err)
 		}
 		var err error
@@ -387,7 +387,7 @@ func TestMoveCheckpointFailurePreventsMutation(t *testing.T) {
 			if action == "rerun-failed-jobs" {
 				f.complete()
 			}
-			_, err := f.writer.Move(&st, []collect.Run{moveRun}, moveTargets, moveTime.Add(5*time.Minute), func() error { return errors.New("disk full") })
+			_, err := f.writer.Move(&st, []collect.Run{moveRun}, moveTargets, nil, moveTime.Add(5*time.Minute), func() error { return errors.New("disk full") })
 			if err == nil || len(f.posts) != 0 || st.Cancelled[key(moveRun)].Stage != "" {
 				t.Fatalf("%+v %v %v", st, err, f.posts)
 			}
@@ -424,7 +424,7 @@ func TestMoveReadErrorsBecomeAttentionWithoutDroppingRecord(t *testing.T) {
 				f.readError = 502
 			}
 			st := ownedCancellation()
-			_, err := f.writer.Move(&st, nil, moveTargets, moveTime.Add(6*time.Minute), noop)
+			_, err := f.writer.Move(&st, nil, moveTargets, nil, moveTime.Add(6*time.Minute), noop)
 			if err == nil || !st.Cancelled[key(moveRun)].NeedsAttention() || len(f.posts) != 0 {
 				t.Fatalf("%+v %v", st, err)
 			}
@@ -467,7 +467,7 @@ func TestMoveRejectsStaleQueueAndUnusableRoutes(t *testing.T) {
 		t.Run(fmt.Sprint(targets), func(t *testing.T) {
 			f := newMoveFixture(t)
 			st := State{}
-			_, err := f.writer.Move(&st, []collect.Run{moveRun}, targets, moveTime, noop)
+			_, err := f.writer.Move(&st, []collect.Run{moveRun}, targets, nil, moveTime, noop)
 			if err != nil || len(f.posts) != 0 {
 				t.Fatalf("unusable route triggered %v: %v", f.posts, err)
 			}
@@ -480,7 +480,7 @@ func TestMoveDoesNotFollowChangedRouteAfterCancellation(t *testing.T) {
 	f.cancelCompletes = true
 	st := State{}
 	f.move(t, &st, 0, moveRun)
-	_, err := f.writer.Move(&st, nil, Targets{"acme/app": {"CI_RUNNER": "other-hosted"}}, moveTime.Add(time.Minute), noop)
+	_, err := f.writer.Move(&st, nil, Targets{"acme/app": {"CI_RUNNER": "other-hosted"}}, nil, moveTime.Add(time.Minute), noop)
 	if err != nil || !slices.Equal(f.posts, []string{"cancel"}) {
 		t.Fatalf("changed route triggered %v: %v", f.posts, err)
 	}
@@ -555,7 +555,7 @@ func TestMoveLabelConfirmationIsDurableWhilePickupIsUnverified(t *testing.T) {
 	st := ownedCancellation()
 	path := filepath.Join(t.TempDir(), "applied.json")
 	for _, at := range []time.Duration{time.Minute, 2 * time.Minute, 3 * time.Minute, 6 * time.Minute} {
-		got, err := f.writer.Move(&st, nil, moveTargets, moveTime.Add(at), func() error { return SaveState(path, st) })
+		got, err := f.writer.Move(&st, nil, moveTargets, nil, moveTime.Add(at), func() error { return SaveState(path, st) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -601,7 +601,7 @@ func TestMoveLeavesDependentJobsToOperator(t *testing.T) {
 func TestMoveRetriesVerificationAfterTransientRouteFailure(t *testing.T) {
 	f := newMoveFixture(t)
 	st := ownedCancellation()
-	out, err := f.writer.Move(&st, nil, Targets{"acme/app": {"BOT_RUNNER": "hosted-ci"}}, moveTime.Add(9*time.Minute), noop)
+	out, err := f.writer.Move(&st, nil, Targets{"acme/app": {"BOT_RUNNER": "hosted-ci"}}, nil, moveTime.Add(9*time.Minute), noop)
 	k := key(moveRun)
 	if err != nil || len(f.posts) != 0 || st.Cancelled[k].NeedsAttention() || !strings.Contains(out.Recovery[k], "delayed") {
 		t.Fatalf("posts=%v move=%+v state=%+v error=%v", f.posts, out, st, err)
@@ -655,5 +655,24 @@ func TestMoveEscalatesDefinitiveWorkflowReadFailure(t *testing.T) {
 				t.Fatalf("posts=%v state=%+v", f.posts, m)
 			}
 		})
+	}
+}
+
+func TestMoveHostedVMJobFromWaiting(t *testing.T) {
+	f := newMoveFixture(t)
+	f.workflow = strings.ReplaceAll(f.workflow, "CI_RUNNER", "HOSTED_VM_RUNNER")
+	f.cancelCompletes = true
+	run := moveRun
+	run.Label = "zerobill-wait"
+	f.jobs[1][0].Labels = []string{run.Label}
+	targets := Targets{run.Repo: {"CI_RUNNER": "home-ci", "HOSTED_VM_RUNNER": "hosted-ci"}}
+	st := State{}
+	for _, at := range []time.Duration{0, time.Minute} {
+		if _, err := f.writer.Move(&st, []collect.Run{run}, targets, Targets{run.Repo: {"HOSTED_VM_RUNNER": "hosted-ci"}}, moveTime.Add(at), noop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(f.posts, []string{"cancel", "rerun-failed-jobs"}) {
+		t.Fatalf("waiting recovery requests = %v", f.posts)
 	}
 }

@@ -57,6 +57,52 @@ func TestHostedOnlyRepositoryRouting(t *testing.T) {
 	}
 }
 
+func TestHostedVMJobRouting(t *testing.T) {
+	c, vars := newTestController(t, true)
+	t.Setenv("ZEROBILL_OWNER", "acme")
+	t.Setenv("ZEROBILL_SELF_HOSTED_LABEL", "home-ci")
+	t.Setenv("ZEROBILL_BLACKSMITH", "true")
+	cfg, _, err := config.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.a.cfg = cfg
+	c.a.providers, c.a.routes = build(cfg, 2000)
+	c.repos[0].Vars = append(c.repos[0].Vars, "HOSTED_VM_RUNNER")
+
+	r := result(policy.State{Online: true, Registered: true})
+	r.States["github"] = policy.State{UsedMinutes: 2000}
+	l := step(t, c, 0, r)
+	if got := vars.values["acme/app/HOSTED_VM_RUNNER"]; got != blacksmithLabel {
+		t.Fatalf("hosted VM route = %q, want Blacksmith (routes %+v)", got, l.Routes)
+	}
+	if got := vars.values["acme/app/CI_RUNNER"]; got != "home-ci" {
+		t.Fatalf("same repository CI = %q, want Forge", got)
+	}
+	if got := vars.values["acme/bots/HOSTED_VM_RUNNER"]; got != "" {
+		t.Fatalf("repository without a caller received %q", got)
+	}
+
+	r.States["blacksmith"] = policy.State{UsedMinutes: 3000}
+	r.States["github"] = policy.State{}
+	step(t, c, time.Minute, r)
+	if got := vars.values["acme/app/HOSTED_VM_RUNNER"]; got != githubLabel {
+		t.Fatalf("hosted VM route = %q, want GitHub while it has capacity", got)
+	}
+
+	r.States["github"] = policy.State{UsedMinutes: 2000}
+	step(t, c, 2*time.Minute, r)
+	if got := vars.values["acme/app/HOSTED_VM_RUNNER"]; got != config.WaitingLabel {
+		t.Fatalf("hosted VM route = %q, want waiting when both quotas are exhausted", got)
+	}
+	if got := vars.values["acme/app/CI_RUNNER"]; got != "home-ci" {
+		t.Fatalf("same repository CI = %q, want Forge", got)
+	}
+	if got := vars.values["acme/bots/HOSTED_VM_RUNNER"]; got != "" {
+		t.Fatalf("repository without a caller received %q", got)
+	}
+}
+
 func TestHostedOnlyRecoveryLeavesForgeRunQueuedAtQuota(t *testing.T) {
 	c, vars := newTestController(t, true)
 	t.Setenv("ZEROBILL_OWNER", "acme")
