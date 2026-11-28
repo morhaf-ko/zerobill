@@ -158,6 +158,67 @@ The [verified rollback](https://github.com/morhaf-ko/zerobill/pull/32#issuecomme
 restored v0.6.1 and ten healthy completed checks. Use its existing image
 digest as the rollback target for the next promotion.
 
+### v0.6.3 production rollout
+
+The operator merged [platform PR #594](https://github.com/morhaf-labs/vps-infra-v2/pull/594)
+at reviewed head `969f989` and merge commit `19df79a`. Platform main
+advanced before that workflow applied. The
+[owning main-push apply](https://github.com/morhaf-labs/vps-infra-v2/actions/runs/46187869513)
+passed at `37d396f` with the approved pin.
+
+The production pod started at 20:49:43 UTC on 2026-11-28. Kubernetes reported
+one ready replica, zero restarts and the expected running image digest
+`sha256:02d6edf795f79439182e34f1f25c27886231a2d0d2123114a626a8cc54dba28a`.
+The initial check discovered repositories. The next cold check hit the
+interval deadline and skipped writes. Its successor finished at 20:52:24 UTC,
+observed all three providers across 15 repositories and reported zero errors.
+The next three checks also completed without errors. The startup inspection
+recorded 150 history responses with HTTP 304.
+
+### Live request comparison
+
+From 20:53 to 21:53 UTC on 2026-11-28, v0.6.3 completed 60 healthy apply
+checks with all three providers and 15 managed repositories. Check starts
+were 60 seconds apart, including the longest gap. The window contained
+4,565 HTTP attempts, 4,472 HTTP 304s, 91 HTTP 200s and two HTTP 404s. There
+were zero access-denied or throttled responses and zero transport failures.
+No variables changed, cancellations occurred or reruns were requested.
+
+The v0.6.1 production baseline made 4,424 HTTP attempts over 49 healthy
+checks. The v0.6.3 hour made 3.2% more HTTP attempts with 11 more completed
+checks. Attempts per check fell from 90.29 to 76.08 (15.7%). Responses
+other than 304 fell from 90.29 to 1.55 per check (98.3%). Authorized
+HTTP 304s do not consume primary REST quota. Non-304 responses are the
+comparison proxy for potential charges. The independent quota check is
+recorded separately below.
+
+The live traffic included 900 queued and 900 in-progress list reads, which
+is 15 of each per check. Monthly-history response headers fell from a
+2,097 ms p95 to 453 ms. The exact released code passed conditional
+pagination and the end-to-end failover and guarded recovery fixtures.
+The production window exercised regular polling and conditional revalidation.
+Recovery mutations were exercised in the fixtures.
+
+| Endpoint class | v0.6.1 attempts | v0.6.3 attempts | v0.6.3 304 | v0.6.3 other responses | p95 headers before / after (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `billing_usage` | 49 | 60 | 0 | 60 | 643 / 596 |
+| `jobs_all` | 13 | 10 | 5 | 5 | 468 / 344 |
+| `jobs_latest` | 4 | 7 | 4 | 3 | 428 / 373 |
+| `org_runners` | 49 | 60 | 57 | 3 | 639 / 523 |
+| `repo_inventory` | 50 | 60 | 55 | 5 | 566 / 640 |
+| `run` | 1 | 0 | 0 | 0 | 299 / — |
+| `runs_created` | 1,985 | 2,400 | 2,388 | 12 | 2097 / 453 |
+| `runs_in_progress` | 735 | 900 | 897 | 3 | 331 / 313 |
+| `runs_queued` | 735 | 900 | 900 | 0 | 319 / 310 |
+| `variable` | 735 | 150 | 150 | 0 | 315 / 309 |
+| `workflow_directory` | 18 | 18 | 16 | 2 | — / 305 |
+| `workflow_file` | 50 | 0 | 0 | 0 | 333 / — |
+| **Total** | **4,424** | **4,565** | **4,472** | **93** | |
+
+The workflow-directory p95 baseline has separate 200 and 404 figures in
+[task 2.1](tasks.md#21-production-request-measurements). A combined baseline
+percentile cannot be derived from those aggregates.
+
 ### Personal REST core quota
 
 The operator added this acceptance on 2026-11-28 when retiring the dotfiles
@@ -179,3 +240,11 @@ The operator confirmed that normal multi-mission work would be underway.
 The quota sampler did not start because v0.6.2 failed the completed routing
 check gate. Task 2.6 remains open and has no personal CLI sample or pass/fail
 result. The ZeroBill response-header minimum above is a separate observation.
+
+For v0.6.3, the first quota hour ran from 20:53 to 21:53 UTC on 2026-11-28
+under the default first-healthy-check assumption for normal multi-mission
+work. All 61 samples reported the 5,000-request personal REST core limit.
+The hour **failed** with a minimum of 1,486 and 19 samples at or below
+2,500. It started at 1,653, before the bucket reset at 21:11:28 UTC, and
+finished at 4,730. The next sample window began after the bucket had
+replenished on the healthy v0.6.3 deployment.
