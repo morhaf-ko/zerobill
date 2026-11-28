@@ -76,11 +76,66 @@ remove the required runner checks, so there is no event pilot in this change.
 
 ## Production acceptance
 
-Use the v0.6 telemetry release for the baseline. Compare quiet and busy windows
-with the reduced-volume release at comparable completed checks. Inspect
+Use the v0.6.1 telemetry release for the quiet baseline. The operator waived
+the busy baseline on 2026-11-28. Compare the reduced-volume release at
+comparable completed checks. Inspect
 per-endpoint status counts, latency, health, routing/recovery logs and the
 operator's independently measured shared quota. Apply and rollback through
 the platform's existing version declaration with its tag and digest.
+
+### v0.6.2 production rollout
+
+The operator merged [platform PR #590](https://github.com/morhaf-labs/vps-infra-v2/pull/590)
+at `8833727ef5bf74867ce9e6d2b4aa1cf317a06601`. Its
+[main-push apply](https://github.com/morhaf-labs/vps-infra-v2/actions/runs/46164659308)
+passed. The pod started at 16:23:27 UTC on 2026-11-28 and reported a ready
+replica on the expected immutable image. Its running image ID matched
+`sha256:3bf4f70c86a063a2b82cf8b3b4121fb85a7338d2036ccddf189c81d24ff3e24d`.
+The initial inspection showed zero restarts and readiness at `/healthz`.
+
+
+### Post-apply routing and request comparison
+
+The read-only rollout inspection found **zero healthy checks** in the
+16:23:27–16:33:49 UTC startup window. The first check waited for discovery.
+After discovery found the 15 managed repositories, all nine checks hit the
+one-minute deadline while reading Blacksmith monthly history. The elapsed
+deadline prevented the billing request and the service skipped routing writes.
+Check starts remained 60 seconds apart. No routing changes, cancellations or
+reruns occurred in the window.
+
+| Endpoint class | v0.6.1 quiet-hour attempts | v0.6.2 startup attempts | v0.6.2 304 | v0.6.2 no HTTP response |
+| --- | ---: | ---: | ---: | ---: |
+| `login` | 0 | 1 | 0 | 0 |
+| `owner_type` | 0 | 1 | 0 | 0 |
+| `org_plan` | 0 | 1 | 0 | 0 |
+| `org_runners` | 49 | 15 | 5 | 0 |
+| `runs_queued` | 735 | 195 | 60 | 0 |
+| `runs_in_progress` | 735 | 195 | 60 | 0 |
+| `jobs_latest` | 4 | 1 | 0 | 0 |
+| `repo_inventory` | 50 | 14 | 4 | 0 |
+| `runs_created` | 1,985 | 262 | 0 | 9 |
+| `jobs_all` | 13 | 2 | 0 | 0 |
+| `billing_usage` | 49 | 0 | 0 | 0 |
+| `workflow_directory` | 18 | 18 | 0 | 0 |
+| `workflow_file` | 50 | 50 | 0 | 0 |
+| `variable` | 735 | 0 | 0 | 0 |
+| `run` | 1 | 0 | 0 | 0 |
+| **Total** | **4,424** | **755** | **129** | **9** |
+
+The v0.6.2 startup window had 617 HTTP responses other than 304, including
+two 404s and zero 403s or 429s. All 253 successful `runs_created` responses
+advertised an ETag. That endpoint returned zero 304s and reached a p95
+response-header latency of 2,144 ms. The 129 HTTP 304s show that live
+conditional requests reached GitHub. They do not establish a comparable
+hourly reduction because v0.6.2 completed no healthy checks. The minimum
+shared core quota reported in ZeroBill response headers was 3,346 in the
+startup window.
+
+The exact released code passed the focused conditional pagination, late-job
+discovery and guarded recovery tests again. The production result demonstrates
+minute poll starts and failed routing verification. Task 2.4 remains open
+for a healthy live comparison. No recovery operation was forced in production.
 
 ### Personal REST core quota
 
@@ -99,4 +154,7 @@ pass or fail result here and in the polling PR evidence. A window passes
 when every sample is strictly above 2,500 remaining. A missing sample
 leaves acceptance unverified.
 
-Result pending the reduced-volume production rollout.
+The operator confirmed that normal multi-mission work would be underway.
+The quota sampler did not start because v0.6.2 failed the completed routing
+check gate. Task 2.6 remains open and has no personal CLI sample or pass/fail
+result. The ZeroBill response-header minimum above is a separate observation.
