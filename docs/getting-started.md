@@ -76,7 +76,9 @@ jobs, remain outside routing.
 
 Run `zerobill status --refresh` again. Once setup and reads succeed, it reports the connected
 repository and a recommended label. Use only `CI_RUNNER` for the default policy;
-`BOT_RUNNER` is an optional hosted-first policy for a separate use case.
+`BOT_RUNNER` is an optional hosted-first policy. Use `HOSTED_VM_RUNNER` for
+[jobs that require hosted VMs](reference.md#routing). Merge a secret-free
+caller first and wait for ZeroBill to assign its variable before dispatching it.
 
 ## 3. Preview, then enable one controller
 
@@ -99,8 +101,8 @@ zerobill run --apply
 ```
 
 Before applying, review the scope: the controller discovers every visible private
-repository under the configured owner whose workflows read `CI_RUNNER` or
-`BOT_RUNNER`. The test workflow does not limit it to one repository.
+repository under the configured owner whose workflows read `CI_RUNNER`,
+`BOT_RUNNER`, or `HOSTED_VM_RUNNER`. The test workflow does not limit it to one repository.
 
 A completed check should have `apply` true and no `errors`. The `written` arrays
 name repositories whose variables changed; an empty array means they already

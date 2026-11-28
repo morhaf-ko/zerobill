@@ -257,12 +257,16 @@ func TestConfiguredReserveRoutesAndHolds(t *testing.T) {
 					states[p.Name] = policy.State{UsedMinutes: want}
 				}
 			}
+			wantProvider := "runner"
+			if rt.Variable == "HOSTED_VM_RUNNER" {
+				wantProvider = "waiting"
+			}
 			d := policy.Decide(rt, states)
-			if d.Provider != "runner" {
-				t.Fatalf("reserve %d: %+v", reserve, d)
+			if d.Provider != wantProvider {
+				t.Fatalf("reserve %d, variable %s: %+v", reserve, rt.Variable, d)
 			}
 			held, ok := policy.Hold(d, policy.Applied{Provider: "blacksmith", Label: blacksmithLabel, Since: now}, rt, states, now)
-			if ok || held.Provider != "runner" {
+			if ok || held.Provider != wantProvider {
 				t.Fatalf("reserve %d held exhausted provider: %+v", reserve, held)
 			}
 		}
@@ -841,5 +845,26 @@ func TestInterruptedDiscoveryPreventsApply(t *testing.T) {
 	l := step(t, c, 0, result(policy.State{Registered: true, Online: true}))
 	if l.Errors["discover"] == "" || l.Errors["write"] == "" || len(vars.values) != 0 {
 		t.Fatalf("discovery failure did not block apply: %+v, %v", l, vars.values)
+	}
+}
+
+func TestLocalStatusRecognizesHostedVMOnlyWorkflows(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Owner = "acme"
+	a := &app{cfg: &cfg, stateDir: t.TempDir()}
+	a.providers, _ = build(&cfg, 2000)
+	now := time.Now().UTC()
+	repos := []discover.Repo{{Vars: []string{discover.HostedVMRunner}}}
+	snapshot := a.snapshot(now, repos, map[string]policy.State{"github": {}})
+	if err := saveStatus(a.statusPath(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := localStatus(&out, a, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, discover.HostedVMRunner) ||
+		strings.Contains(got, "No connected workflows") || strings.Contains(got, "status --refresh") {
+		t.Fatalf("unexpected status:\n%s", got)
 	}
 }

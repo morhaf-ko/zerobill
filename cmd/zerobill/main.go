@@ -221,6 +221,7 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 	routes := []policy.Route{
 		{Variable: "CI_RUNNER", Providers: ci, Fallback: fallback},
 		{Variable: "BOT_RUNNER", Providers: hosted, Fallback: fallback},
+		{Variable: discover.HostedVMRunner, Providers: hosted, Fallback: waiting},
 	}
 	for _, name := range cfg.HostedOnlyRepositories {
 		routes = append(routes, policy.Route{

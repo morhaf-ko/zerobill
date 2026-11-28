@@ -5,7 +5,7 @@ Report vulnerabilities through [GitHub private vulnerability reporting](https://
 zerobill uses `GITHUB_TOKEN`, then `GH_TOKEN`, then your stored GitHub CLI login.
 Environment tokens override the stored login. `zerobill status --refresh` shows
 the selected source and account.
-No Blacksmith API key is used. With `run --apply` it writes the `CI_RUNNER` and `BOT_RUNNER` repository variables and cancels and reruns workflow runs.
+No Blacksmith API key is used. With `run --apply` it writes the `CI_RUNNER`, `BOT_RUNNER`, and `HOSTED_VM_RUNNER` repository variables and cancels and reruns workflow runs.
 
 Applied recovery can force-cancel an owned cancellation after five minutes only
 when the same attempt has no executed jobs. GitHub's run-level cancellation API

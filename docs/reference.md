@@ -67,9 +67,10 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 
 | Rule | Value |
 | --- | --- |
-| Repositories | Private repositories whose workflows read `vars.CI_RUNNER` or `vars.BOT_RUNNER`, rescanned hourly |
+| Repositories | Private repositories whose workflows read `vars.CI_RUNNER`, `vars.BOT_RUNNER`, or `vars.HOSTED_VM_RUNNER`, rescanned hourly |
 | `CI_RUNNER` | Usable self-hosted capacity first, otherwise the less-used hosted allowance |
 | `BOT_RUNNER` | Optional hosted-first policy, sharing available hosted allowances |
+| `HOSTED_VM_RUNNER` | Optional hosted-only policy for jobs that require VMs |
 | Free minutes | GitHub: 2,000 on Free, 3,000 on Pro and Team, read from your plan. Blacksmith: 3,000. |
 | Reserve | Stop selecting a free tier at its configured limit: allowance × (100 − the provider’s reserve percentage) / 100 |
 | Sharing | Among usable free tiers, the one with the smallest share used, so all last the month |
@@ -136,11 +137,13 @@ Most users should use only `CI_RUNNER`. When hosted capacity is exhausted, both
 variables fall back to the configured self-hosted label, even if it is unavailable
 or paused, or to `zerobill-wait` without self-hosting. An unmatched label queues jobs
 until GitHub's queue timeout; changing a variable does not move already-queued jobs.
-For `hosted_only_repositories`, every job reading `CI_RUNNER` uses the repository's
-hosted-only route. ZeroBill selects GitHub-hosted Ubuntu or, if enabled, Blacksmith
-from their observed included capacity. The only fallback is `zerobill-wait`. A
-waiting job can recover onto a verified hosted label when capacity returns and the
-run meets the conditions below. Other waiting jobs stay queued. Exhaustion
+Use `runs-on: ${{ vars.HOSTED_VM_RUNNER }}` for individual jobs that must run on
+hosted VMs. Keep other jobs on their existing variable. ZeroBill selects
+GitHub-hosted Ubuntu or, if enabled, Blacksmith from their observed included
+capacity. The only fallback is `zerobill-wait`. The optional
+`hosted_only_repositories` policy uses the same provider rules for a whole
+repository's `CI_RUNNER`. A waiting job on either hosted-only route can recover
+when capacity returns and the run meets the conditions below. Exhaustion
 protects subsequent routing decisions and does not pause existing executions.
 
 The free-capacity and outage limits are explained in the
@@ -148,7 +151,7 @@ The free-capacity and outage limits are explained in the
 
 ## What `run --apply` does
 
-Each interval it sets `CI_RUNNER` and `BOT_RUNNER` in the repositories that read them,
+Each interval it sets each supported routing variable in the repositories that read it,
 writing differing values. A failed provider, pause, or complete discovery read
 blocks variable writes for that check. A partial workflow scan omits repositories
 it could not inspect. A failed variable operation is reported for that repository
@@ -159,7 +162,7 @@ fresh queued or in-progress run, an unassigned, unstarted job with only the
 stalled label, and an eligible hosted replacement confirmed in that job's repository
 variable. It reads the workflow at the original commit for `push` and
 `workflow_dispatch` and matches the jobs by their static names. Use a single
-`${{ vars.CI_RUNNER }}` or `${{ vars.BOT_RUNNER }}` label. Fixed labels, group or
+`${{ vars.CI_RUNNER }}`, `${{ vars.BOT_RUNNER }}`, or `${{ vars.HOSTED_VM_RUNNER }}` label. Fixed labels, group or
 multi-label declarations, conditional expressions, matrix and reusable workflows,
 and other events can leave recovery for the operator. Routing variables are still
 updated according to the normal policy.
