@@ -139,8 +139,8 @@ for a healthy live comparison. No recovery operation was forced in production.
 
 ### v0.6.3 fix-forward regression
 
-A scaled-latency controller test uses 40 monthly history requests and
-production-like cache pressure. On v0.6.2, the cold check times out and
+A controller regression replays 40 monthly history requests with
+simulated transport time and production-like cache pressure. On v0.6.2, the cold check times out and
 evicts early pages. The next check redownloads them, hits the deadline
 again and skips writes. With compressed history pages in the same byte
 budget, the next check revalidates the cached prefix, finishes all providers

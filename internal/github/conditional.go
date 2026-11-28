@@ -36,6 +36,14 @@ func (p cachedPage) decode(out any) error {
 	}
 	reader := flate.NewReader(bytes.NewReader(p.body))
 	defer reader.Close()
+	if raw, ok := out.(*json.RawMessage); ok && raw != nil {
+		// Cached pages were validated as JSON before compression.
+		body, err := io.ReadAll(reader)
+		if err == nil {
+			*raw = body
+		}
+		return err
+	}
 	return json.NewDecoder(reader).Decode(out)
 }
 
@@ -102,6 +110,7 @@ func (c *pageCache) compressHistory(page *cachedPage) {
 	}
 	_, err := c.historyEncoder.Write(page.body)
 	closeErr := c.historyEncoder.Close()
+	// Release the per-page buffer while keeping the encoder's workspace.
 	c.historyEncoder.Reset(io.Discard)
 	if err == nil && closeErr == nil && buffer.Len() < len(page.body) {
 		page.body = bytes.Clone(buffer.Bytes())

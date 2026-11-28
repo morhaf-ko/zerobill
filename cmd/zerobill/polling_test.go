@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -270,9 +271,10 @@ func TestPollingFailsOverAndVerifiesReplacement(t *testing.T) {
 
 func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 	const repositories = 40
-	const interval = 2 * time.Second
+	const interval = time.Minute
 	start := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
 	at := start
+	var elapsed time.Duration
 	var inventory []map[string]any
 	var managed []discover.Repo
 	for i := range repositories {
@@ -293,6 +295,7 @@ func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 	gh.HTTP.Transport = pollingTransport(func(r *http.Request) (*http.Response, error) {
 		res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
 		var body string
+		latency := 270 * time.Millisecond
 		switch {
 		case r.URL.Path == "/orgs/org/repos":
 			body = string(repoBody)
@@ -303,17 +306,10 @@ func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 		case r.URL.Query().Has("created"):
 			res.Header.Set("ETag", `"history"`)
 			body = historyBody
-			latency := 70 * time.Millisecond
+			latency = 1700 * time.Millisecond
 			if r.Header.Get("If-None-Match") == `"history"` {
-				latency = 5 * time.Millisecond
+				latency = 570 * time.Millisecond
 				res.StatusCode, body = http.StatusNotModified, ""
-			}
-			timer := time.NewTimer(latency)
-			defer timer.Stop()
-			select {
-			case <-r.Context().Done():
-				return nil, r.Context().Err()
-			case <-timer.C:
 			}
 		case strings.HasSuffix(r.URL.Path, "/actions/runs"):
 			body = `{"workflow_runs":[]}`
@@ -321,6 +317,10 @@ func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 			body = `{"value":"home"}`
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+		}
+		elapsed += latency
+		if elapsed >= interval {
+			return nil, context.DeadlineExceeded
 		}
 		res.Body = io.NopCloser(strings.NewReader(body))
 		return res, nil
@@ -336,6 +336,7 @@ func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 	c.repos, c.foundAt = managed, start
 	check := func() line {
 		t.Helper()
+		elapsed = 0
 		var output strings.Builder
 		if err := c.check(&output, at); err != nil {
 			t.Fatal(err)
@@ -347,7 +348,7 @@ func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
 		return result
 	}
 	cold := check()
-	if cold.Errors["blacksmith"] == "" || cold.Routes[0].Written != nil {
+	if !strings.Contains(cold.Errors["blacksmith"], context.DeadlineExceeded.Error()) || cold.Routes[0].Written != nil {
 		t.Fatalf("incomplete cold history authorized a route: %+v", cold)
 	}
 	at = at.Add(interval)

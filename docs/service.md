@@ -210,7 +210,7 @@ new or changed workflow blobs. Retained directory entries and REST validators
 live in memory and are rebuilt after restart. Blacksmith history pages are
 compressed within the existing cache budget. A cold check can reach the
 interval deadline before collecting complete usage. Subsequent checks
-revalidate the history pages already read. Hosted usage is still read each
+revalidate the history pages that remain cached. Hosted usage is still read each
 check because neither report currently establishes a safe five-minute upper
 bound. A quota error pauses REST attempts until GitHub's retry or reset time,
 and failed required reads leave routing unchanged.
