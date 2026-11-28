@@ -102,7 +102,16 @@ func TestRecoveryAlertRetriesFailedDeliveryAndSurvivesRestart(t *testing.T) {
 }
 
 func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) {
+	t.Run("stalled self-hosted", func(t *testing.T) { testRecoveryJourney(t, "home-ci") })
+	t.Run("scoped waiting", func(t *testing.T) { testRecoveryJourney(t, config.WaitingLabel) })
+}
+
+func testRecoveryJourney(t *testing.T, source string) {
 	c, vars := newTestController(t, true)
+	if source == config.WaitingLabel {
+		c.a.cfg.HostedOnlyRepositories = []string{"app"}
+		c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	}
 	c.repos = c.repos[:1]
 	attempt, status, conclusion := 1, "queued", ""
 	var posts []string
@@ -139,7 +148,7 @@ func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) 
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/jobs") {
-			label := "home-ci"
+			label := source
 			if attempt == 2 {
 				label = blacksmithLabel
 			}
@@ -153,8 +162,15 @@ func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) 
 	defer gh.Close()
 	c.a.gh.BaseURL = gh.URL
 	r := result(policy.State{Registered: true, OldestQueued: 20 * time.Minute})
-	r.Movable = map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"}}}
-	l := step(t, c, 0, r)
+	run := collect.Run{Repo: "acme/app", ID: 1, Attempt: 1, Label: source}
+	var scanWaiting func([]string) ([]collect.Run, error)
+	if source == config.WaitingLabel {
+		r.States["runner"] = policy.State{Online: true, Registered: true}
+		scanWaiting = func([]string) ([]collect.Run, error) { return []collect.Run{run}, nil }
+	} else {
+		r.Movable = map[string][]collect.Run{"runner": {run}}
+	}
+	l := stepWithWaiting(t, c, 0, r, scanWaiting)
 	if len(l.Cancelled) != 1 {
 		t.Fatalf("first check: %+v", l)
 	}
@@ -309,8 +325,13 @@ func newTestController(t *testing.T, write bool) (*controller, *variables) {
 
 func step(t *testing.T, c *controller, at time.Duration, r collect.Result) line {
 	t.Helper()
+	return stepWithWaiting(t, c, at, r, nil)
+}
+
+func stepWithWaiting(t *testing.T, c *controller, at time.Duration, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) line {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := c.step(&buf, now.Add(at), r); err != nil {
+	if err := c.step(&buf, now.Add(at), r, scanWaiting); err != nil {
 		t.Fatal(err)
 	}
 	var l line

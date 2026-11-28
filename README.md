@@ -170,7 +170,7 @@ ranges and environment settings. Upgrading from v0.3.5 or earlier requires renam
    allowance consumed. By default, a 5% reserve leaves 1,900 of 2,000 GitHub
    minutes usable, and a 0% reserve leaves all 3,000 Blacksmith minutes usable.
 3. Stop selecting a tier at its reserve. When no hosted capacity remains, jobs wait
-   on the self-hosted label or on reserved label `zerobill-wait` without self-hosting.
+   on the self-hosted label or on reserved label `zerobill-wait` when no self-hosted route applies. [Hosted-only repositories](docs/reference.md#routing) always use that reserved label when their included hosted capacity is exhausted.
 
 Returning self-hosted capacity bypasses the 15-minute hold between hosted choices.
 An empty matching pool is initially assumed to create runners on demand: selecting

@@ -176,6 +176,9 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 			return nil, fmt.Errorf("job %q depends on %q and GitHub could rerun it", route.Dependent, j.Name)
 		}
 		variable := route.Variable
+		if r.Label == config.WaitingLabel && variable != "CI_RUNNER" {
+			return nil, fmt.Errorf("job %q does not use CI_RUNNER for waiting recovery", j.Name)
+		}
 		label, verified := targets[variable]
 		if variable != "" && !verified {
 			return nil, fmt.Errorf("%w for %s", errUnverifiedRoute, variable)
