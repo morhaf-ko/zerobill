@@ -7,6 +7,9 @@ owner: your-org
 # Enable only after installing the Blacksmith GitHub App.
 # blacksmith: false
 
+# Private repositories under owner whose CI_RUNNER may use only hosted VMs.
+# hosted_only_repositories: [example-app]
+
 # Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.
 # github_reserve_percent: 5
 

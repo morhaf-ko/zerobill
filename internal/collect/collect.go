@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/morhaf-ko/zerobill/internal/config"
 	"github.com/morhaf-ko/zerobill/internal/github"
 	"github.com/morhaf-ko/zerobill/internal/policy"
 )
@@ -43,7 +44,7 @@ type Result struct {
 	Errors        map[string]string
 	AccessProblem bool
 	RateLimited   bool
-	// Movable lists, per self-hosted provider, runs with a job queued on its label
+	// Movable lists, per runner or waiting route, runs with a job queued on its label
 	// that can be cancelled and rerun without stopping a started job.
 	Movable map[string][]Run
 	Queues  map[string]QueueDiagnostics
@@ -206,9 +207,25 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 		diagnostic.Pool = "no matching runner registered"
 	}
 
+	oldest, movable, err := c.queued(c.Repositories, label, timeout, inventory, diagnostic.Causes)
+	if err != nil {
+		return policy.State{}, nil, QueueDiagnostics{}, err
+	}
+	s.OldestQueued = oldest
+	return s, movable, diagnostic, nil
+}
+
+// Waiting finds unstarted jobs on the reserved label in the requested repositories.
+func (c *Collector) Waiting(repos []string) ([]Run, error) {
+	_, runs, err := c.queued(repos, config.WaitingLabel, policy.MaxQueueWait, nil, map[string]int{})
+	return runs, err
+}
+
+func (c *Collector) queued(repos []string, label string, timeout time.Duration, inventory map[string][]runner, causes map[string]int) (time.Duration, []Run, error) {
 	var movable []Run
+	var oldest time.Duration
 	now := c.now()
-	for _, repo := range c.Repositories {
+	for _, repo := range repos {
 		runners := inventory[repo]
 		if c.Org {
 			runners = inventory[url.PathEscape(c.Owner)]
@@ -217,7 +234,7 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 		for _, status := range []string{"queued", "in_progress"} {
 			runs, err := c.runs("/repos/" + repo + "/actions/runs?status=" + status + "&per_page=100")
 			if err != nil {
-				return policy.State{}, nil, QueueDiagnostics{}, err
+				return 0, nil, err
 			}
 			for _, run := range runs {
 				if seen[run.ID] {
@@ -225,37 +242,37 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 				}
 				seen[run.ID] = true
 				if run.Status != "queued" && run.Status != "in_progress" {
-					diagnostic.Causes["run left runner-queue view; GitHub approvals, concurrency or other state possible"]++
+					causes["run left runner-queue view; GitHub approvals, concurrency or other state possible"]++
 					continue
 				}
 				jobs, err := c.jobs(repo, run.ID, "latest")
 				if err != nil {
-					return policy.State{}, nil, QueueDiagnostics{}, err
+					return 0, nil, err
 				}
 				onLabel, pinned := false, false
 				for _, j := range jobs {
 					switch {
 					case j.Status == "queued" && slices.Contains(j.Labels, label):
 						if j.RunnerName != "" || j.RunnerID != 0 {
-							diagnostic.Causes["runner assigned; execution unverified"]++
+							causes["runner assigned; execution unverified"]++
 							pinned = true
 							continue
 						}
 						if j.GroupID != 0 || c.Org {
-							diagnostic.Causes["runner group access unverified"]++
+							causes["runner group access unverified"]++
 						}
 						age, issue := queueAge(j, run, now)
 						if issue != "" {
-							diagnostic.Causes[issue]++
+							causes[issue]++
 							pinned = true
 						} else {
 							onLabel = true
-							s.OldestQueued = max(s.OldestQueued, age)
+							oldest = max(oldest, age)
 						}
-						diagnostic.Causes[queueCause(runners, j.Labels, age, timeout)]++
+						causes[queueCause(runners, j.Labels, age, timeout)]++
 					case j.Status == "completed" && (j.Conclusion == "success" || j.Conclusion == "skipped" || j.Conclusion == "neutral"):
 					case j.Status == "waiting" || j.Status == "pending" || j.Status == "requested":
-						diagnostic.Causes["job waiting on GitHub; inspect approvals or concurrency"]++
+						causes["job waiting on GitHub; inspect approvals or concurrency"]++
 						pinned = true
 					default:
 						pinned = true
@@ -267,7 +284,7 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 			}
 		}
 	}
-	return s, movable, diagnostic, nil
+	return oldest, movable, nil
 }
 
 func hasLabel(r runner, label string) bool {

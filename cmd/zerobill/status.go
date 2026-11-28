@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -52,6 +53,7 @@ type statusSnapshot struct {
 	GitHubMinutes   float64                   `json:"github_minutes"`
 	States          map[string]policy.State   `json:"states"`
 	Applied         map[string]policy.Applied `json:"applied,omitempty"`
+	HostedOnlyCI    []string                  `json:"hosted_only_ci,omitempty"`
 	UsesCI          bool                      `json:"uses_ci,omitempty"`
 	UsesBot         bool                      `json:"uses_bot,omitempty"`
 	DiscoveryFailed bool                      `json:"discovery_failed,omitempty"`
@@ -69,7 +71,14 @@ func (a *app) snapshot(checked time.Time, repos []discover.Repo, states map[stri
 		}
 	}
 	for _, repo := range repos {
-		s.UsesCI = s.UsesCI || reads(repo, "CI_RUNNER")
+		if reads(repo, "CI_RUNNER") {
+			s.UsesCI = true
+			for _, route := range a.routes {
+				if route.Repository != "" && a.routeApplies(route, repo) {
+					s.HostedOnlyCI = append(s.HostedOnlyCI, route.Repository)
+				}
+			}
+		}
 		s.UsesBot = s.UsesBot || reads(repo, "BOT_RUNNER")
 	}
 	return s
@@ -172,10 +181,12 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "VARIABLE\tLAST APPLIED\tRECOMMENDED\tREASON")
 		for _, rt := range routes {
-			if rt.Variable == "CI_RUNNER" && !s.UsesCI || rt.Variable == "BOT_RUNNER" && !s.UsesBot {
+			if rt.Repository != "" && !slices.Contains(s.HostedOnlyCI, rt.Repository) ||
+				rt.Repository == "" && rt.Variable == "CI_RUNNER" && !s.UsesCI ||
+				rt.Variable == "BOT_RUNNER" && !s.UsesBot {
 				continue
 			}
-			applied := s.Applied[rt.Variable]
+			applied := s.Applied[rt.Key()]
 			last := applied.Label
 			if last == "" {
 				last = "No assignment"
@@ -187,7 +198,7 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 					next, reason = d.Label, d.Reason
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", rt.Variable, last, next, reason)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", rt.Key(), last, next, reason)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -255,13 +266,13 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 	for _, rt := range a.routes {
 		used := false
 		for _, repo := range found.Repos {
-			used = used || reads(repo, rt.Variable)
+			used = used || a.routeApplies(rt, repo)
 		}
-		if rt.Variable == "BOT_RUNNER" && !used {
+		if (rt.Variable == "BOT_RUNNER" || rt.Repository != "") && !used {
 			continue
 		}
-		d, _ := policy.Hold(policy.Decide(rt, states), applied[rt.Variable], rt, states, now)
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", rt.Variable, d.Label, d.Reason)
+		d, _ := policy.Hold(policy.Decide(rt, states), applied[rt.Key()], rt, states, now)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", rt.Key(), d.Label, d.Reason)
 	}
 	if err := tw.Flush(); err != nil {
 		return err

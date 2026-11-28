@@ -184,6 +184,27 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		c.writer.GH = gh.WithContext(writeCtx)
 	}
 	result := collector.Observe(providers)
+	if c.apply && len(result.Errors) == 0 && c.discoverErr == "" {
+		var waitingRepos []string
+		for _, rt := range c.a.routes {
+			if rt.Repository == "" || policy.Decide(rt, result.States).Label == config.WaitingLabel {
+				continue
+			}
+			for _, repo := range c.repos {
+				if c.a.routeApplies(rt, repo) {
+					waitingRepos = append(waitingRepos, repo.Name)
+				}
+			}
+		}
+		if len(waitingRepos) != 0 {
+			runs, err := collector.Waiting(waitingRepos)
+			if err != nil {
+				result.Errors["waiting"] = err.Error()
+			} else {
+				result.Movable["waiting"] = runs
+			}
+		}
+	}
 	if err := c.step(w, now, result); err != nil {
 		return err
 	}
@@ -256,11 +277,12 @@ type discoveryCoverage struct {
 }
 
 type routeLine struct {
-	Variable string `json:"variable"`
-	Provider string `json:"provider"`
-	Label    string `json:"label"`
-	Reason   string `json:"reason"`
-	Held     bool   `json:"held,omitempty"`
+	Variable   string `json:"variable"`
+	Repository string `json:"repository,omitempty"`
+	Provider   string `json:"provider"`
+	Label      string `json:"label"`
+	Reason     string `json:"reason"`
+	Held       bool   `json:"held,omitempty"`
 	// Written lists repositories whose variable changed; null without --apply.
 	Written []string          `json:"written"`
 	Failed  map[string]string `json:"failed,omitempty"`
@@ -338,9 +360,9 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 	}
 	var changes []string
 	for _, rt := range c.a.routes {
-		applied := c.state.Routes[rt.Variable]
+		applied := c.state.Routes[rt.Key()]
 		d, held := policy.Hold(policy.Decide(rt, states), applied, rt, states, now)
-		rl := routeLine{Variable: rt.Variable, Provider: d.Provider, Label: d.Label, Reason: d.Reason, Held: held}
+		rl := routeLine{Variable: rt.Variable, Repository: rt.Repository, Provider: d.Provider, Label: d.Label, Reason: d.Reason, Held: held}
 		// Without --apply the decision counts as applied in memory, so the log
 		// shows the holds a real run would make.
 		took := !c.apply && readsOK
@@ -348,7 +370,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 			eligible := c.replacementEligible(rl, states)
 			rl.Written = []string{}
 			for _, repo := range c.repos {
-				if !reads(repo, rt.Variable) {
+				if !c.a.routeApplies(rt, repo) {
 					continue
 				}
 				changed, err := c.writer.Reconcile(repo.Name, rt.Variable, d.Label, now, recovery[repo.Name])
@@ -377,12 +399,12 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 		if took {
 			if d.Label != applied.Label || d.Provider != applied.Provider {
 				applied = policy.Applied{Provider: d.Provider, Label: d.Label, Since: now}
-				changes = append(changes, fmt.Sprintf("%s → %s (%s)", rt.Variable, d.Label, d.Reason))
+				changes = append(changes, fmt.Sprintf("%s → %s (%s)", rt.Key(), d.Label, d.Reason))
 			}
 			if write {
 				applied.Owner = c.a.cfg.Owner
 			}
-			c.state.Routes[rt.Variable] = applied
+			c.state.Routes[rt.Key()] = applied
 		}
 		l.Routes = append(l.Routes, rl)
 	}
@@ -553,7 +575,7 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 
 // stuck returns candidate runs for an unusable self-hosted pool.
 func (c *controller) stuck(states map[string]policy.State, r collect.Result) []collect.Run {
-	var runs []collect.Run
+	runs := append([]collect.Run(nil), r.Movable["waiting"]...)
 	for _, p := range c.a.providers {
 		if p.Kind != policy.SelfHosted {
 			continue

@@ -94,12 +94,20 @@ func Usable(p Provider, s State) (bool, string) {
 	}
 }
 
-// Route is one repository variable and the providers that may serve it, in order.
+// Route selects providers for a variable across the owner or in one repository.
 type Route struct {
-	Variable  string
-	Providers []Provider
+	Variable   string
+	Repository string
+	Providers  []Provider
 	// Fallback is chosen when nothing is usable, so jobs queue instead of costing money.
 	Fallback Provider
+}
+
+func (rt Route) Key() string {
+	if rt.Repository != "" {
+		return rt.Repository + "/" + rt.Variable
+	}
+	return rt.Variable
 }
 
 // Decide returns the first usable provider of the route. Among usable metered

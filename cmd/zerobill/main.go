@@ -15,6 +15,7 @@ import (
 
 	"github.com/morhaf-ko/zerobill/internal/collect"
 	"github.com/morhaf-ko/zerobill/internal/config"
+	"github.com/morhaf-ko/zerobill/internal/discover"
 	"github.com/morhaf-ko/zerobill/internal/github"
 	pauses "github.com/morhaf-ko/zerobill/internal/pause"
 	"github.com/morhaf-ko/zerobill/internal/policy"
@@ -211,15 +212,41 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 	}
 	github := policy.Provider{Name: "github", Label: githubLabel, Kind: policy.Metered, Monthly: githubMinutes, ReservePercent: cfg.GitHubReservePercent}
 	hosted = append(hosted, github)
-	ci, fallback := hosted, policy.Provider{Name: "waiting", Label: config.WaitingLabel}
+	waiting := policy.Provider{Name: "waiting", Label: config.WaitingLabel}
+	ci, fallback := hosted, waiting
 	if cfg.SelfHostedLabel != "" {
 		runner := policy.Provider{Name: "runner", Label: cfg.SelfHostedLabel, Kind: policy.SelfHosted, QueueTimeout: cfg.QueueTimeout}
 		ci, fallback = append([]policy.Provider{runner}, hosted...), runner
 	}
-	return ci, []policy.Route{
+	routes := []policy.Route{
 		{Variable: "CI_RUNNER", Providers: ci, Fallback: fallback},
 		{Variable: "BOT_RUNNER", Providers: hosted, Fallback: fallback},
 	}
+	for _, name := range cfg.HostedOnlyRepositories {
+		routes = append(routes, policy.Route{
+			Variable: "CI_RUNNER", Repository: strings.ToLower(cfg.Owner + "/" + name),
+			Providers: hosted, Fallback: waiting,
+		})
+	}
+	return ci, routes
+}
+
+// Each repository variable has a single owner, even when a default route exists.
+func (a *app) routeApplies(rt policy.Route, repo discover.Repo) bool {
+	if !reads(repo, rt.Variable) {
+		return false
+	}
+	if rt.Repository != "" {
+		return strings.EqualFold(rt.Repository, repo.Name)
+	}
+	if rt.Variable == "CI_RUNNER" {
+		for _, name := range a.cfg.HostedOnlyRepositories {
+			if strings.EqualFold(a.cfg.Owner+"/"+name, repo.Name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // includedMinutes returns a plan's included Linux minutes: GitHub Free $12, Pro

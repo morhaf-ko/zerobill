@@ -102,7 +102,16 @@ func TestRecoveryAlertRetriesFailedDeliveryAndSurvivesRestart(t *testing.T) {
 }
 
 func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) {
+	t.Run("stalled self-hosted", func(t *testing.T) { testRecoveryJourney(t, "home-ci") })
+	t.Run("scoped waiting", func(t *testing.T) { testRecoveryJourney(t, config.WaitingLabel) })
+}
+
+func testRecoveryJourney(t *testing.T, source string) {
 	c, vars := newTestController(t, true)
+	if source == config.WaitingLabel {
+		c.a.cfg.HostedOnlyRepositories = []string{"app"}
+		c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	}
 	c.repos = c.repos[:1]
 	attempt, status, conclusion := 1, "queued", ""
 	var posts []string
@@ -139,7 +148,7 @@ func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) 
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/jobs") {
-			label := "home-ci"
+			label := source
 			if attempt == 2 {
 				label = blacksmithLabel
 			}
@@ -153,7 +162,12 @@ func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) 
 	defer gh.Close()
 	c.a.gh.BaseURL = gh.URL
 	r := result(policy.State{Registered: true, OldestQueued: 20 * time.Minute})
-	r.Movable = map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"}}}
+	queue := "runner"
+	if source == config.WaitingLabel {
+		queue = "waiting"
+		r.States["runner"] = policy.State{Online: true, Registered: true}
+	}
+	r.Movable = map[string][]collect.Run{queue: {{Repo: "acme/app", ID: 1, Attempt: 1, Label: source}}}
 	l := step(t, c, 0, r)
 	if len(l.Cancelled) != 1 {
 		t.Fatalf("first check: %+v", l)
