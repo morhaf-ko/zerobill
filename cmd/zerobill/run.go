@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,7 +185,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		c.writer.GH = gh.WithContext(writeCtx)
 	}
 	result := collector.Observe(providers)
-	if err := c.step(w, now, result); err != nil {
+	if err := c.step(w, now, result, collector.Waiting); err != nil {
 		return err
 	}
 	if (c.foundAt.IsZero() || now.Sub(c.foundAt) >= rediscover) && ctx.Err() == nil {
@@ -239,6 +240,7 @@ type line struct {
 	Repositories int                 `json:"repositories"`
 	Paused       map[string]string   `json:"paused,omitempty"`
 	Errors       map[string]string   `json:"errors,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
 	Alerts       []capacityAlert     `json:"alerts,omitempty"`
 	// Cancelled and Rerun list runs moved off a down runner, as owner/name#id.
 	Cancelled []string          `json:"cancelled,omitempty"`
@@ -256,11 +258,12 @@ type discoveryCoverage struct {
 }
 
 type routeLine struct {
-	Variable string `json:"variable"`
-	Provider string `json:"provider"`
-	Label    string `json:"label"`
-	Reason   string `json:"reason"`
-	Held     bool   `json:"held,omitempty"`
+	Variable   string `json:"variable"`
+	Repository string `json:"repository,omitempty"`
+	Provider   string `json:"provider"`
+	Label      string `json:"label"`
+	Reason     string `json:"reason"`
+	Held       bool   `json:"held,omitempty"`
 	// Written lists repositories whose variable changed; null without --apply.
 	Written []string          `json:"written"`
 	Failed  map[string]string `json:"failed,omitempty"`
@@ -274,10 +277,13 @@ type observed struct {
 	OldestQueued string                    `json:"oldest_queued,omitempty"`
 }
 
-func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
+func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) error {
 	l := line{Time: now, Apply: c.apply, Observed: map[string]observed{}, Repositories: len(c.repos), Errors: map[string]string{}}
 	if c.coverage.State != "" {
 		l.Discovery = &c.coverage
+		if c.coverage.State == "complete" {
+			l.Warnings = c.a.routingWarnings(c.repos)
+		}
 	}
 	interval := c.a.cfg.CheckInterval
 	if interval == 0 {
@@ -336,11 +342,12 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 	for _, run := range c.state.Cancelled {
 		recovery[run.Repo] = true
 	}
+	waitingTargets := apply.Targets{}
 	var changes []string
 	for _, rt := range c.a.routes {
-		applied := c.state.Routes[rt.Variable]
+		applied := c.state.Routes[rt.Key()]
 		d, held := policy.Hold(policy.Decide(rt, states), applied, rt, states, now)
-		rl := routeLine{Variable: rt.Variable, Provider: d.Provider, Label: d.Label, Reason: d.Reason, Held: held}
+		rl := routeLine{Variable: rt.Variable, Repository: rt.Repository, Provider: d.Provider, Label: d.Label, Reason: d.Reason, Held: held}
 		// Without --apply the decision counts as applied in memory, so the log
 		// shows the holds a real run would make.
 		took := !c.apply && readsOK
@@ -348,7 +355,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 			eligible := c.replacementEligible(rl, states)
 			rl.Written = []string{}
 			for _, repo := range c.repos {
-				if !reads(repo, rt.Variable) {
+				if !c.a.routeApplies(rt, repo) {
 					continue
 				}
 				changed, err := c.writer.Reconcile(repo.Name, rt.Variable, d.Label, now, recovery[repo.Name])
@@ -367,6 +374,12 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 				if eligible {
 					targets[repo.Name][rt.Variable] = d.Label
 				}
+				if rt.Repository != "" || rt.Variable == discover.HostedVMRunner {
+					if waitingTargets[repo.Name] == nil {
+						waitingTargets[repo.Name] = map[string]string{}
+					}
+					waitingTargets[repo.Name][rt.Variable] = targets[repo.Name][rt.Variable]
+				}
 				// A partial write still moves jobs, so it starts the hold.
 				took = true
 				if changed {
@@ -377,18 +390,38 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 		if took {
 			if d.Label != applied.Label || d.Provider != applied.Provider {
 				applied = policy.Applied{Provider: d.Provider, Label: d.Label, Since: now}
-				changes = append(changes, fmt.Sprintf("%s → %s (%s)", rt.Variable, d.Label, d.Reason))
+				destination := rt.Variable
+				if rt.Repository != "" {
+					destination = "hosted-only " + rt.Variable
+				}
+				changes = append(changes, fmt.Sprintf("%s → %s (%s)", destination, d.Label, d.Reason))
 			}
 			if write {
 				applied.Owner = c.a.cfg.Owner
 			}
-			c.state.Routes[rt.Variable] = applied
+			c.state.Routes[rt.Key()] = applied
 		}
 		l.Routes = append(l.Routes, rl)
 	}
+	if write && scanWaiting != nil {
+		var repos []string
+		for _, repo := range c.repos {
+			if waitingTargets[repo.Name]["CI_RUNNER"] != "" || waitingTargets[repo.Name][discover.HostedVMRunner] != "" {
+				repos = append(repos, repo.Name)
+			}
+		}
+		if len(repos) != 0 {
+			runs, err := scanWaiting(repos)
+			if err != nil {
+				l.Warnings = append(l.Warnings, "waiting recovery: "+err.Error())
+			} else {
+				stuck = append(stuck, runs...)
+			}
+		}
+	}
 	if c.apply {
 		checkpoint := func() error { return apply.SaveState(c.a.appliedPath(), c.state) }
-		moves, err := c.writer.Move(&c.state, stuck, targets, now, checkpoint)
+		moves, err := c.writer.Move(&c.state, stuck, targets, waitingTargets, now, checkpoint)
 		l.Cancelled, l.Forced, l.Rerun, l.Recovery = moves.Cancelled, moves.Forced, moves.Rerun, moves.Recovery
 		if err != nil {
 			l.Errors["move"] = err.Error()
@@ -471,6 +504,18 @@ func (c *controller) replacementEligible(route routeLine, states map[string]poli
 		}
 	}
 	return false
+}
+
+func (a *app) routingWarnings(repos []discover.Repo) []string {
+	var warnings []string
+	for _, rt := range a.routes {
+		if rt.Repository != "" && !slices.ContainsFunc(repos, func(repo discover.Repo) bool {
+			return a.routeApplies(rt, repo)
+		}) {
+			warnings = append(warnings, fmt.Sprintf("hosted-only %s has no discovered CI_RUNNER caller", rt.Repository))
+		}
+	}
+	return warnings
 }
 
 func reads(r discover.Repo, variable string) bool {

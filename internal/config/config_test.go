@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestLoad(t *testing.T) {
 		return p
 	}
 	c, err := Load(write("owner: acme\nself_hosted_label: home-ci\nblacksmith: true\n"))
-	if err != nil || *c != (Config{Owner: "acme", SelfHostedLabel: "home-ci", Blacksmith: true, GitHubReservePercent: DefaultGitHubReservePercent, BlacksmithReservePercent: DefaultBlacksmithReservePercent, AlertRemainingPercent: DefaultAlertRemainingPercent, CheckInterval: DefaultCheckInterval, QueueTimeout: 2 * time.Minute}) {
+	if err != nil || !reflect.DeepEqual(*c, Config{Owner: "acme", SelfHostedLabel: "home-ci", Blacksmith: true, GitHubReservePercent: DefaultGitHubReservePercent, BlacksmithReservePercent: DefaultBlacksmithReservePercent, AlertRemainingPercent: DefaultAlertRemainingPercent, CheckInterval: DefaultCheckInterval, QueueTimeout: 2 * time.Minute}) {
 		t.Fatalf("got %+v %v", c, err)
 	}
 	c, err = Load(write("owner: acme\nqueue_timeout: 7m\n"))
@@ -68,7 +69,7 @@ func TestFromEnv(t *testing.T) {
 	t.Setenv("ZEROBILL_BLACKSMITH", "true")
 	t.Setenv("ZEROBILL_NOTIFY", "https://ntfy.sh/x")
 	c, ok, err := FromEnv()
-	if !ok || err != nil || *c != (Config{Owner: "acme", SelfHostedLabel: "home-ci", Blacksmith: true, Notify: "https://ntfy.sh/x", GitHubReservePercent: DefaultGitHubReservePercent, BlacksmithReservePercent: DefaultBlacksmithReservePercent, AlertRemainingPercent: DefaultAlertRemainingPercent, CheckInterval: DefaultCheckInterval, QueueTimeout: 2 * time.Minute}) {
+	if !ok || err != nil || !reflect.DeepEqual(*c, Config{Owner: "acme", SelfHostedLabel: "home-ci", Blacksmith: true, Notify: "https://ntfy.sh/x", GitHubReservePercent: DefaultGitHubReservePercent, BlacksmithReservePercent: DefaultBlacksmithReservePercent, AlertRemainingPercent: DefaultAlertRemainingPercent, CheckInterval: DefaultCheckInterval, QueueTimeout: 2 * time.Minute}) {
 		t.Fatalf("got %+v %v %v", c, ok, err)
 	}
 	t.Setenv("ZEROBILL_QUEUE_TIMEOUT", "7m")
@@ -168,7 +169,7 @@ func TestOptionalSettings(t *testing.T) {
 			if (err == nil) != tt.valid {
 				t.Fatalf("env: %+v %v", env, err)
 			}
-			if tt.valid && *file != *env {
+			if tt.valid && !reflect.DeepEqual(file, env) {
 				t.Fatalf("different config: file %+v env %+v", file, env)
 			}
 		})
@@ -206,7 +207,7 @@ func TestCommentedConfigRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := Load(path)
-		if err != nil || *got != c {
+		if err != nil || !reflect.DeepEqual(*got, c) {
 			t.Fatalf("round trip: %+v %v want %+v", got, err, c)
 		}
 		raw, _ := os.ReadFile(path)
@@ -214,6 +215,30 @@ func TestCommentedConfigRoundTrip(t *testing.T) {
 			if !full && !strings.Contains(string(raw), "# "+field+":") {
 				t.Fatalf("missing commented option %s", field)
 			}
+		}
+	}
+}
+
+func TestHostedOnlyRepositoryConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("owner: acme\nhosted_only_repositories: [App, another-api]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZEROBILL_OWNER", "acme")
+	t.Setenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES", "App, another-api")
+	env, ok, err := FromEnv()
+	want := []string{"App", "another-api"}
+	if !ok || err != nil || !reflect.DeepEqual(file.HostedOnlyRepositories, want) || !reflect.DeepEqual(env.HostedOnlyRepositories, want) {
+		t.Fatalf("file %+v environment %+v (%v)", file, env, err)
+	}
+	for _, invalid := range []string{"acme/app", "app,APP", "app,", ".."} {
+		t.Setenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES", invalid)
+		if _, _, err := FromEnv(); err == nil {
+			t.Errorf("accepted invalid list %q", invalid)
 		}
 	}
 }

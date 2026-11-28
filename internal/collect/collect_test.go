@@ -323,6 +323,17 @@ func TestBlacksmithSplitsMonthOverSearchCap(t *testing.T) {
 	}
 }
 
+func TestWaitingFindsOnlyUnassignedJobsInSelectedRepositories(t *testing.T) {
+	f := newFake(t)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":1,"run_attempt":1,"status":"queued"},{"id":2,"run_attempt":1,"status":"queued"}]}`)
+	f.json("/repos/acme/app/actions/runs/1/jobs", fmt.Sprintf(`{"jobs":[{"id":1,"status":"queued","labels":["zerobill-wait"],"created_at":%q}]}`, ts(time.Minute)))
+	f.json("/repos/acme/app/actions/runs/2/jobs", fmt.Sprintf(`{"jobs":[{"id":2,"status":"queued","labels":["zerobill-wait"],"runner_id":4,"created_at":%q}]}`, ts(time.Minute)))
+	runs, err := f.collector("acme", "acme/app", "acme/other").Waiting([]string{"acme/app"})
+	if err != nil || len(runs) != 1 || runs[0] != (Run{Repo: "acme/app", ID: 1, Attempt: 1, Label: "zerobill-wait"}) {
+		t.Fatalf("waiting runs: %+v (%v)", runs, err)
+	}
+}
+
 func TestSelfHostedQueueDiagnosticsDoNotTurnMissingTimeIntoStall(t *testing.T) {
 	f := newFake(t)
 	f.json("/orgs/acme/actions/runners", `{"runners":[{"status":"online","busy":true,"labels":[{"name":"home-ci"},{"name":"linux"}]}]}`)

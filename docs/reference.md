@@ -7,6 +7,7 @@
 ```yaml
 owner: your-org
 self_hosted_label: home-ci
+hosted_only_repositories: [example-app]
 github_reserve_percent: 5
 blacksmith_reserve_percent: 0
 ```
@@ -19,6 +20,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | --- | --- |
 | `owner` | Required. The GitHub user or organization whose private repositories zerobill routes. |
 | `self_hosted_label` | Optional GitHub Actions label shared by self-hosted machines zerobill may select. Find it in Settings → Actions → Runners. |
+| `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
 | `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. Defaults to 5. |
 | `blacksmith_reserve_percent` | Percentage kept back from the Blacksmith allowance. Integer from 0 to 99. Defaults to 0, which uses the full allowance. |
@@ -28,6 +30,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | `notify` | A URL told whenever a variable's choice changes: an [ntfy](https://ntfy.sh/) topic, a Discord or Slack webhook, or anything that accepts a plain-text POST. Without `--apply` the message ends in `[log only]`, and every restart reports the first choice again, since nothing is saved. Routing-change send failures are logged and not retried. Low-capacity warnings are sent only with `--apply` and complete reads; successful warnings are saved once per provider, owner and UTC month. Failed low-capacity sends retry on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
 Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`, `ZEROBILL_BLACKSMITH` (`true`),
+`ZEROBILL_HOSTED_ONLY_REPOSITORIES` (comma-separated names),
 `ZEROBILL_GITHUB_RESERVE_PERCENT`, `ZEROBILL_BLACKSMITH_RESERVE_PERCENT`, `ZEROBILL_ALERT_REMAINING_PERCENT`,
 `ZEROBILL_CHECK_INTERVAL`, `ZEROBILL_QUEUE_TIMEOUT` and `ZEROBILL_NOTIFY` instead; when `ZEROBILL_OWNER` is set
 the file is not read. Reserve defaults and ranges are the same in both forms.
@@ -64,9 +67,10 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 
 | Rule | Value |
 | --- | --- |
-| Repositories | Private repositories whose workflows read `vars.CI_RUNNER` or `vars.BOT_RUNNER`, rescanned hourly |
+| Repositories | Private repositories whose workflows read `vars.CI_RUNNER`, `vars.BOT_RUNNER`, or `vars.HOSTED_VM_RUNNER`, rescanned hourly |
 | `CI_RUNNER` | Usable self-hosted capacity first, otherwise the less-used hosted allowance |
 | `BOT_RUNNER` | Optional hosted-first policy, sharing available hosted allowances |
+| `HOSTED_VM_RUNNER` | Optional hosted-only policy for jobs that require VMs |
 | Free minutes | GitHub: 2,000 on Free, 3,000 on Pro and Team, read from your plan. Blacksmith: 3,000. |
 | Reserve | Stop selecting a free tier at its configured limit: allowance × (100 − the provider’s reserve percentage) / 100 |
 | Sharing | Among usable free tiers, the one with the smallest share used, so all last the month |
@@ -133,15 +137,21 @@ Most users should use only `CI_RUNNER`. When hosted capacity is exhausted, both
 variables fall back to the configured self-hosted label, even if it is unavailable
 or paused, or to `zerobill-wait` without self-hosting. An unmatched label queues jobs
 until GitHub's queue timeout; changing a variable does not move already-queued jobs.
-zerobill does not automatically rescue jobs queued on `zerobill-wait`. It prevents
-new jobs from using a metered tier; it does not pause existing executions.
+Use `runs-on: ${{ vars.HOSTED_VM_RUNNER }}` for individual jobs that must run on
+hosted VMs. Keep other jobs on their existing variable. ZeroBill selects
+GitHub-hosted Ubuntu or, if enabled, Blacksmith from their observed included
+capacity. The only fallback is `zerobill-wait`. The optional
+`hosted_only_repositories` policy uses the same provider rules for a whole
+repository's `CI_RUNNER`. A waiting job on either hosted-only route can recover
+when capacity returns and the run meets the conditions below. Exhaustion
+protects subsequent routing decisions and does not pause existing executions.
 
 The free-capacity and outage limits are explained in the
 [README](../README.md#routing-and-spending-protection).
 
 ## What `run --apply` does
 
-Each interval it sets `CI_RUNNER` and `BOT_RUNNER` in the repositories that read them,
+Each interval it sets each supported routing variable in the repositories that read it,
 writing differing values. A failed provider, pause, or complete discovery read
 blocks variable writes for that check. A partial workflow scan omits repositories
 it could not inspect. A failed variable operation is reported for that repository
@@ -152,7 +162,7 @@ fresh queued or in-progress run, an unassigned, unstarted job with only the
 stalled label, and an eligible hosted replacement confirmed in that job's repository
 variable. It reads the workflow at the original commit for `push` and
 `workflow_dispatch` and matches the jobs by their static names. Use a single
-`${{ vars.CI_RUNNER }}` or `${{ vars.BOT_RUNNER }}` label. Fixed labels, group or
+`${{ vars.CI_RUNNER }}`, `${{ vars.BOT_RUNNER }}`, or `${{ vars.HOSTED_VM_RUNNER }}` label. Fixed labels, group or
 multi-label declarations, conditional expressions, matrix and reusable workflows,
 and other events can leave recovery for the operator. Routing variables are still
 updated according to the normal policy.

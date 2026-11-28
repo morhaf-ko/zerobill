@@ -200,7 +200,7 @@ func readWorkflowFile(gh *github.Client, repo, path, ref string) (string, string
 
 var commitSHA = regexp.MustCompile(`^[[:xdigit:]]{40}$`)
 var workflowPath = regexp.MustCompile(`^\.github/workflows/[^/@]+\.ya?ml$`)
-var directVariable = regexp.MustCompile(`^\$\{\{\s*vars\.(CI_RUNNER|BOT_RUNNER)\s*\}\}$`)
+var directVariable = regexp.MustCompile(`^\$\{\{\s*vars\.(CI_RUNNER|BOT_RUNNER|` + HostedVMRunner + `)\s*\}\}$`)
 
 type JobRoute struct {
 	Variable  string
@@ -289,9 +289,9 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// Variables zerobill sets: CI_RUNNER for everyone's jobs, BOT_RUNNER for checks
-// dependency bots trigger.
-var Variables = []string{"CI_RUNNER", "BOT_RUNNER"}
+const HostedVMRunner = "HOSTED_VM_RUNNER"
+
+var Variables = []string{"CI_RUNNER", "BOT_RUNNER", HostedVMRunner}
 
 // Repo is a repository whose workflows read zerobill's variables.
 type Repo struct {

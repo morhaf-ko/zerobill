@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ const (
 // Config selects available capacity and the controller's checking and warning thresholds.
 type Config struct {
 	Owner                    string        `yaml:"owner"`
+	HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories,omitempty"`
 	SelfHostedLabel          string        `yaml:"self_hosted_label,omitempty"`
 	Blacksmith               bool          `yaml:"blacksmith,omitempty"`
 	GitHubReservePercent     int           `yaml:"github_reserve_percent"`
@@ -80,6 +82,7 @@ func Load(path string) (*Config, error) {
 	c := Defaults()
 	var file struct {
 		Owner                    string        `yaml:"owner"`
+		HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories"`
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
 		Blacksmith               bool          `yaml:"blacksmith"`
 		Notify                   string        `yaml:"notify"`
@@ -101,6 +104,7 @@ func Load(path string) (*Config, error) {
 	}
 	c.Owner, c.SelfHostedLabel, c.Blacksmith, c.Notify = file.Owner, file.SelfHostedLabel, file.Blacksmith, file.Notify
 	c.CheckInterval, c.QueueTimeout = file.CheckInterval, file.QueueTimeout
+	c.HostedOnlyRepositories = file.HostedOnlyRepositories
 	for _, field := range []struct {
 		name    string
 		node    yaml.Node
@@ -136,6 +140,11 @@ func FromEnv() (*Config, bool, error) {
 	c.Owner, c.SelfHostedLabel, c.Notify = os.Getenv("ZEROBILL_OWNER"), os.Getenv("ZEROBILL_SELF_HOSTED_LABEL"), os.Getenv("ZEROBILL_NOTIFY")
 	if c.Owner == "" {
 		return nil, false, nil
+	}
+	if raw := os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"); raw != "" {
+		for _, name := range strings.Split(raw, ",") {
+			c.HostedOnlyRepositories = append(c.HostedOnlyRepositories, strings.TrimSpace(name))
+		}
 	}
 	if os.Getenv("ZEROBILL_RUNNER") != "" {
 		return nil, true, errors.New("rename ZEROBILL_RUNNER to ZEROBILL_SELF_HOSTED_LABEL")
@@ -183,9 +192,19 @@ func FromEnv() (*Config, bool, error) {
 	return &c, true, nil
 }
 
+var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
 func (c *Config) check() error {
 	if c.Owner == "" {
 		return errors.New("owner is required")
+	}
+	seen := map[string]bool{}
+	for _, name := range c.HostedOnlyRepositories {
+		lower := strings.ToLower(name)
+		if !repositoryName.MatchString(name) || name == "." || name == ".." || seen[lower] {
+			return fmt.Errorf("hosted_only_repositories must contain unique repository names under the configured owner: %q", name)
+		}
+		seen[lower] = true
 	}
 	if !validPercent(c.GitHubReservePercent) {
 		return errors.New("github_reserve_percent must be an integer between 0 and 99")
@@ -236,6 +255,7 @@ func Create(path string, c Config) error {
 	}{
 		{"self_hosted_label", defaultExample(c.SelfHostedLabel, "home-ci"), c.SelfHostedLabel == "", "Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.\nOnly include machines you want used automatically. Omit without your own runners."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
+		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
 		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance."},
 		{"blacksmith_reserve_percent", c.BlacksmithReservePercent, c.BlacksmithReservePercent == DefaultBlacksmithReservePercent, "Percentage of the Blacksmith allowance to keep in reserve. Zero uses the full allowance."},
 		{"alert_remaining_percent", c.AlertRemainingPercent, c.AlertRemainingPercent == DefaultAlertRemainingPercent, "Warn at this percentage of the full allowance remaining. Zero disables warnings.\nChoose a value above the reserves of enabled providers for advance notice."},
@@ -263,4 +283,11 @@ func defaultExample(value, example string) string {
 		return example
 	}
 	return value
+}
+
+func hostedOnlyExample(names []string) []string {
+	if len(names) == 0 {
+		return []string{"example-app"}
+	}
+	return names
 }
