@@ -182,7 +182,8 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		return err
 	}
 	fmt.Fprintln(w)
-	if s.UsesCI || s.UsesBot || s.UsesHostedVM {
+	connected := s.UsesCI || s.UsesBot || s.UsesHostedVM
+	if connected {
 		fmt.Fprintln(w, "Routing")
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "VARIABLE\tLAST APPLIED\tRECOMMENDED\tREASON")
@@ -217,13 +218,13 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 	}
 	if s.DiscoveryFailed {
 		fmt.Fprintln(w, "Workflow discovery was incomplete.")
-	} else if !s.UsesCI && !s.UsesBot {
+	} else if !connected {
 		fmt.Fprintln(w, "No connected workflows in the last check.")
 	}
 	if s.Incomplete {
 		fmt.Fprintln(w, "The last controller check reported problems. See its logs.")
 	}
-	if !fresh || !complete || !s.UsesCI && !s.UsesBot {
+	if !fresh || !complete || !connected {
 		fmt.Fprintln(w, "Run zerobill status --refresh for live usage and setup checks.")
 	}
 	return nil
