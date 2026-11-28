@@ -134,14 +134,14 @@ startup window.
 
 The exact released code passed the focused conditional pagination, late-job
 discovery and guarded recovery tests again. The production result demonstrates
-minute poll starts and failed routing verification. Task 2.4 remains open
-for a healthy live comparison. No recovery operation was forced in production.
+minute poll starts and failed routing verification. That window left
+task 2.4 unverified. No recovery operation was forced in production.
 
 ### v0.6.3 fix-forward regression
 
 A controller regression replays 40 monthly history requests with
-simulated transport time and production-like cache pressure. On v0.6.2, the cold check times out and
-evicts early pages. The next check redownloads them, hits the deadline
+simulated transport time and production-like cache pressure. On v0.6.2,
+the cold check times out and evicts early pages. The next check redownloads them, hits the deadline
 again and skips writes. With compressed history pages in the same byte
 budget, the next check revalidates the cached prefix, finishes all providers
 and reconciles variables. An incomplete cold check still blocks writes.
@@ -157,6 +157,67 @@ one-minute interval and fresh capacity reads.
 The [verified rollback](https://github.com/morhaf-ko/zerobill/pull/32#issuecomment-7243501861)
 restored v0.6.1 and ten healthy completed checks. Use its existing image
 digest as the rollback target for the next promotion.
+
+### v0.6.3 production rollout
+
+The operator merged [platform PR #594](https://github.com/morhaf-labs/vps-infra-v2/pull/594)
+at reviewed head `969f989` and merge commit `19df79a`. Platform main
+advanced before that workflow applied. The
+[owning main-push apply](https://github.com/morhaf-labs/vps-infra-v2/actions/runs/46187869513)
+passed at `37d396f` with the approved pin.
+
+The production pod started at 20:49:43 UTC on 2026-11-28. Kubernetes reported
+one ready replica, zero restarts and the expected running image digest
+`sha256:02d6edf795f79439182e34f1f25c27886231a2d0d2123114a626a8cc54dba28a`.
+The initial check discovered repositories. The next cold check hit the
+interval deadline and skipped writes. Its successor finished at 20:52:24 UTC,
+observed all three providers across 15 repositories and reported zero errors.
+The next three checks also completed without errors. The startup inspection
+recorded 150 history responses with HTTP 304.
+
+### Live request comparison
+
+From 20:53 to 21:53 UTC on 2026-11-28, v0.6.3 completed 60 healthy apply
+checks with all three providers and 15 managed repositories. Check starts
+were 60 seconds apart, including the longest gap. The window contained
+4,565 HTTP attempts, 4,472 HTTP 304s, 91 HTTP 200s and two HTTP 404s. There
+were zero access-denied or throttled responses and zero transport failures.
+The window recorded zero variable changes, cancellations and reruns.
+
+The v0.6.1 production baseline made 4,424 HTTP attempts over 49 healthy
+checks. The v0.6.3 hour made 3.2% more HTTP attempts with 11 more completed
+checks. Attempts per check fell from 90.29 to 76.08 (15.7%). Responses
+other than 304 fell from 90.29 to 1.55 per check (98.3%). Authorized
+HTTP 304s are exempt from primary REST charges. Non-304 responses are the
+comparison proxy for potential charges. The independent quota check is
+recorded separately below.
+
+The live traffic included 900 queued and 900 in-progress list reads, which
+is 15 of each per check. Monthly-history response headers fell from a
+2,097 ms p95 to 453 ms. The exact released code passed conditional
+pagination and the end-to-end failover and guarded recovery fixtures.
+The production window exercised regular polling and conditional revalidation.
+Recovery mutations were exercised in the fixtures.
+
+| Endpoint class | v0.6.1 attempts | v0.6.3 attempts | v0.6.3 304 | v0.6.3 other responses | p95 headers before / after (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `billing_usage` | 49 | 60 | 0 | 60 | 643 / 596 |
+| `jobs_all` | 13 | 10 | 5 | 5 | 468 / 344 |
+| `jobs_latest` | 4 | 7 | 4 | 3 | 428 / 373 |
+| `org_runners` | 49 | 60 | 57 | 3 | 639 / 523 |
+| `repo_inventory` | 50 | 60 | 55 | 5 | 566 / 640 |
+| `run` | 1 | 0 | 0 | 0 | 299 / — |
+| `runs_created` | 1,985 | 2,400 | 2,388 | 12 | 2097 / 453 |
+| `runs_in_progress` | 735 | 900 | 897 | 3 | 331 / 313 |
+| `runs_queued` | 735 | 900 | 900 | 0 | 319 / 310 |
+| `variable` | 735 | 150 | 150 | 0 | 315 / 309 |
+| `workflow_directory` | 18 | 18 | 16 | 2 | — / 305 |
+| `workflow_file` | 50 | 0 | 0 | 0 | 333 / — |
+| **Total** | **4,424** | **4,565** | **4,472** | **93** | |
+
+The workflow-directory p95 baseline has separate 200 and 404 figures in
+[task 2.1](tasks.md#21-production-request-measurements). A combined baseline
+percentile cannot be derived from those aggregates.
 
 ### Personal REST core quota
 
@@ -177,5 +238,30 @@ leaves acceptance unverified.
 
 The operator confirmed that normal multi-mission work would be underway.
 The quota sampler did not start because v0.6.2 failed the completed routing
-check gate. Task 2.6 remains open and has no personal CLI sample or pass/fail
-result. The ZeroBill response-header minimum above is a separate observation.
+check gate. That release produced no personal CLI acceptance result. The
+ZeroBill response-header minimum above is a separate observation.
+
+For v0.6.3, the first quota hour ran from 20:53 to 21:53 UTC on 2026-11-28
+under the default first-healthy-check assumption for normal multi-mission
+work. All 61 samples reported the 5,000-request personal REST core limit.
+The hour **failed** with a minimum of 1,486 and 19 samples at or below
+2,500. It started at 1,653, before the bucket reset at 21:11:28 UTC, and
+finished at 4,730. The next sample window began after the bucket had
+replenished on the healthy v0.6.3 deployment.
+
+### Replenished quota window
+
+The second window ran from 21:53:45 to 22:53:45 UTC on 2026-11-28 after the
+bucket had replenished. It used the same personal CLI identity and normal
+multi-mission work assumption. It returned 61 valid samples across
+61 scheduled reads. The minimum remaining quota was 4,476,
+from 4,729 at the start to 4,476
+at the end. The API reported reset times of 22:11:33, 23:11:46, 23:11:49 UTC.
+The window **passed** with 0 samples at or below 2,500.
+
+The second hour began on v0.6.3. The production v0.8.0 pod started at 22:22:49 UTC.
+That release descends from the fix-forward commit and uses the same
+`internal/github` code. After discovery and one cold deadline, all three
+providers returned a healthy check at 22:25:29 UTC. This window measures
+the operator's shared personal bucket across both releases. The v0.6.3
+live request comparison used its own full hour.

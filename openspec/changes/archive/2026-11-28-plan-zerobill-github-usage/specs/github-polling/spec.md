@@ -1,3 +1,9 @@
+## Purpose
+
+Keep runner failover responsive while reducing GitHub REST quota use.
+Define the observation cadence, conditional request behavior and capacity
+checks that guard routing changes and workflow recovery.
+
 ## ADDED Requirements
 
 ### Requirement: Evaluate runner failover every minute
