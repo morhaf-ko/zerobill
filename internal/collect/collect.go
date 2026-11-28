@@ -46,8 +46,9 @@ type Result struct {
 	RateLimited   bool
 	// Movable lists, per runner or waiting route, runs with a job queued on its label
 	// that can be cancelled and rerun without stopping a started job.
-	Movable map[string][]Run
-	Queues  map[string]QueueDiagnostics
+	Movable      map[string][]Run
+	WaitingError error
+	Queues       map[string]QueueDiagnostics
 }
 
 type QueueDiagnostics struct {

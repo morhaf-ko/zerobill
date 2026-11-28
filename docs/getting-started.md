@@ -121,7 +121,7 @@ Open the resulting job. Verify its successful conclusion and runner name. With
 self-hosting, the name must belong to your own pool and the requested label must
 match `self_hosted_label`. A green job alone does not identify which provider ran it.
 
-Jobs already queued on `zerobill-wait` keep that label. Cancel those test runs and
+Jobs already queued on `zerobill-wait` keep that label. The default route needs a manual retry. Cancel those test runs and
 dispatch a new one after routing selects capacity; changing the variable does not
 move the old run. Avoid dispatching tests before the first routing check completes.
 

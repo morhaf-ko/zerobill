@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -199,7 +200,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		if len(waitingRepos) != 0 {
 			runs, err := collector.Waiting(waitingRepos)
 			if err != nil {
-				result.Errors["waiting"] = err.Error()
+				result.WaitingError = err
 			} else {
 				result.Movable["waiting"] = runs
 			}
@@ -232,6 +233,13 @@ func (c *controller) updateDiscovery(now time.Time, found discover.Result, err e
 		c.coverage.State = "partial"
 	default:
 		c.coverage.State = "complete"
+		for _, rt := range c.a.routes {
+			if rt.Repository != "" && !slices.ContainsFunc(found.Repos, func(repo discover.Repo) bool {
+				return c.a.routeApplies(rt, repo)
+			}) {
+				c.workflowErrors = append(c.workflowErrors, fmt.Sprintf("hosted-only %s has no discovered CI_RUNNER caller", rt.Repository))
+			}
+		}
 	}
 	if c.writer != nil {
 		next := make(map[string]discover.Repo, len(found.Repos))
@@ -349,6 +357,9 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 	if c.apply && !write {
 		l.Errors["write"] = "skipped: a read failed"
 	}
+	if r.WaitingError != nil {
+		l.Errors["waiting recovery"] = r.WaitingError.Error()
+	}
 	targets := apply.Targets{}
 	stuck := c.stuck(states, r)
 	recovery := make(map[string]bool)
@@ -399,7 +410,11 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result) error {
 		if took {
 			if d.Label != applied.Label || d.Provider != applied.Provider {
 				applied = policy.Applied{Provider: d.Provider, Label: d.Label, Since: now}
-				changes = append(changes, fmt.Sprintf("%s → %s (%s)", rt.Key(), d.Label, d.Reason))
+				destination := rt.Variable
+				if rt.Repository != "" {
+					destination = "hosted-only " + rt.Variable
+				}
+				changes = append(changes, fmt.Sprintf("%s → %s (%s)", destination, d.Label, d.Reason))
 			}
 			if write {
 				applied.Owner = c.a.cfg.Owner
@@ -573,7 +588,7 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 	return states
 }
 
-// stuck returns candidate runs for an unusable self-hosted pool.
+// stuck returns candidates on a stalled self-hosted pool or the reserved waiting label.
 func (c *controller) stuck(states map[string]policy.State, r collect.Result) []collect.Run {
 	runs := append([]collect.Run(nil), r.Movable["waiting"]...)
 	for _, p := range c.a.providers {

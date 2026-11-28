@@ -469,7 +469,7 @@ func workflowSteps(w io.Writer, found discover.Result, source string) {
 	} else {
 		fmt.Fprintln(w, "In each private repository you want to route, create CI_RUNNER with an initial value of zerobill-wait.")
 	}
-	fmt.Fprintln(w, "Then set the workflow's runner to:\n  runs-on: ${{ vars.CI_RUNNER }}\nCheck again:\n  zerobill status --refresh\nzerobill-wait queues jobs without selecting paid capacity; never assign it to a runner.\nAfter run --apply selects capacity, cancel and rerun jobs already queued on zerobill-wait.")
+	fmt.Fprintln(w, "Then set the workflow's runner to:\n  runs-on: ${{ vars.CI_RUNNER }}\nCheck again:\n  zerobill status --refresh\nzerobill-wait queues jobs without selecting paid capacity; never assign it to a runner.\nAfter run --apply selects capacity, inspect any jobs still queued on zerobill-wait before retrying them.")
 }
 
 // Check inexpensive reads before starting the cold monthly job scan.

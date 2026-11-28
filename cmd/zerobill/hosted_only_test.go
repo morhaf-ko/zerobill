@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +46,11 @@ func TestHostedOnlyRepositoryRouting(t *testing.T) {
 	}
 
 	r.States["github"] = policy.State{UsedMinutes: 2000}
-	step(t, c, 2*time.Minute, r)
+	r.WaitingError = errors.New("waiting queue read failed")
+	l = step(t, c, 2*time.Minute, r)
+	if l.Errors["waiting recovery"] == "" || l.Errors["write"] != "" {
+		t.Fatalf("waiting discovery must report errors without blocking capacity writes: %+v", l.Errors)
+	}
 	if got := vars.values["acme/app/CI_RUNNER"]; got != config.WaitingLabel {
 		t.Fatalf("scoped CI = %q, want waiting when both quotas are exhausted", got)
 	}
