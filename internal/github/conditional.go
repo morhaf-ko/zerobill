@@ -1,7 +1,11 @@
 package github
 
 import (
+	"bytes"
+	"compress/flate"
 	"container/list"
+	"encoding/json"
+	"io"
 	"net/url"
 	"strings"
 )
@@ -23,6 +27,20 @@ type cachedPage struct {
 	key                  pageKey
 	finalURL, etag, next string
 	body                 []byte
+	compressed           bool
+}
+
+func (p cachedPage) decode(out any) error {
+	if !p.compressed {
+		return json.Unmarshal(p.body, out)
+	}
+	reader := flate.NewReader(bytes.NewReader(p.body))
+	defer reader.Close()
+	return json.NewDecoder(reader).Decode(out)
+}
+
+func sameValidator(a, b string) bool {
+	return strings.TrimPrefix(a, "W/") == strings.TrimPrefix(b, "W/")
 }
 
 type pagePool struct {
@@ -31,9 +49,10 @@ type pagePool struct {
 }
 
 type pageCache struct {
-	pages       map[pageKey]*list.Element
-	inventories map[string]map[string]bool
-	pools       [2]pagePool
+	pages          map[pageKey]*list.Element
+	inventories    map[string]map[string]bool
+	pools          [2]pagePool
+	historyEncoder *flate.Writer
 }
 
 // EnableConditionalReads keeps validators and bodies for this controller's credential.
@@ -56,7 +75,13 @@ func (c *pageCache) get(k pageKey) (cachedPage, bool) {
 
 func (c *pageCache) save(page cachedPage) {
 	c.remove(c.pages[page.key])
-	if page.etag == "" || len(page.body) > maxCachedBytesPerPool {
+	if page.etag == "" {
+		return
+	}
+	if page.pool == historyPool && !page.compressed && len(page.body) >= 4<<10 {
+		c.compressHistory(&page)
+	}
+	if len(page.body) > maxCachedBytesPerPool {
 		return
 	}
 	pool := &c.pools[page.pool]
@@ -65,6 +90,23 @@ func (c *pageCache) save(page cachedPage) {
 	}
 	c.pages[page.key] = pool.lru.PushFront(page)
 	pool.bytes += len(page.body)
+}
+
+// Keep the original JSON and pagination metadata within the history cache's byte budget.
+func (c *pageCache) compressHistory(page *cachedPage) {
+	var buffer bytes.Buffer
+	if c.historyEncoder == nil {
+		c.historyEncoder, _ = flate.NewWriter(&buffer, flate.BestSpeed)
+	} else {
+		c.historyEncoder.Reset(&buffer)
+	}
+	_, err := c.historyEncoder.Write(page.body)
+	closeErr := c.historyEncoder.Close()
+	c.historyEncoder.Reset(io.Discard)
+	if err == nil && closeErr == nil && buffer.Len() < len(page.body) {
+		page.body = bytes.Clone(buffer.Bytes())
+		page.compressed = true
+	}
 }
 
 func (c *pageCache) remove(el *list.Element) {

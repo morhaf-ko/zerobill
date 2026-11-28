@@ -267,3 +267,92 @@ func TestPollingFailsOverAndVerifiesReplacement(t *testing.T) {
 		t.Fatalf("recovery actions=%v", posts)
 	}
 }
+
+func TestSlowBlacksmithHistoryCompletesAfterColdDeadline(t *testing.T) {
+	const repositories = 40
+	const interval = 2 * time.Second
+	start := time.Date(2026, 11, 28, 18, 0, 0, 0, time.UTC)
+	at := start
+	var inventory []map[string]any
+	var managed []discover.Repo
+	for i := range repositories {
+		name := fmt.Sprintf("org/repo-%02d", i)
+		inventory = append(inventory, map[string]any{"full_name": name, "private": i < 18, "owner": map[string]string{"login": "org"}})
+		if i < 15 {
+			managed = append(managed, discover.Repo{Name: name, Vars: []string{"CI_RUNNER"}})
+		}
+	}
+	repoBody, err := json.Marshal(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Workflow-list metadata consumes the cache budget even when the run fields are stable.
+	historyBody := `{"workflow_runs":[],"unused":"` + strings.Repeat("abcdef0123456789", 32<<10) + `"}`
+	gh := github.New("fixture")
+	gh.EnableConditionalReads()
+	gh.HTTP.Transport = pollingTransport(func(r *http.Request) (*http.Response, error) {
+		res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+		var body string
+		switch {
+		case r.URL.Path == "/orgs/org/repos":
+			body = string(repoBody)
+		case r.URL.Path == "/orgs/org/actions/runners":
+			body = `{"runners":[{"status":"online","labels":[{"name":"home"}]}]}`
+		case r.URL.Path == "/organizations/org/settings/billing/usage":
+			body = `{"usageItems":[]}`
+		case r.URL.Query().Has("created"):
+			res.Header.Set("ETag", `"history"`)
+			body = historyBody
+			latency := 70 * time.Millisecond
+			if r.Header.Get("If-None-Match") == `"history"` {
+				latency = 5 * time.Millisecond
+				res.StatusCode, body = http.StatusNotModified, ""
+			}
+			timer := time.NewTimer(latency)
+			defer timer.Stop()
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-timer.C:
+			}
+		case strings.HasSuffix(r.URL.Path, "/actions/runs"):
+			body = `{"workflow_runs":[]}`
+		case strings.HasSuffix(r.URL.Path, "/actions/variables/CI_RUNNER"):
+			body = `{"value":"home"}`
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+		}
+		res.Body = io.NopCloser(strings.NewReader(body))
+		return res, nil
+	})
+	cfg := &config.Config{Owner: "org", SelfHostedLabel: "home", Blacksmith: true, CheckInterval: interval}
+	a := &app{cfg: cfg, gh: gh, org: true, stateDir: t.TempDir()}
+	a.providers, a.routes = build(cfg, 2000)
+	a.col = &collect.Collector{GH: gh, Owner: cfg.Owner, Org: true, Now: func() time.Time { return at }}
+	c, err := newController(a, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.repos, c.foundAt = managed, start
+	check := func() line {
+		t.Helper()
+		var output strings.Builder
+		if err := c.check(&output, at); err != nil {
+			t.Fatal(err)
+		}
+		var result line
+		if err := json.Unmarshal([]byte(output.String()), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	cold := check()
+	if cold.Errors["blacksmith"] == "" || cold.Routes[0].Written != nil {
+		t.Fatalf("incomplete cold history authorized a route: %+v", cold)
+	}
+	at = at.Add(interval)
+	warm := check()
+	if len(warm.Errors) != 0 || len(warm.Observed) != 3 || warm.Routes[0].Written == nil {
+		t.Fatalf("slow history still consumed the whole check after warming: errors=%v observed=%v routes=%v", warm.Errors, warm.Observed, warm.Routes)
+	}
+}
