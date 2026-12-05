@@ -242,3 +242,30 @@ func TestHostedOnlyRepositoryConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfHostedOnDemandConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("owner: acme\nself_hosted_label: home-ci\nself_hosted_on_demand: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil || !cfg.SelfHostedOnDemand {
+		t.Fatalf("YAML opt-in: %+v, %v", cfg, err)
+	}
+
+	t.Setenv("ZEROBILL_OWNER", "acme")
+	t.Setenv("ZEROBILL_SELF_HOSTED_LABEL", "home-ci")
+	for _, value := range []string{"", "false", "true", "invalid"} {
+		t.Setenv("ZEROBILL_SELF_HOSTED_ON_DEMAND", value)
+		cfg, ok, err := FromEnv()
+		if value == "invalid" {
+			if err == nil || !strings.Contains(err.Error(), "ZEROBILL_SELF_HOSTED_ON_DEMAND") {
+				t.Errorf("invalid opt-in: %v", err)
+			}
+			continue
+		}
+		if err != nil || !ok || cfg.SelfHostedOnDemand != (value == "true") {
+			t.Errorf("environment opt-in %q: %+v, %v", value, cfg, err)
+		}
+	}
+}

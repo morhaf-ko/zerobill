@@ -20,6 +20,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | --- | --- |
 | `owner` | Required. The GitHub user or organization whose private repositories zerobill routes. |
 | `self_hosted_label` | Optional GitHub Actions label shared by self-hosted machines zerobill may select. Find it in Settings → Actions → Runners. |
+| `self_hosted_on_demand` | Defaults to `false`. Set `true` only if your pool provisions runners per job and may have no registrations between jobs. |
 | `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
 | `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. Defaults to 5. |
@@ -30,7 +31,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | `notify` | A URL told whenever a variable's choice changes: an [ntfy](https://ntfy.sh/) topic, a Discord or Slack webhook, or anything that accepts a plain-text POST. Without `--apply` the message ends in `[log only]`, and every restart reports the first choice again, since nothing is saved. Routing-change send failures are logged and not retried. Low-capacity warnings are sent only with `--apply` and complete reads; successful warnings are saved once per provider, owner and UTC month. Failed low-capacity sends retry on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
 Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`, `ZEROBILL_BLACKSMITH` (`true`),
-`ZEROBILL_HOSTED_ONLY_REPOSITORIES` (comma-separated names),
+`ZEROBILL_SELF_HOSTED_ON_DEMAND` (`true`), `ZEROBILL_HOSTED_ONLY_REPOSITORIES` (comma-separated names),
 `ZEROBILL_GITHUB_RESERVE_PERCENT`, `ZEROBILL_BLACKSMITH_RESERVE_PERCENT`, `ZEROBILL_ALERT_REMAINING_PERCENT`,
 `ZEROBILL_CHECK_INTERVAL`, `ZEROBILL_QUEUE_TIMEOUT` and `ZEROBILL_NOTIFY` instead; when `ZEROBILL_OWNER` is set
 the file is not read. Reserve defaults and ranges are the same in both forms.
@@ -74,7 +75,7 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 | Free minutes | GitHub: 2,000 on Free, 3,000 on Pro and Team, read from your plan. Blacksmith: 3,000. |
 | Reserve | Stop selecting a free tier at its configured limit: allowance × (100 − the provider’s reserve percentage) / 100 |
 | Sharing | Among usable free tiers, the one with the smallest share used, so all last the month |
-| Nothing free | Jobs wait for your runner, or queue on reserved label `zerobill-wait` without one; never assign this label to a runner |
+| Nothing usable | Jobs queue on reserved label `zerobill-wait`. Never assign this label to a runner. |
 | Interval | `check_interval`, default 5 minutes |
 
 ## Hosted balancing and outages
@@ -107,19 +108,16 @@ particular job can start.
 
 ## How a runner counts as down
 
-With no matching runner registered, zerobill initially assumes an on-demand pool
-will create one for a job. Selecting the self-hosted label at this point does not
-prove that a machine is online. An online observation and a successful job on that
-runner establish availability; a queue stall triggers the rules below.
+A self-hosted pool is available when GitHub reports a matching runner online.
+A pause or a job waiting longer than `queue_timeout` (default 2 minutes) makes the
+pool unavailable even when a matching runner is online. Registered runners that
+are all offline make the pool unavailable.
 
-- Matching runners are registered but none are online, or
-- a job has waited for the label longer than `queue_timeout` (default 2 minutes). Runners created per job, such as
-  GARM or Actions Runner Controller pools, register only when a job arrives, so this is
-  how zerobill notices they are gone. A pool that keeps idle runners, such as GARM with
-  warm runners, then stays down until one is online again, so an outage costs one wait,
-  and is tried again after six hours at most. A pool that never shows idle runners is
-  tried again after an hour.
-- `zerobill pause runner [duration]` takes it out until `zerobill resume runner`.
+With `self_hosted_on_demand: true`, an empty pool is eligible to provision a runner
+when a job arrives. After a stall the empty pool stays unavailable until a runner
+comes online or the retry period elapses. The retry period is one hour for
+per-job pools and six hours for pools previously observed keeping an idle runner.
+The pool remains unavailable while a job exceeds `queue_timeout`.
 
 A usable hosted choice is held for 15 minutes to reduce switching between hosted tiers.
 Returning to usable self-hosted capacity bypasses the hold. Moving off a runner that
@@ -134,9 +132,9 @@ runs-on: ${{ github.actor == 'renovate[bot]' && vars.BOT_RUNNER || vars.CI_RUNNE
 ```
 
 Most users should use only `CI_RUNNER`. When hosted capacity is exhausted, both
-variables fall back to the configured self-hosted label, even if it is unavailable
-or paused, or to `zerobill-wait` without self-hosting. An unmatched label queues jobs
-until GitHub's queue timeout; changing a variable does not move already-queued jobs.
+`CI_RUNNER` and `BOT_RUNNER` select eligible self-hosted capacity or fall back to
+`zerobill-wait`. Jobs already on the reserved label through these default routes
+need a manual retry after capacity returns.
 Use `runs-on: ${{ vars.HOSTED_VM_RUNNER }}` for individual jobs that must run on
 hosted VMs. Keep other jobs on their existing variable. ZeroBill selects
 GitHub-hosted Ubuntu or, if enabled, Blacksmith from their observed included
@@ -165,7 +163,10 @@ variable. It reads the workflow at the original commit for `push` and
 `${{ vars.CI_RUNNER }}`, `${{ vars.BOT_RUNNER }}`, or `${{ vars.HOSTED_VM_RUNNER }}` label. Fixed labels, group or
 multi-label declarations, conditional expressions, matrix and reusable workflows,
 and other events can leave recovery for the operator. Routing variables are still
-updated according to the normal policy.
+updated according to the normal policy. A stalled self-hosted run is assessed
+for cancellation in the same check, after route reconciliation. An ineligible
+run reports each reason once per attempt in `recovery`. Later checks reassess
+eligibility and can recover the run if the blocker clears.
 
 1. Request normal cancellation once. Already successful, skipped, or neutral jobs
    can remain in the attempt. Running, failed, assigned, or ambiguous jobs block
@@ -215,7 +216,7 @@ Keep the state volume across upgrades. Before downgrading an applied controller,
 stop it and have the operator inspect pending recovery records: older binaries do
 not understand the new request phases. Do not delete the journal to retry recovery.
 
-Without `--apply`, `run` logs the same decisions as JSON lines and writes nothing.
+Without `--apply`, `run` logs routing decisions as JSON lines and writes nothing.
 
 ## Running it as a service
 

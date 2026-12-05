@@ -38,6 +38,7 @@ type Provider struct {
 	Monthly        float64
 	ReservePercent int
 	QueueTimeout   time.Duration
+	OnDemand       bool
 }
 
 // Limit is the metered minutes usable before the reserve.
@@ -85,10 +86,12 @@ func Usable(p Provider, s State) (bool, string) {
 		return false, fmt.Sprintf("a job waited %s", s.OldestQueued.Round(time.Second))
 	case s.Online:
 		return true, "online"
-	case s.Stalled:
-		return false, "no runner since a job stalled"
 	case s.Registered:
 		return false, "offline"
+	case !p.OnDemand:
+		return false, "no matching runner registered"
+	case s.Stalled:
+		return false, "no runner since a job stalled"
 	default:
 		return true, "no runner registered; expecting runners per job"
 	}
@@ -131,7 +134,7 @@ func Decide(rt Route, states map[string]State) Decision {
 		}
 		return Decision{Provider: p.Name, Label: p.Label, Reason: reason(why, skipped)}
 	}
-	return Decision{Provider: rt.Fallback.Name, Label: rt.Fallback.Label, Reason: reason(fallbackReason(rt.Fallback), skipped)}
+	return Decision{Provider: rt.Fallback.Name, Label: rt.Fallback.Label, Reason: reason("no free capacity, jobs queue on zerobill-wait; never assign this label to a runner", skipped)}
 }
 
 func paced(providers []Provider, states map[string]State) (Provider, string) {
@@ -156,13 +159,6 @@ func paced(providers []Provider, states map[string]State) (Provider, string) {
 		return best, fmt.Sprintf("%.0f free minutes left", best.Limit()-states[best.Name].UsedMinutes)
 	}
 	return best, "least used free tier: " + strings.Join(shares, ", ")
-}
-
-func fallbackReason(p Provider) string {
-	if p.Kind == SelfHosted {
-		return "no free capacity, jobs wait for your runner"
-	}
-	return "no free capacity, jobs queue on zerobill-wait; never assign this label to a runner"
 }
 
 func reason(chosen string, skipped []string) string {
@@ -197,7 +193,7 @@ func Hold(d Decision, applied Applied, rt Route, states map[string]State, now ti
 		}
 	}
 	for _, p := range rt.Providers {
-		if p.Name != applied.Provider || p.Label != applied.Label {
+		if p.Kind != Metered || p.Name != applied.Provider || p.Label != applied.Label {
 			continue
 		}
 		s, ok := states[p.Name]

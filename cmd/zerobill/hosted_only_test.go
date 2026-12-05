@@ -131,7 +131,7 @@ func TestHostedOnlyRecoveryLeavesForgeRunQueuedAtQuota(t *testing.T) {
 	r := result(policy.State{Registered: true, OldestQueued: 20 * time.Minute})
 	r.States["github"] = policy.State{UsedMinutes: 2000}
 	r.States["blacksmith"] = policy.State{UsedMinutes: 3000}
-	r.Movable = map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"}}}
+	r.Candidates = map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"}}}
 	step(t, c, 0, r)
 	if got := vars.values["acme/app/CI_RUNNER"]; got != config.WaitingLabel {
 		t.Fatalf("scoped recovery route = %q, want waiting", got)

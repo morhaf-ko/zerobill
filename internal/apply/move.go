@@ -572,6 +572,30 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			}
 		}
 	}
+	for k, skip := range st.RecoverySkips {
+		if now.Sub(skip.Seen) > rerunMemory {
+			delete(st.RecoverySkips, k)
+		}
+	}
+	reportSkip := func(r collect.Run, why string) {
+		k := key(r)
+		if r.Label != config.WaitingLabel {
+			if st.RecoverySkips == nil {
+				st.RecoverySkips = map[string]recoverySkip{}
+			}
+			skip := st.RecoverySkips[k]
+			if skip.Attempt != r.Attempt || skip.Reasons == nil {
+				skip = recoverySkip{Attempt: r.Attempt, Reasons: map[string]bool{}}
+			}
+			reported := skip.Reasons[why]
+			skip.Seen, skip.Reasons[why] = now, true
+			st.RecoverySkips[k] = skip
+			if reported {
+				return
+			}
+		}
+		out.Recovery[k] = fmt.Sprintf("attempt %d: cancel skipped: %s", r.Attempt, why)
+	}
 	for _, r := range stuck {
 		k := key(r)
 		if _, ok := st.Cancelled[k]; ok {
@@ -581,7 +605,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			continue
 		}
 		if len(replacements(r)) == 0 {
-			out.Recovery[k] = "cancel skipped: no fresh replacement routes for repository"
+			reportSkip(r, "no fresh replacement routes for repository")
 			continue
 		}
 		run, err := w.run(r)
@@ -590,7 +614,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			continue
 		}
 		if run.Attempt != r.Attempt || !runnerQueue(run.Status) {
-			out.Recovery[k] = fmt.Sprintf("cancel skipped: attempt changed or run status %q is outside the runner queue", run.Status)
+			reportSkip(r, fmt.Sprintf("attempt changed or run status %q is outside the runner queue", run.Status))
 			continue
 		}
 		jobs, err := w.jobs(r)
@@ -600,12 +624,12 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 		}
 		affected, err := migrationJobs(jobs, r.Label, false)
 		if err != nil {
-			out.Recovery[k] = "cancel skipped: " + err.Error()
+			reportSkip(r, err.Error())
 			continue
 		}
 		plan, err := w.migration(r, run, affected, replacements(r), nil)
 		if err != nil {
-			out.Recovery[k] = "cancel skipped: " + err.Error()
+			reportSkip(r, err.Error())
 			continue
 		}
 		jobs, err = w.jobs(r)
@@ -614,7 +638,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			continue
 		}
 		if err := matchesPlan(jobs, r, false, plan); err != nil {
-			out.Recovery[k] = "cancel skipped: " + err.Error()
+			reportSkip(r, err.Error())
 			continue
 		}
 		latest, err := w.run(r)
@@ -623,7 +647,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			continue
 		}
 		if latest != run {
-			out.Recovery[k] = "cancel skipped: run changed during verification"
+			reportSkip(r, "run changed during verification")
 			continue
 		}
 		m := Moved{Run: r, At: now, Stage: cancelRequested, StageAt: now, Jobs: plan}

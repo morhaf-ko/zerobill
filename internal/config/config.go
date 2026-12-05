@@ -32,6 +32,7 @@ type Config struct {
 	Owner                    string        `yaml:"owner"`
 	HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories,omitempty"`
 	SelfHostedLabel          string        `yaml:"self_hosted_label,omitempty"`
+	SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand,omitempty"`
 	Blacksmith               bool          `yaml:"blacksmith,omitempty"`
 	GitHubReservePercent     int           `yaml:"github_reserve_percent"`
 	BlacksmithReservePercent int           `yaml:"blacksmith_reserve_percent"`
@@ -84,6 +85,7 @@ func Load(path string) (*Config, error) {
 		Owner                    string        `yaml:"owner"`
 		HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories"`
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
+		SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand"`
 		Blacksmith               bool          `yaml:"blacksmith"`
 		Notify                   string        `yaml:"notify"`
 		ReservePercent           yaml.Node     `yaml:"reserve_percent"`
@@ -105,6 +107,7 @@ func Load(path string) (*Config, error) {
 	c.Owner, c.SelfHostedLabel, c.Blacksmith, c.Notify = file.Owner, file.SelfHostedLabel, file.Blacksmith, file.Notify
 	c.CheckInterval, c.QueueTimeout = file.CheckInterval, file.QueueTimeout
 	c.HostedOnlyRepositories = file.HostedOnlyRepositories
+	c.SelfHostedOnDemand = file.SelfHostedOnDemand
 	for _, field := range []struct {
 		name    string
 		node    yaml.Node
@@ -179,12 +182,20 @@ func FromEnv() (*Config, bool, error) {
 			*target = n
 		}
 	}
-	switch v := os.Getenv("ZEROBILL_BLACKSMITH"); v {
-	case "", "false":
-	case "true":
-		c.Blacksmith = true
-	default:
-		return nil, true, fmt.Errorf("ZEROBILL_BLACKSMITH is %q; use true or false", v)
+	for _, setting := range []struct {
+		name  string
+		value *bool
+	}{
+		{"ZEROBILL_BLACKSMITH", &c.Blacksmith},
+		{"ZEROBILL_SELF_HOSTED_ON_DEMAND", &c.SelfHostedOnDemand},
+	} {
+		switch v := os.Getenv(setting.name); v {
+		case "", "false":
+		case "true":
+			*setting.value = true
+		default:
+			return nil, true, fmt.Errorf("%s is %q; use true or false", setting.name, v)
+		}
 	}
 	if err := c.check(); err != nil {
 		return nil, true, fmt.Errorf("environment: %w", err)
@@ -254,6 +265,7 @@ func Create(path string, c Config) error {
 		help      string
 	}{
 		{"self_hosted_label", defaultExample(c.SelfHostedLabel, "home-ci"), c.SelfHostedLabel == "", "Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.\nOnly include machines you want used automatically. Omit without your own runners."},
+		{"self_hosted_on_demand", c.SelfHostedOnDemand, !c.SelfHostedOnDemand, "Allow an empty pool that provisions runners per job."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
 		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
 		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance."},

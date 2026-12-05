@@ -110,7 +110,14 @@ type State struct {
 	// Cancelled holds pending recoveries and failures awaiting operator attention.
 	Cancelled map[string]Moved `json:"cancelled,omitempty"`
 	// Rerun holds handled runs, including externally completed attempts, to prevent loops.
-	Rerun map[string]Moved `json:"rerun,omitempty"`
+	Rerun         map[string]Moved        `json:"rerun,omitempty"`
+	RecoverySkips map[string]recoverySkip `json:"recovery_skips,omitempty"`
+}
+
+type recoverySkip struct {
+	Attempt int             `json:"attempt"`
+	Seen    time.Time       `json:"seen"`
+	Reasons map[string]bool `json:"reasons"`
 }
 
 // Moved tracks one owned recovery. Empty Stage means normal cancellation was accepted.

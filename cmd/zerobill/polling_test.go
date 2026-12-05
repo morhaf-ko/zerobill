@@ -230,7 +230,7 @@ func TestPollingFailsOverAndVerifiesReplacement(t *testing.T) {
 		resp.Body = io.NopCloser(strings.NewReader(body))
 		return resp, nil
 	})
-	cfg := &config.Config{Owner: "org", SelfHostedLabel: "home", QueueTimeout: time.Minute, CheckInterval: time.Minute}
+	cfg := &config.Config{Owner: "org", SelfHostedLabel: "home", SelfHostedOnDemand: true, QueueTimeout: time.Minute, CheckInterval: time.Minute}
 	a := &app{cfg: cfg, gh: gh, stateDir: t.TempDir(), org: true}
 	a.providers, a.routes = build(cfg, 2000)
 	a.col = &collect.Collector{GH: gh, Owner: cfg.Owner, Org: true, Now: func() time.Time { return at }}

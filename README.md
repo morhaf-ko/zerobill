@@ -37,7 +37,8 @@ runners or turns machines on.
 
 Checks run every 5 minutes by default, configurable down to 1 minute. With
 `run --apply`, zerobill also cancels and reruns eligible jobs stalled on an
-unavailable self-hosted label. Already started or failed jobs are left alone.
+unavailable self-hosted label. If cancellation is unsafe or the replacement
+route cannot be verified, the check logs the reason once per run attempt.
 
 ## Installation
 
@@ -146,6 +147,7 @@ owner: your-org
 
 # Optional label shared only by machines you want used automatically.
 # self_hosted_label: home-ci
+# self_hosted_on_demand: false
 
 # Enable after installing the Blacksmith GitHub App.
 # blacksmith: false
@@ -169,14 +171,14 @@ ranges and environment settings. Upgrading from v0.3.5 or earlier requires renam
 2. Otherwise select the hosted provider with the lowest fraction of its usable
    allowance consumed. By default, a 5% reserve leaves 1,900 of 2,000 GitHub
    minutes usable, and a 0% reserve leaves all 3,000 Blacksmith minutes usable.
-3. Stop selecting a tier at its reserve. When no hosted capacity remains, jobs wait
-   on the self-hosted label or on reserved label `zerobill-wait` when no self-hosted route applies. [Hosted-only repositories](docs/reference.md#routing) always use that reserved label when their included hosted capacity is exhausted.
+3. Stop selecting a tier at its reserve. When no eligible capacity remains,
+   jobs queue on reserved label `zerobill-wait`.
 
-Returning self-hosted capacity bypasses the 15-minute hold between hosted choices.
-An empty matching pool is initially assumed to create runners on demand: selecting
-its label does not prove a machine is online. A queued job exceeding `queue_timeout`
-marks that capacity unavailable. [Availability rules](docs/reference.md#how-a-runner-counts-as-down)
-explain retry and warm-pool behavior.
+By default a matching runner must be registered and online. Set
+`self_hosted_on_demand: true` only for a pool that creates runners per job.
+A job waiting past `queue_timeout` makes the pool unavailable. Returning
+self-hosted capacity bypasses the 15-minute hold between hosted choices.
+See the [availability rules](docs/reference.md#how-a-runner-counts-as-down).
 
 Configure `notify` for routing-change messages and low-capacity warnings. The
 default warning is at 20% of each provider’s full allowance remaining. The warning
