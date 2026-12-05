@@ -135,11 +135,10 @@ machine. Matching online capacity is preferred on the next successful check. The
 default interval is 5 minutes; `check_interval: 1m` makes checks more frequent.
 GitHub reporting and collection time also affect detection.
 
-An empty matching pool is assumed to start runners on demand. A log reason such
-as `no runner registered; expecting runners per job` is an assumption, not an online
-check. Require `observed.runner.online: true` and `reason: online`, then run the test
-workflow again to prove execution. An idle runner in an existing GARM/ARC pool
-makes returning capacity observable; see the [runner guide](homelab.md).
+An empty pool is unavailable by default. Set `self_hosted_on_demand: true`
+only for a pool that provisions runners per job. To verify a warm runner, check
+`observed.runner.online: true` and `reason: online`, then rerun the test workflow
+to prove execution. See the [runner guide](homelab.md).
 
 To test fallback, use a dedicated test owner and controller with no other workloads.
 On that controller, pause the runner, wait for a successful hosted choice and run
@@ -163,7 +162,7 @@ A hosted test can be billed; check free capacity and provider spending limits fi
 | --- | --- |
 | Status says setup is incomplete | Follow its `Next` commands; check owner, account, repository visibility and permissions |
 | First scan has no routing log yet | Allow the initial monthly scan to finish; preserve state instead of repeatedly restarting |
-| A label is selected but a job is queued | Check GitHub's runner list and job labels; an empty pool may be treated as on-demand |
+| A label is selected but a job is queued | Check GitHub's runner list and job labels; only opted-in on-demand pools can receive a job while empty |
 | A variable changed but an old job still waits | Inspect that run's original labels; dispatch a fresh manual test |
 | Local status differs from the VPS | Inspect the deployed controller's config and logs; local status reads the local snapshot |
 | A provider cannot be read | Repair the reported access or API failure; failed reads leave existing variables unchanged |

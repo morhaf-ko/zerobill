@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,13 +116,30 @@ func TestSelfHostedOrg(t *testing.T) {
 	if !s.Online || s.OldestQueued != 12*time.Minute {
 		t.Fatalf("got %+v, want online with a 12m queue", s)
 	}
-	// Run 2 has a started job, run 3 a job queued on a healthy label, run 4 a failed
-	// job a rerun would repeat, and run 5 no job on the label.
-	if len(movable) != 1 || movable[0] != (Run{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"}) {
-		t.Fatalf("movable %+v, want only run 1", movable)
+	// Run 2 reaches recovery assessment for its stalled job despite a started sibling.
+	want := []Run{
+		{Repo: "acme/app", ID: 1, Attempt: 1, Label: "home-ci"},
+		{Repo: "acme/app", ID: 2, Attempt: 1, Label: "home-ci"},
+	}
+	if !slices.Equal(movable, want) {
+		t.Fatalf("recovery candidates %+v, want %+v", movable, want)
 	}
 	if f.hits["/orgs/acme/actions/runners"] != 2 {
 		t.Fatalf("runner list not paginated: %d requests", f.hits["/orgs/acme/actions/runners"])
+	}
+}
+
+func TestSelfHostedReportsStalledRunWithSibling(t *testing.T) {
+	f := newFake(t)
+	f.json("/orgs/acme/actions/runners", `{"runners":[]}`)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":1,"run_attempt":1,"status":"in_progress"}]}`)
+	f.json("/repos/acme/app/actions/runs/1/jobs", fmt.Sprintf(`{"jobs":[
+		{"id":10,"status":"queued","labels":["home-ci"],"created_at":%q},
+		{"id":11,"status":"in_progress","labels":["ubuntu-24.04"],"created_at":%q}]}`, ts(4*time.Minute), ts(4*time.Minute)))
+
+	s, runs, _, err := f.collector("acme", "acme/app").selfHosted("home-ci", 2*time.Minute)
+	if err != nil || s.OldestQueued != 4*time.Minute || len(runs) != 1 || runs[0].ID != 1 {
+		t.Fatalf("stalled run was not sent for recovery assessment: state=%+v runs=%+v err=%v", s, runs, err)
 	}
 }
 
@@ -423,8 +441,8 @@ func TestActiveJobsRevalidatedWhenRunListIsUnchanged(t *testing.T) {
 		if len(got.Errors) != 0 || got.States["runner"].OldestQueued != time.Duration(i)*time.Minute {
 			t.Fatalf("minute %d: %+v", i, got)
 		}
-		if (i > 0) != (len(got.Movable["runner"]) == 1) {
-			t.Fatalf("minute %d: movable=%v", i, got.Movable)
+		if (i > 0) != (len(got.Candidates["runner"]) == 1) {
+			t.Fatalf("minute %d: movable=%v", i, got.Candidates)
 		}
 	}
 	if f.hits[runs] != 6 || f.hits[jobs] != 3 {

@@ -44,10 +44,9 @@ type Result struct {
 	Errors        map[string]string
 	AccessProblem bool
 	RateLimited   bool
-	// Movable lists, per self-hosted provider, runs with a job queued on its label
-	// that can be cancelled and rerun without stopping a started job.
-	Movable map[string][]Run
-	Queues  map[string]QueueDiagnostics
+	// Candidates lists runs to assess for recovery when a self-hosted pool is unavailable.
+	Candidates map[string][]Run
+	Queues     map[string]QueueDiagnostics
 }
 
 type QueueDiagnostics struct {
@@ -66,21 +65,21 @@ type Run struct {
 // Observe collects state for each provider. A failed provider is reported in
 // Result.Errors and left out of Result.States, so the policy skips it.
 func (c *Collector) Observe(providers []policy.Provider) Result {
-	r := Result{States: map[string]policy.State{}, Errors: map[string]string{}, Movable: map[string][]Run{}, Queues: map[string]QueueDiagnostics{}}
+	r := Result{States: map[string]policy.State{}, Errors: map[string]string{}, Candidates: map[string][]Run{}, Queues: map[string]QueueDiagnostics{}}
 	month := c.now().Format("2006-01")
 	for _, p := range providers {
 		var s policy.State
 		var err error
 		switch p.Name {
 		case "runner":
-			var movable []Run
+			var candidates []Run
 			var diagnostic QueueDiagnostics
-			s, movable, diagnostic, err = c.selfHosted(p.Label, p.QueueTimeout)
+			s, candidates, diagnostic, err = c.selfHosted(p.Label, p.QueueTimeout)
 			if err == nil {
 				r.Queues[p.Name] = diagnostic
 			}
-			if len(movable) > 0 {
-				r.Movable[p.Name] = movable
+			if len(candidates) > 0 {
+				r.Candidates[p.Name] = candidates
 			}
 		case "blacksmith":
 			var u *usage
@@ -158,9 +157,7 @@ type job struct {
 }
 
 // selfHosted reads whether runners carry label and are online, and the age of the
-// oldest job queued on it. It also returns the runs that can move off the label:
-// every queued job is on it, no job is running, and no completed job failed or
-// was cancelled, so rerunning failed jobs reruns only what zerobill cancelled.
+// oldest job queued on it. Stalled runs reach recovery assessment even when a sibling pins them.
 func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.State, []Run, QueueDiagnostics, error) {
 	if timeout == 0 {
 		timeout = policy.MaxQueueWait
@@ -207,12 +204,12 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 		diagnostic.Pool = "no matching runner registered"
 	}
 
-	oldest, movable, err := c.queued(c.Repositories, label, timeout, inventory, diagnostic.Causes)
+	oldest, candidates, err := c.queued(c.Repositories, label, timeout, inventory, diagnostic.Causes)
 	if err != nil {
 		return policy.State{}, nil, QueueDiagnostics{}, err
 	}
 	s.OldestQueued = oldest
-	return s, movable, diagnostic, nil
+	return s, candidates, diagnostic, nil
 }
 
 // Waiting finds unstarted jobs on the reserved label in the requested repositories.
@@ -222,7 +219,7 @@ func (c *Collector) Waiting(repos []string) ([]Run, error) {
 }
 
 func (c *Collector) queued(repos []string, label string, timeout time.Duration, inventory map[string][]runner, causes map[string]int) (time.Duration, []Run, error) {
-	var movable []Run
+	var candidates []Run
 	var oldest time.Duration
 	now := c.now()
 	for _, repo := range repos {
@@ -249,7 +246,7 @@ func (c *Collector) queued(repos []string, label string, timeout time.Duration, 
 				if err != nil {
 					return 0, nil, err
 				}
-				onLabel, pinned := false, false
+				onLabel, stalled, pinned := false, false, false
 				for _, j := range jobs {
 					switch {
 					case j.Status == "queued" && slices.Contains(j.Labels, label):
@@ -267,6 +264,7 @@ func (c *Collector) queued(repos []string, label string, timeout time.Duration, 
 							pinned = true
 						} else {
 							onLabel = true
+							stalled = stalled || age > timeout
 							oldest = max(oldest, age)
 						}
 						causes[queueCause(runners, j.Labels, age, timeout)]++
@@ -278,13 +276,13 @@ func (c *Collector) queued(repos []string, label string, timeout time.Duration, 
 						pinned = true
 					}
 				}
-				if onLabel && !pinned {
-					movable = append(movable, Run{Repo: repo, ID: run.ID, Attempt: run.RunAttempt, Label: label})
+				if onLabel && (!pinned || (stalled && label != config.WaitingLabel)) {
+					candidates = append(candidates, Run{Repo: repo, ID: run.ID, Attempt: run.RunAttempt, Label: label})
 				}
 			}
 		}
 	}
-	return oldest, movable, nil
+	return oldest, candidates, nil
 }
 
 func hasLabel(r runner, label string) bool {

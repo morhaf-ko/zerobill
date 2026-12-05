@@ -10,7 +10,7 @@ var (
 	runner     = Provider{Name: "runner", Label: "home-ci", Kind: SelfHosted}
 	blacksmith = Provider{Name: "blacksmith", Label: "blacksmith-2vcpu-ubuntu-2404", Kind: Metered, Monthly: 3000, ReservePercent: 10}
 	github     = Provider{Name: "github", Label: "ubuntu-latest", Kind: Metered, Monthly: 2000, ReservePercent: 10}
-	ci         = Route{Variable: "CI_RUNNER", Providers: []Provider{runner, blacksmith, github}, Fallback: runner}
+	ci         = Route{Variable: "CI_RUNNER", Providers: []Provider{runner, blacksmith, github}, Fallback: Provider{Name: "waiting", Label: "zerobill-wait"}}
 )
 
 func TestUsable(t *testing.T) {
@@ -23,9 +23,9 @@ func TestUsable(t *testing.T) {
 	}{
 		{"online runner", runner, State{Online: true, Registered: true}, true, "online"},
 		{"registered but offline", runner, State{Registered: true}, false, "offline"},
-		{"no runner registered, per-job pool", runner, State{}, true, "runners per job"},
+		{"unregistered pool", runner, State{}, false, "no matching runner registered"},
 		{"queue stall", runner, State{Online: true, Registered: true, OldestQueued: 11 * time.Minute}, false, "a job waited 11m0s"},
-		{"stall latch", runner, State{Stalled: true}, false, "stalled"},
+		{"unregistered after stall", runner, State{Stalled: true}, false, "no matching runner registered"},
 		{"paused", runner, State{Online: true, Paused: "paused"}, false, "paused"},
 		{"free minutes left", github, State{UsedMinutes: 1000}, true, "800 free minutes left"},
 		{"at the 10% reserve", github, State{UsedMinutes: 1800}, false, "reserve"},
@@ -50,7 +50,7 @@ func TestDecide(t *testing.T) {
 		{"runner first", map[string]State{"runner": {Online: true}, "blacksmith": {}, "github": {}}, "runner", "online"},
 		{"least used free tier", map[string]State{"runner": {Registered: true}, "blacksmith": {UsedMinutes: 900}, "github": {UsedMinutes: 700}}, "blacksmith", "blacksmith 33%, github 39%"},
 		{"tier at reserve is skipped", map[string]State{"runner": {Registered: true}, "blacksmith": {UsedMinutes: 2700}, "github": {UsedMinutes: 100}}, "github", "1700 free minutes left"},
-		{"nothing free waits on the runner", map[string]State{"runner": {Registered: true}, "blacksmith": {UsedMinutes: 2700}, "github": {UsedMinutes: 1800}}, "runner", "jobs wait for your runner"},
+		{"nothing usable queues on the reserved label", map[string]State{"runner": {Registered: true}, "blacksmith": {UsedMinutes: 2700}, "github": {UsedMinutes: 1800}}, "waiting", "jobs queue on zerobill-wait"},
 		{"unobserved provider is skipped", map[string]State{"github": {}}, "github", "runner: not observed"},
 	}
 	for _, tt := range tests {

@@ -37,8 +37,30 @@ func TestBuild(t *testing.T) {
 		names = append(names, p.Name)
 	}
 	if !slices.Equal(names, []string{"runner", "blacksmith", "github"}) || len(providers) != 3 ||
-		routes[1].Variable != "BOT_RUNNER" || len(routes[1].Providers) != 2 || routes[1].Fallback.Name != "runner" || providers[2].Monthly != 3000 {
+		routes[1].Variable != "BOT_RUNNER" || len(routes[1].Providers) != 3 || routes[1].Providers[2].Name != "runner" || routes[1].Fallback.Name != "waiting" || providers[2].Monthly != 3000 {
 		t.Fatalf("full: %+v %+v", providers, routes)
+	}
+}
+
+func TestUnavailableRunnerAtHostedReserve(t *testing.T) {
+	c, _ := newTestController(t, false)
+	r := result(policy.State{Registered: true})
+	r.States["github"] = policy.State{UsedMinutes: 2000}
+	r.States["blacksmith"] = policy.State{UsedMinutes: 3000}
+	for _, route := range step(t, c, 0, r).Routes {
+		if route.Label != config.WaitingLabel {
+			t.Errorf("%s selected unavailable runner: %+v", route.Variable, route)
+		}
+	}
+	r.States["runner"] = policy.State{Registered: true, Online: true}
+	for _, route := range step(t, c, time.Minute, r).Routes {
+		if route.Variable != discover.HostedVMRunner && route.Label != "home-ci" {
+			t.Errorf("%s skipped usable runner: %+v", route.Variable, route)
+		}
+	}
+	r.States["github"] = policy.State{}
+	if route := step(t, c, 2*time.Minute, r).Routes[1]; route.Provider != "github" || route.Held {
+		t.Errorf("BOT_RUNNER held self-hosted after hosted capacity returned: %+v", route)
 	}
 }
 
@@ -168,7 +190,7 @@ func testRecoveryJourney(t *testing.T, source string) {
 		r.States["runner"] = policy.State{Online: true, Registered: true}
 		scanWaiting = func([]string) ([]collect.Run, error) { return []collect.Run{run}, nil }
 	} else {
-		r.Movable = map[string][]collect.Run{"runner": {run}}
+		r.Candidates = map[string][]collect.Run{"runner": {run}}
 	}
 	l := stepWithWaiting(t, c, 0, r, scanWaiting)
 	if len(l.Cancelled) != 1 {
@@ -243,7 +265,7 @@ func TestConfiguredReserveRoutesAndHolds(t *testing.T) {
 	for _, reserve := range []int{0, 25, 99} {
 		_, routes := build(&config.Config{Owner: "acme", SelfHostedLabel: "home-ci", Blacksmith: true, GitHubReservePercent: 99 - reserve, BlacksmithReservePercent: reserve}, 2000)
 		for _, rt := range routes {
-			states := map[string]policy.State{"runner": {Registered: true}}
+			states := map[string]policy.State{"runner": {Registered: true, Online: true}}
 			for _, p := range rt.Providers {
 				if p.Kind == policy.Metered {
 					percent := reserve
@@ -380,7 +402,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 	}
 }
 
-func TestQueueStallRecovery(t *testing.T) {
+func TestOnDemandQueueStallRecovery(t *testing.T) {
 	type at struct {
 		at    time.Duration
 		s     policy.State
@@ -424,6 +446,8 @@ func TestQueueStallRecovery(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := newTestController(t, false)
+			c.a.cfg.SelfHostedOnDemand = true
+			c.a.providers, c.a.routes = build(c.a.cfg, 2000)
 			for _, s := range steps {
 				if got := step(t, c, s.at, result(s.s)).Routes[0].Label; got != s.label {
 					t.Fatalf("at %s: got %s", s.at, got)
@@ -636,6 +660,7 @@ func TestHostedOnlyExhaustionWaits(t *testing.T) {
 
 func TestConfiguredQueueTimeoutLatchesAndRecovers(t *testing.T) {
 	c, _ := newTestController(t, false)
+	c.a.cfg.SelfHostedOnDemand = true
 	c.a.cfg.QueueTimeout = 7 * time.Minute
 	c.a.cfg.CheckInterval = time.Minute
 	c.a.providers, c.a.routes = build(c.a.cfg, 2000)

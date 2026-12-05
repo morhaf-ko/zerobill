@@ -27,7 +27,7 @@ func noop() error { return nil }
 
 type moveFixture struct {
 	run                                            remoteRun
-	workflow                                       string
+	workflow, event                                string
 	workflowError                                  int
 	jobs                                           map[int][]recoveryJob
 	posts                                          []string
@@ -48,7 +48,7 @@ func queuedJob() recoveryJob {
 
 func newMoveFixture(t *testing.T) *moveFixture {
 	t.Helper()
-	f := &moveFixture{workflow: "jobs:\n  build:\n    runs-on: ${{ vars.CI_RUNNER }}\n", run: remoteRun{Status: "queued", Attempt: 1}, jobs: map[int][]recoveryJob{1: {queuedJob()}}, forceCompletes: true, rerunAdvances: true}
+	f := &moveFixture{event: "push", workflow: "jobs:\n  build:\n    runs-on: ${{ vars.CI_RUNNER }}\n", run: remoteRun{Status: "queued", Attempt: 1}, jobs: map[int][]recoveryJob{1: {queuedJob()}}, forceCompletes: true, rerunAdvances: true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			switch r.URL.Path {
@@ -73,7 +73,7 @@ func newMoveFixture(t *testing.T) *moveFixture {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"status": f.run.Status, "conclusion": f.run.Conclusion, "run_attempt": f.run.Attempt,
-					"path": ".github/workflows/ci.yml", "event": "push", "head_sha": fixtureSHA,
+					"path": ".github/workflows/ci.yml", "event": f.event, "head_sha": fixtureSHA,
 				})
 				return
 			}
@@ -585,6 +585,47 @@ func TestMoveLegacyCancellationKeepsOwnershipWithoutPosting(t *testing.T) {
 	f.move(t, &st, time.Minute, moveRun)
 	if m := st.Cancelled[key(moveRun)]; len(f.posts) != 0 || !m.NeedsAttention() || !strings.Contains(m.Problem, "no job and replacement route evidence") {
 		t.Fatalf("posts=%v record=%+v", f.posts, m)
+	}
+}
+
+func TestMoveReportsBlockedAttemptOnceAndStillRechecks(t *testing.T) {
+	f := newMoveFixture(t)
+	f.jobs[1] = append(f.jobs[1], recoveryJob{ID: 11, Name: "checks", Status: "in_progress"})
+	path := filepath.Join(t.TempDir(), "applied.json")
+	var st State
+	k := key(moveRun)
+	first := f.move(t, &st, 0, moveRun)
+	if !strings.Contains(first.Recovery[k], "checks") || len(f.posts) != 0 {
+		t.Fatalf("blocked run: recovery=%v posts=%v", first.Recovery, f.posts)
+	}
+	if err := SaveState(path, st); err != nil {
+		t.Fatal(err)
+	}
+	st, err := LoadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.move(t, &st, time.Minute, moveRun); got.Recovery[k] != "" || len(f.posts) != 0 {
+		t.Fatalf("duplicate report: recovery=%v posts=%v", got.Recovery, f.posts)
+	}
+	f.jobs[1][1].Status, f.jobs[1][1].Conclusion = "completed", "success"
+	if got := f.move(t, &st, 2*time.Minute, moveRun); len(got.Cancelled) != 1 || !slices.Equal(f.posts, []string{"cancel"}) {
+		t.Fatalf("eligible run was not retried: %+v posts=%v", got, f.posts)
+	}
+}
+
+func TestMoveReportsUnsupportedPullRequestOnce(t *testing.T) {
+	f := newMoveFixture(t)
+	f.event = "pull_request"
+	f.workflow += "  checks:\n    uses: ./.github/workflows/checks.yml\n"
+	var st State
+	k := key(moveRun)
+	first := f.move(t, &st, 0, moveRun)
+	if !strings.Contains(first.Recovery[k], "workflow revision cannot be verified") || len(f.posts) != 0 {
+		t.Fatalf("unsupported attempt: recovery=%v posts=%v", first.Recovery, f.posts)
+	}
+	if got := f.move(t, &st, time.Minute, moveRun); got.Recovery[k] != "" || len(f.posts) != 0 {
+		t.Fatalf("duplicate report: recovery=%v posts=%v", got.Recovery, f.posts)
 	}
 }
 

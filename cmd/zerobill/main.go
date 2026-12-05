@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,14 +214,15 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 	github := policy.Provider{Name: "github", Label: githubLabel, Kind: policy.Metered, Monthly: githubMinutes, ReservePercent: cfg.GitHubReservePercent}
 	hosted = append(hosted, github)
 	waiting := policy.Provider{Name: "waiting", Label: config.WaitingLabel}
-	ci, fallback := hosted, waiting
+	ci, bot := hosted, hosted
 	if cfg.SelfHostedLabel != "" {
-		runner := policy.Provider{Name: "runner", Label: cfg.SelfHostedLabel, Kind: policy.SelfHosted, QueueTimeout: cfg.QueueTimeout}
-		ci, fallback = append([]policy.Provider{runner}, hosted...), runner
+		runner := policy.Provider{Name: "runner", Label: cfg.SelfHostedLabel, Kind: policy.SelfHosted, QueueTimeout: cfg.QueueTimeout, OnDemand: cfg.SelfHostedOnDemand}
+		ci = append([]policy.Provider{runner}, hosted...)
+		bot = append(slices.Clone(hosted), runner)
 	}
 	routes := []policy.Route{
-		{Variable: "CI_RUNNER", Providers: ci, Fallback: fallback},
-		{Variable: "BOT_RUNNER", Providers: hosted, Fallback: fallback},
+		{Variable: "CI_RUNNER", Providers: ci, Fallback: waiting},
+		{Variable: "BOT_RUNNER", Providers: bot, Fallback: waiting},
 		{Variable: discover.HostedVMRunner, Providers: hosted, Fallback: waiting},
 	}
 	for _, name := range cfg.HostedOnlyRepositories {

@@ -605,7 +605,7 @@ func (c *controller) stuck(states map[string]policy.State, r collect.Result) []c
 		}
 		if s, ok := states[p.Name]; ok {
 			if usable, _ := policy.Usable(p, s); !usable {
-				runs = append(runs, r.Movable[p.Name]...)
+				runs = append(runs, r.Candidates[p.Name]...)
 			}
 		}
 	}

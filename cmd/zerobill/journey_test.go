@@ -177,7 +177,7 @@ func TestSetupToRoutingJourney(t *testing.T) {
 	online = false
 	check(2*time.Minute, githubLabel)
 	used = 1900
-	check(3*time.Minute, "home-ci")
+	check(3*time.Minute, config.WaitingLabel)
 	cfg.SelfHostedLabel = ""
 	a.providers, a.routes = build(cfg, 2000)
 	c = start(true)

@@ -3,6 +3,7 @@ owner: your-org
 # Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.
 # Only include machines you want used automatically. Omit without your own runners.
 # self_hosted_label: home-ci
+# self_hosted_on_demand: false
 
 # Enable only after installing the Blacksmith GitHub App.
 # blacksmith: false
