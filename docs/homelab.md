@@ -54,8 +54,8 @@ zerobill pause runner 14d
 
 Wait for a successful applied check on that controller. Inspect `paused.runner`
 and the route in its JSON log, then verify the repository's actual runner variable.
-If hosted free capacity is at its reserve, jobs can still wait for the self-hosted
-label. Use the [private acceptance workflow](testing.md#private-repository-acceptance)
+While the runner is paused and hosted free capacity is at its reserve, jobs queue
+on `zerobill-wait`. Use the [private acceptance workflow](testing.md#private-repository-acceptance)
 if you need proof that GitHub can assign and start a job on the selected route.
 
 `zerobill resume runner` brings it back early. Verify the next successful applied
@@ -64,21 +64,24 @@ check before relying on self-hosted capacity.
 ## Runners created per job, such as GARM
 
 [GARM](https://github.com/cloudbase/garm) and Actions Runner Controller create a runner
-for each job. zerobill works with them; three settings make it work well:
+for each job. Configure the pool and label together:
 
 - **Use the label every pool shares.** If GARM has a forge pool and a laptop pool, both
   labelled `home-ci` with priorities, set `self_hosted_label: home-ci` only if you want
   both included. Give optional machines a separate label to exclude them. GARM still picks which pool
   runs the job; zerobill only decides between your pools and the free tiers.
-- **Keep at least one idle runner** (GARM's `min-idle-runners`). zerobill then sees
-  your pool as warm: when the machine goes off it waits for one job to stall, moves CI to
-  the free tiers, and comes back on the next successful check after an idle runner is online again. Without idle
-  runners it cannot tell "off" from "no job yet", so it retries an hour after the stall.
+- **Keep an idle runner online** with a warm pool, such as GARM's
+  `min-idle-runners`. Zerobill sees the pool return on a successful check once
+  a matching runner is online.
+- **Opt in for pools that register only after a job queues.** Set
+  `self_hosted_on_demand: true` to allow a pool with no matching registrations.
+  See the [availability rules](reference.md#how-a-runner-counts-as-down) for
+  retry timing after a queue stall.
 - **Register the pools where zerobill reads runners:** at organization level when
   `owner` is an organization, on the repositories for a personal account.
 
-When the machine that runs your jobs is off, GARM removes its runners. The first job
-can wait longer than `queue_timeout` (default 2 minutes). When an eligible hosted
+A job can wait longer than `queue_timeout` (default 2 minutes) if its runner
+goes offline after the job queues or an on-demand pool fails to start it. When an eligible hosted
 tier has free capacity, zerobill can move `CI_RUNNER` and recover a queued job that
 passes the [recovery guards](reference.md#what-run---apply-does). Later jobs read
 the new label. Compare cold-start time with `queue_timeout`, and check the runner
