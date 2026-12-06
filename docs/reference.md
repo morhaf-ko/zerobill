@@ -19,7 +19,8 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | Key | Meaning |
 | --- | --- |
 | `owner` | Required. The GitHub user or organization whose private repositories zerobill routes. |
-| `self_hosted_label` | Optional GitHub Actions label shared by self-hosted machines zerobill may select. Find it in Settings → Actions → Runners. |
+| `self_hosted_label` | Optional. The GitHub Actions label or ARC scale-set name zerobill writes to route jobs to self-hosted capacity. |
+| `self_hosted_name_prefix` | Optional. Also match registered runners whose names start with this exact, case-sensitive prefix. Set alongside `self_hosted_label`. |
 | `self_hosted_on_demand` | Defaults to `false`. Set `true` only if your pool provisions runners per job and may have no registrations between jobs. |
 | `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
@@ -30,7 +31,8 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | `alert_remaining_percent` | Warn at this percentage of each full hosted allowance remaining. Default 20; integer 0–99; 0 disables warnings. Choose a value above the reserves of enabled providers for advance notice. |
 | `notify` | A URL told whenever a variable's choice changes: an [ntfy](https://ntfy.sh/) topic, a Discord or Slack webhook, or anything that accepts a plain-text POST. Without `--apply` the message ends in `[log only]`, and every restart reports the first choice again, since nothing is saved. Routing-change send failures are logged and not retried. Low-capacity warnings are sent only with `--apply` and complete reads; successful warnings are saved once per provider, owner and UTC month. Failed low-capacity sends retry on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
-Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`, `ZEROBILL_BLACKSMITH` (`true`),
+Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`,
+`ZEROBILL_SELF_HOSTED_NAME_PREFIX`, `ZEROBILL_BLACKSMITH` (`true`),
 `ZEROBILL_SELF_HOSTED_ON_DEMAND` (`true`), `ZEROBILL_HOSTED_ONLY_REPOSITORIES` (comma-separated names),
 `ZEROBILL_GITHUB_RESERVE_PERCENT`, `ZEROBILL_BLACKSMITH_RESERVE_PERCENT`, `ZEROBILL_ALERT_REMAINING_PERCENT`,
 `ZEROBILL_CHECK_INTERVAL`, `ZEROBILL_QUEUE_TIMEOUT` and `ZEROBILL_NOTIFY` instead; when `ZEROBILL_OWNER` is set
@@ -47,6 +49,13 @@ Rename old `runner` / `ZEROBILL_RUNNER` settings to `self_hosted_label` /
 State lives in `~/.local/state/zerobill` (`$XDG_STATE_HOME/zerobill`): a cache of this
 month's jobs, the latest status snapshot, the last applied decision per variable,
 and pauses.
+
+### Actions Runner Controller
+
+For a scale set named `home-ci`, configure `self_hosted_label: home-ci` and
+`self_hosted_name_prefix: home-ci-runner-`. The trailing hyphen is part of the
+prefix. A runner matches by label or name prefix. Job routing and stall detection
+use the scale-set name. Leaving the prefix unset uses label matching alone.
 
 ## Access
 
@@ -196,7 +205,8 @@ delivery. `force_cancel_requested` records that GitHub accepted a request.
 The JSON log reports workflow discovery coverage and `check_delayed_by` when a
 check starts late. Inspect `observed.runner.queue` for runner inventory and queue
 observations. Busy runners, offline runners, and an empty inventory have different
-signals. Visible runners must carry every requested label, and an organization
+signals. Queue diagnostics accept a name match for the configured self-hosted
+label and require any extra requested labels on the runner. Organization
 inventory cannot establish runner-group access for a repository or workflow.
 Missing, future, or stale job observations leave queue age unknown. A short wait
 with no registration can be a cold start, and a wait beyond `queue_timeout` can

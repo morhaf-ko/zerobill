@@ -129,6 +129,53 @@ func TestSelfHostedOrg(t *testing.T) {
 	}
 }
 
+func TestSelfHostedRunnerNamePrefix(t *testing.T) {
+	for _, tt := range []struct {
+		name, label, prefix, runner string
+		registered, online          bool
+	}{
+		{"label only", "home-ci", "", `{"status":"online","labels":[{"name":"home-ci"}]}`, true, true},
+		{"label with prefix configured", "home-ci", "home-ci-runner-", `{"name":"regular","status":"online","labels":[{"name":"home-ci"}]}`, true, true},
+		{"name only", "home-ci", "home-ci-runner-", `{"name":"home-ci-runner-abc","status":"online","labels":[]}`, true, true},
+		{"offline name match", "home-ci", "home-ci-runner-", `{"name":"home-ci-runner-abc","status":"offline","labels":[]}`, true, false},
+		{"partial name", "home-ci", "home-ci-runner-", `{"name":"home-ci-runner","status":"online","labels":[]}`, false, false},
+		{"different scale set", "home-ci", "home-ci-runner-", `{"name":"home-ci-extra-runner-abc","status":"online","labels":[]}`, false, false},
+		{"both unset", "", "", `{"name":"home-ci-runner-abc","status":"online","labels":[]}`, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t)
+			f.json("/orgs/acme/actions/runners", `{"runners":[`+tt.runner+`]}`)
+			c := f.collector("acme")
+			c.SelfHostedNamePrefix = tt.prefix
+			s, _, _, err := c.selfHosted(tt.label, 0)
+			if err != nil || s.Registered != tt.registered || s.Online != tt.online || s.Idle != tt.online {
+				t.Fatalf("state %+v, error %v, want registered=%t and online/idle=%t", s, err, tt.registered, tt.online)
+			}
+		})
+	}
+}
+
+func TestSelfHostedNamePrefixQueue(t *testing.T) {
+	f := newFake(t)
+	f.json("/orgs/acme/actions/runners", `{"runners":[{"name":"home-ci-runner-abc","status":"online","labels":[]}]}`)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":1,"run_attempt":1,"status":"queued"}]}`)
+	f.json("/repos/acme/app/actions/runs/1/jobs", fmt.Sprintf(`{"jobs":[
+		{"id":10,"status":"queued","labels":["home-ci"],"created_at":%q},
+		{"id":11,"status":"queued","labels":["home-ci","gpu"],"created_at":%q},
+		{"id":12,"status":"queued","labels":["home-ci-runner-"],"created_at":%q}]}`,
+		ts(4*time.Minute), ts(3*time.Minute), ts(5*time.Minute)))
+	c := f.collector("acme", "acme/app")
+	c.SelfHostedNamePrefix = "home-ci-runner-"
+	s, runs, diagnostic, err := c.selfHosted("home-ci", 2*time.Minute)
+	if err != nil || s.OldestQueued != 4*time.Minute || len(runs) != 1 || runs[0].Label != "home-ci" {
+		t.Fatalf("state %+v, runs %+v, error %v, want a 4m stall on home-ci", s, runs, err)
+	}
+	if diagnostic.Causes["idle runner has all labels; queue cause unknown"] != 1 ||
+		diagnostic.Causes["no visible runner has all extra labels"] != 1 {
+		t.Fatalf("queue diagnostics %+v, want one matching job and one missing an extra label", diagnostic)
+	}
+}
+
 func TestSelfHostedReportsStalledRunWithSibling(t *testing.T) {
 	f := newFake(t)
 	f.json("/orgs/acme/actions/runners", `{"runners":[]}`)

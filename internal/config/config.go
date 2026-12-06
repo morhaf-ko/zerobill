@@ -32,6 +32,7 @@ type Config struct {
 	Owner                    string        `yaml:"owner"`
 	HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories,omitempty"`
 	SelfHostedLabel          string        `yaml:"self_hosted_label,omitempty"`
+	SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix,omitempty"`
 	SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand,omitempty"`
 	Blacksmith               bool          `yaml:"blacksmith,omitempty"`
 	GitHubReservePercent     int           `yaml:"github_reserve_percent"`
@@ -85,6 +86,7 @@ func Load(path string) (*Config, error) {
 		Owner                    string        `yaml:"owner"`
 		HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories"`
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
+		SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix"`
 		SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand"`
 		Blacksmith               bool          `yaml:"blacksmith"`
 		Notify                   string        `yaml:"notify"`
@@ -107,6 +109,7 @@ func Load(path string) (*Config, error) {
 	c.Owner, c.SelfHostedLabel, c.Blacksmith, c.Notify = file.Owner, file.SelfHostedLabel, file.Blacksmith, file.Notify
 	c.CheckInterval, c.QueueTimeout = file.CheckInterval, file.QueueTimeout
 	c.HostedOnlyRepositories = file.HostedOnlyRepositories
+	c.SelfHostedNamePrefix = file.SelfHostedNamePrefix
 	c.SelfHostedOnDemand = file.SelfHostedOnDemand
 	for _, field := range []struct {
 		name    string
@@ -144,6 +147,7 @@ func FromEnv() (*Config, bool, error) {
 	if c.Owner == "" {
 		return nil, false, nil
 	}
+	c.SelfHostedNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_NAME_PREFIX")
 	if raw := os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"); raw != "" {
 		for _, name := range strings.Split(raw, ",") {
 			c.HostedOnlyRepositories = append(c.HostedOnlyRepositories, strings.TrimSpace(name))
@@ -265,6 +269,7 @@ func Create(path string, c Config) error {
 		help      string
 	}{
 		{"self_hosted_label", defaultExample(c.SelfHostedLabel, "home-ci"), c.SelfHostedLabel == "", "Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.\nOnly include machines you want used automatically. Omit without your own runners."},
+		{"self_hosted_name_prefix", defaultExample(c.SelfHostedNamePrefix, "home-ci-runner-"), c.SelfHostedNamePrefix == "", "Optional runner name prefix for the self-hosted label, such as an ARC scale set."},
 		{"self_hosted_on_demand", c.SelfHostedOnDemand, !c.SelfHostedOnDemand, "Allow an empty pool that provisions runners per job."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
 		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
