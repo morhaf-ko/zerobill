@@ -744,6 +744,37 @@ func TestLocalStatusSnapshot(t *testing.T) {
 	}
 }
 
+func TestLocalStatusDiscardsRunnerStateAfterPrefixChange(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Owner, cfg.SelfHostedLabel = "acme", "home-ci"
+	cfg.SelfHostedNamePrefix = "old-runner-"
+	a := &app{cfg: &cfg, stateDir: t.TempDir()}
+	a.providers, _ = build(&cfg, 2000)
+	now := time.Now().UTC()
+	states := map[string]policy.State{"runner": {Registered: true, Online: true}, "github": {}}
+	if err := saveStatus(a.statusPath(), a.snapshot(now, nil, states)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SelfHostedNamePrefix = "home-ci-runner-"
+	var out bytes.Buffer
+	if err := localStatus(&out, a, now); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "online") || !strings.Contains(out.String(), "Unavailable") {
+		t.Fatalf("status reused old runner observation:\n%s", out.String())
+	}
+	if err := saveStatus(a.refreshPath(), a.snapshot(now.Add(time.Second), nil, states)); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := localStatus(&out, a, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "online") {
+		t.Fatalf("status discarded refreshed runner observation:\n%s", out.String())
+	}
+}
+
 func TestLocalStatusUsesFreshUsageAndControllerAssignments(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Owner = "acme"

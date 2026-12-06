@@ -47,8 +47,8 @@ usage:
   zerobill version
 
 Config: ~/.config/zerobill/config.yaml; run zerobill init for commented options.
-Optional: self_hosted_label, blacksmith, github_reserve_percent, blacksmith_reserve_percent,
-alert_remaining_percent, check_interval, queue_timeout and notify.
+Optional: self_hosted_label, self_hosted_name_prefix, blacksmith, github_reserve_percent,
+blacksmith_reserve_percent, alert_remaining_percent, check_interval, queue_timeout and notify.
 Containers can use matching ZEROBILL_* environment variables.
 GitHub access: GITHUB_TOKEN, else the GitHub CLI login (gh auth token).`
 
@@ -158,7 +158,7 @@ func (a *app) connect() error {
 			return fmt.Errorf("signed in as %s using %s, but owner %s is a personal account; use that account's credential or change owner in the config", acct.Login, a.authSource, cfg.Owner)
 		}
 	}
-	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, StatePath: filepath.Join(a.stateDir, "cache.json")}
+	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, SelfHostedNamePrefix: cfg.SelfHostedNamePrefix, StatePath: filepath.Join(a.stateDir, "cache.json")}
 	a.providers, a.routes = build(cfg, includedMinutes(acct.Plan.Name))
 	return nil
 }

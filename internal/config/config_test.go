@@ -83,6 +83,29 @@ func TestFromEnv(t *testing.T) {
 	}
 }
 
+func TestSelfHostedNamePrefixConfiguration(t *testing.T) {
+	const prefix = "home-ci-runner-"
+	t.Run("YAML", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("owner: acme\nself_hosted_label: home-ci\nself_hosted_name_prefix: "+prefix+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(path)
+		if err != nil || c.SelfHostedNamePrefix != prefix {
+			t.Fatalf("load: %+v %v, want prefix %q", c, err, prefix)
+		}
+	})
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("ZEROBILL_OWNER", "acme")
+		t.Setenv("ZEROBILL_SELF_HOSTED_LABEL", "home-ci")
+		t.Setenv("ZEROBILL_SELF_HOSTED_NAME_PREFIX", prefix)
+		c, ok, err := FromEnv()
+		if !ok || err != nil || c.SelfHostedNamePrefix != prefix {
+			t.Fatalf("environment: %+v %v, want prefix %q", c, err, prefix)
+		}
+	})
+}
+
 func TestReservePercent(t *testing.T) {
 	for _, tt := range []struct {
 		value string
@@ -198,6 +221,7 @@ func TestCommentedConfigRoundTrip(t *testing.T) {
 		if full {
 			c.Owner = "owner: quoted"
 			c.SelfHostedLabel, c.Blacksmith = "home-ci", true
+			c.SelfHostedNamePrefix = "home-ci-runner-"
 			c.CheckInterval, c.QueueTimeout = time.Minute, 7*time.Minute
 			c.GitHubReservePercent, c.BlacksmithReservePercent, c.AlertRemainingPercent = 0, 12, 5
 			c.Notify = "https://ntfy.sh/topic#fragment"
@@ -211,7 +235,7 @@ func TestCommentedConfigRoundTrip(t *testing.T) {
 			t.Fatalf("round trip: %+v %v want %+v", got, err, c)
 		}
 		raw, _ := os.ReadFile(path)
-		for _, field := range []string{"self_hosted_label", "blacksmith", "github_reserve_percent", "blacksmith_reserve_percent", "alert_remaining_percent", "check_interval", "queue_timeout", "notify"} {
+		for _, field := range []string{"self_hosted_label", "self_hosted_name_prefix", "blacksmith", "github_reserve_percent", "blacksmith_reserve_percent", "alert_remaining_percent", "check_interval", "queue_timeout", "notify"} {
 			if !full && !strings.Contains(string(raw), "# "+field+":") {
 				t.Fatalf("missing commented option %s", field)
 			}

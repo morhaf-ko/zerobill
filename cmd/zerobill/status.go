@@ -47,26 +47,27 @@ func status(args []string) error {
 }
 
 type statusSnapshot struct {
-	Owner           string                    `json:"owner"`
-	Checked         time.Time                 `json:"checked"`
-	SelfHostedLabel string                    `json:"self_hosted_label,omitempty"`
-	GitHubMinutes   float64                   `json:"github_minutes"`
-	States          map[string]policy.State   `json:"states"`
-	Applied         map[string]policy.Applied `json:"applied,omitempty"`
-	RoutingWarnings []string                  `json:"routing_warnings,omitempty"`
-	HostedOnlyCI    []string                  `json:"hosted_only_ci,omitempty"`
-	UsesCI          bool                      `json:"uses_ci,omitempty"`
-	UsesHostedVM    bool                      `json:"uses_hosted_vm,omitempty"`
-	UsesBot         bool                      `json:"uses_bot,omitempty"`
-	DiscoveryFailed bool                      `json:"discovery_failed,omitempty"`
-	Incomplete      bool                      `json:"incomplete,omitempty"`
+	Owner                string                    `json:"owner"`
+	Checked              time.Time                 `json:"checked"`
+	SelfHostedLabel      string                    `json:"self_hosted_label,omitempty"`
+	SelfHostedNamePrefix string                    `json:"self_hosted_name_prefix,omitempty"`
+	GitHubMinutes        float64                   `json:"github_minutes"`
+	States               map[string]policy.State   `json:"states"`
+	Applied              map[string]policy.Applied `json:"applied,omitempty"`
+	RoutingWarnings      []string                  `json:"routing_warnings,omitempty"`
+	HostedOnlyCI         []string                  `json:"hosted_only_ci,omitempty"`
+	UsesCI               bool                      `json:"uses_ci,omitempty"`
+	UsesHostedVM         bool                      `json:"uses_hosted_vm,omitempty"`
+	UsesBot              bool                      `json:"uses_bot,omitempty"`
+	DiscoveryFailed      bool                      `json:"discovery_failed,omitempty"`
+	Incomplete           bool                      `json:"incomplete,omitempty"`
 }
 
 func (a *app) statusPath() string  { return filepath.Join(a.stateDir, "status.json") }
 func (a *app) refreshPath() string { return filepath.Join(a.stateDir, "status-refresh.json") }
 
 func (a *app) snapshot(checked time.Time, repos []discover.Repo, states map[string]policy.State) statusSnapshot {
-	s := statusSnapshot{Owner: a.cfg.Owner, Checked: checked, SelfHostedLabel: a.cfg.SelfHostedLabel, States: states}
+	s := statusSnapshot{Owner: a.cfg.Owner, Checked: checked, SelfHostedLabel: a.cfg.SelfHostedLabel, SelfHostedNamePrefix: a.cfg.SelfHostedNamePrefix, States: states}
 	for _, p := range a.providers {
 		if p.Name == "github" {
 			s.GitHubMinutes = p.Monthly
@@ -155,7 +156,8 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		coverageChecked = refresh.Checked
 	case refresh.Checked.After(s.Checked) && refreshErr == nil:
 		s.Checked, s.States = refresh.Checked, refresh.States
-		s.GitHubMinutes, s.SelfHostedLabel = refresh.GitHubMinutes, refresh.SelfHostedLabel
+		s.GitHubMinutes = refresh.GitHubMinutes
+		s.SelfHostedLabel, s.SelfHostedNamePrefix = refresh.SelfHostedLabel, refresh.SelfHostedNamePrefix
 	}
 	if s.Checked.IsZero() {
 		fmt.Fprintf(w, "%s\n\n", a.cfg.Owner)
@@ -166,7 +168,7 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		return nil
 	}
 	providers, routes := build(a.cfg, s.GitHubMinutes)
-	if s.SelfHostedLabel != a.cfg.SelfHostedLabel {
+	if s.SelfHostedLabel != a.cfg.SelfHostedLabel || s.SelfHostedNamePrefix != a.cfg.SelfHostedNamePrefix {
 		delete(s.States, "runner")
 	}
 	currentMonth := s.Checked.UTC().Format("2006-01") == now.Format("2006-01")

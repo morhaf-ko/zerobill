@@ -61,10 +61,27 @@ if you need proof that GitHub can assign and start a job on the selected route.
 `zerobill resume runner` brings it back early. Verify the next successful applied
 check before relying on self-hosted capacity.
 
+## Actions Runner Controller
+
+GitHub can list ARC scale-set runners with empty labels. For a scale set named
+`home-ci`, use the scale-set name for workflow routing and match the registered
+runners by the prefix in their names:
+
+```yaml
+owner: your-org
+self_hosted_label: home-ci
+self_hosted_name_prefix: home-ci-runner-
+```
+
+Include the trailing hyphen to match the scale set's runner names precisely.
+With a warm pool, ZeroBill sees capacity when GitHub reports a matching runner
+online. For an empty pool that provisions after a job queues, see the
+[on-demand availability rules](reference.md#how-a-runner-counts-as-down).
+
 ## Runners created per job, such as GARM
 
-[GARM](https://github.com/cloudbase/garm) and Actions Runner Controller create a runner
-for each job. Configure the pool and label together:
+[GARM](https://github.com/cloudbase/garm) creates a runner for each job. Configure
+the pool and label together:
 
 - **Use the label every pool shares.** If GARM has a forge pool and a laptop pool, both
   labelled `home-ci` with priorities, set `self_hosted_label: home-ci` only if you want

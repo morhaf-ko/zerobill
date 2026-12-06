@@ -24,9 +24,10 @@ const linuxSKU = "Actions Linux"
 
 // Collector observes providers for one GitHub owner, either an organization or a user.
 type Collector struct {
-	GH    *github.Client
-	Owner string
-	Org   bool
+	GH                   *github.Client
+	Owner                string
+	Org                  bool
+	SelfHostedNamePrefix string
 	// Repositories, as owner/name, are scanned for queued self-hosted jobs, and for
 	// a user owner also for self-hosted runners.
 	Repositories []string
@@ -124,6 +125,7 @@ func IsOrg(gh *github.Client, owner string) (bool, error) {
 }
 
 type runner struct {
+	Name   string        `json:"name"`
 	Status string        `json:"status"`
 	Busy   bool          `json:"busy"`
 	Labels []runnerLabel `json:"labels"`
@@ -156,8 +158,7 @@ type job struct {
 	RunAttempt int    `json:"run_attempt"`
 }
 
-// selfHosted reads whether runners carry label and are online, and the age of the
-// oldest job queued on it. Stalled runs reach recovery assessment even when a sibling pins them.
+// Stalled runs reach recovery assessment even when a sibling pins them.
 func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.State, []Run, QueueDiagnostics, error) {
 	if timeout == 0 {
 		timeout = policy.MaxQueueWait
@@ -178,7 +179,7 @@ func (c *Collector) selfHosted(label string, timeout time.Duration) (policy.Stat
 				return err
 			}
 			for _, r := range page.Runners {
-				if hasLabel(r, label) {
+				if hasLabel(r, label) || c.matchesRunnerName(r) {
 					inventory[owner] = append(inventory[owner], r)
 					s.Registered = true
 					s.Online = s.Online || r.Status == "online"
@@ -267,7 +268,7 @@ func (c *Collector) queued(repos []string, label string, timeout time.Duration, 
 							stalled = stalled || age > timeout
 							oldest = max(oldest, age)
 						}
-						causes[queueCause(runners, j.Labels, age, timeout)]++
+						causes[c.queueCause(runners, j.Labels, label, age, timeout)]++
 					case j.Status == "completed" && (j.Conclusion == "success" || j.Conclusion == "skipped" || j.Conclusion == "neutral"):
 					case j.Status == "waiting" || j.Status == "pending" || j.Status == "requested":
 						causes["job waiting on GitHub; inspect approvals or concurrency"]++
@@ -283,6 +284,10 @@ func (c *Collector) queued(repos []string, label string, timeout time.Duration, 
 		}
 	}
 	return oldest, candidates, nil
+}
+
+func (c *Collector) matchesRunnerName(r runner) bool {
+	return c.SelfHostedNamePrefix != "" && strings.HasPrefix(r.Name, c.SelfHostedNamePrefix)
 }
 
 func hasLabel(r runner, label string) bool {
@@ -304,7 +309,7 @@ func queueAge(j job, run workflowRun, now time.Time) (time.Duration, string) {
 	}
 }
 
-func queueCause(runners []runner, labels []string, age, timeout time.Duration) string {
+func (c *Collector) queueCause(runners []runner, labels []string, routeLabel string, age, timeout time.Duration) string {
 	if len(runners) == 0 {
 		switch {
 		case age > timeout:
@@ -317,7 +322,10 @@ func queueCause(runners []runner, labels []string, age, timeout time.Duration) s
 	}
 	matches, online := false, false
 	for _, r := range runners {
-		if !slices.ContainsFunc(labels, func(label string) bool { return !hasLabel(r, label) }) {
+		missing := slices.ContainsFunc(labels, func(label string) bool {
+			return !hasLabel(r, label) && !(label == routeLabel && c.matchesRunnerName(r))
+		})
+		if !missing {
 			matches = true
 			if r.Status == "online" {
 				online = true

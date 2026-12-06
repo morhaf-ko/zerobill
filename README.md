@@ -32,8 +32,8 @@ flowchart LR
 
 Your own runner is optional. Without one, zerobill can balance GitHub and Blacksmith
 allowances. With GitHub alone, it stops selecting hosted capacity at the reserve.
-A laptop runner can stay out by using a different label. zerobill never provisions
-runners or turns machines on.
+A laptop runner can stay out by using a different label and a name outside the
+configured prefix. zerobill never provisions runners or turns machines on.
 
 Checks run every 5 minutes by default, configurable down to 1 minute. With
 `run --apply`, zerobill also cancels and reruns eligible jobs stalled on an
@@ -125,7 +125,7 @@ after the scan finishes. Preserve its state volume so later checks use the cache
 | Provider | What you set up | What zerobill reads |
 | --- | --- | --- |
 | GitHub | Private-repository and billing access | GitHub's billing report |
-| Self-hosted, optional | A GitHub Actions runner with your chosen label | GitHub runner status and queued jobs |
+| Self-hosted, optional | A GitHub Actions runner or an ARC scale set | GitHub runner status and queued jobs |
 | Blacksmith, optional | The [Blacksmith GitHub App](https://www.blacksmith.sh/) | GitHub job labels and durations; usage is an estimate |
 
 The credential order is `GITHUB_TOKEN`, then `GH_TOKEN`, then the stored GitHub CLI
@@ -164,6 +164,12 @@ The [config example](examples/config.yaml) and [reference](docs/reference.md) ex
 ranges and environment settings. Upgrading from v0.3.5 or earlier requires renaming
 `runner` to `self_hosted_label`, or `ZEROBILL_RUNNER` to
 `ZEROBILL_SELF_HOSTED_LABEL`. Old names fail with a migration message.
+
+### Actions Runner Controller
+
+Set `self_hosted_label` to the scale-set name (for example, `home-ci`) and
+`self_hosted_name_prefix` to `home-ci-runner-`. ZeroBill can then detect online
+scale-set runners even when GitHub reports no labels. See the [ARC setup example](docs/homelab.md#actions-runner-controller).
 
 ## Routing and spending protection
 
