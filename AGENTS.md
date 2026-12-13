@@ -18,9 +18,10 @@ Do not run zerobill against a real owner unless the operator asks. Preview is no
 
 - `run` and `status --refresh` read live GitHub data using `GITHUB_TOKEN`, `GH_TOKEN` or the stored GitHub CLI login.
 - When `notify` is configured, a routing change in `run` sends a real message marked `[log only]`, and a restart can repeat it.
-- With Blacksmith enabled, both commands can update `cache.json` in the local state directory, and `status --refresh` saves `status-refresh.json`. Isolate config and state as [docs/testing.md](docs/testing.md#local-testing) shows.
+- With Blacksmith enabled, both commands can update the local usage cache (`cache.json`).
+- `status --refresh` can save `status-refresh.json` even with Blacksmith disabled. Isolate config and state as [docs/testing.md](docs/testing.md#local-testing) shows.
 
-`run --apply` also writes routing variables in every connected private repository, cancels and reruns stalled jobs, sends low-capacity and recovery warnings, and records applied state. Only one applied controller may manage an owner.
+`run --apply` also writes routing variables in connected private repositories, sends low-capacity and recovery warnings, and records applied state. It can cancel or force-cancel an entire eligible workflow run and request a rerun of failed jobs. Only one applied controller may manage an owner.
 
 ## Operator boundaries
 
