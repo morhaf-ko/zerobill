@@ -29,7 +29,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | `check_interval` | Availability and usage polling interval, default `5m`; accepts `1m` to `1h`. Restart the service after config changes. |
 | `queue_timeout` | Treat a self-hosted pool as unavailable once a job waits longer, default `2m`; accepts `1m` to `1h`. |
 | `alert_remaining_percent` | Warn at this percentage of each full hosted allowance remaining. Default 20; integer 0–99; 0 disables warnings. Choose a value above the reserves of enabled providers for advance notice. |
-| `notify` | A URL told whenever a variable's choice changes: an [ntfy](https://ntfy.sh/) topic, a Discord or Slack webhook, or anything that accepts a plain-text POST. Without `--apply` the message ends in `[log only]`, and every restart reports the first choice again, since nothing is saved. Routing-change send failures are logged and not retried. Low-capacity warnings are sent only with `--apply` and complete reads; successful warnings are saved once per provider, owner and UTC month. Failed low-capacity sends retry on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
+| `notify` | An [ntfy](https://ntfy.sh/) topic, Discord or Slack webhook, or other URL that accepts a plain-text POST. Routing changes trigger messages even in preview, where they end in `[log only]`. Zerobill logs failed deliveries of routing messages without retrying them. It sends low-capacity warnings only with `--apply` and complete reads. Zerobill records each successful warning once per provider, owner and UTC month and retries failed warnings on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
 Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`,
 `ZEROBILL_SELF_HOSTED_NAME_PREFIX`, `ZEROBILL_BLACKSMITH` (`true`),
@@ -226,15 +226,21 @@ Keep the state volume across upgrades. Before downgrading an applied controller,
 stop it and have the operator inspect pending recovery records: older binaries do
 not understand the new request phases. Do not delete the journal to retry recovery.
 
-Without `--apply`, `run` previews: it logs routing decisions, holds and
-low-capacity alerts as JSON lines. It writes no GitHub variables, cancels or
-reruns no jobs, sends no low-capacity or recovery-attention warnings, and saves
-no decisions, alert records or status snapshot. A configured `notify` URL still
-receives routing-change messages ending in `[log only]`; leave `notify` (or
-`ZEROBILL_NOTIFY`) unset to preview without outbound messages. With `blacksmith`
-enabled, the local Blacksmith usage cache in the state directory can be updated.
-`status --refresh` makes the same kind of live reads but never sends notifications;
-it saves its refresh snapshot and can update the same usage cache.
+## Preview without applying changes
+
+`zerobill run` logs decisions, holds and low-capacity warnings as JSON lines.
+It leaves GitHub variables and jobs unchanged. Preview starts from the last
+applied routes and keeps new decisions in memory, so a restart can repeat a
+routing notification. It saves no decisions, alert records or status snapshot.
+
+To avoid webhook messages, leave `notify` or its environment equivalent
+`ZEROBILL_NOTIFY` unset. Otherwise, routing changes trigger real messages
+marked `[log only]`. Zerobill sends low-capacity and recovery warnings only
+with `--apply`.
+
+With Blacksmith enabled, both preview and `status --refresh` can update the
+local usage cache (`cache.json`). A successful `status --refresh` also saves
+`status-refresh.json` and sends no notifications.
 
 ## Running it as a service
 

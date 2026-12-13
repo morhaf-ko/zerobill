@@ -31,19 +31,19 @@ Inspect `$XDG_CONFIG_HOME/zerobill/config.yaml`. Only your owner and selected op
 should be active; optional defaults are commented. To use an existing config, copy
 it into this isolated directory and rename `runner` to `self_hosted_label`.
 
-Status and preview make no GitHub changes and use your normal GitHub credential:
+Both commands use your normal GitHub credential and leave GitHub variables and
+jobs unchanged. For a preview without webhook messages, leave `notify` unset
+in the test config before starting.
 
 ```sh
 go run ./cmd/zerobill status --refresh
 go run ./cmd/zerobill run
 ```
 
-Press Ctrl+C to stop preview. Preview writes no GitHub variables, cancels or reruns no
-jobs, and saves no decisions. A configured `notify` URL still receives routing-change
-messages ending in `[log only]`; leave `notify` unset to preview without outbound
-messages. Low-capacity warnings are logged, not sent, until `--apply`. Both commands
-can update the local Blacksmith usage cache in the isolated state directory.
-`status --refresh` also saves its refresh snapshot there and never sends notifications.
+Press Ctrl+C to stop preview. A configured webhook receives routing changes
+marked `[log only]`. With Blacksmith enabled, both commands can update the
+usage cache in the isolated state directory. A successful `status --refresh`
+also saves a local snapshot. See [preview behavior](reference.md#preview-without-applying-changes).
 
 For a local installed command, run `go install ./cmd/zerobill`. This installs the
 checkout, bypassing cached `@main` lookups. Only one applied controller may manage
