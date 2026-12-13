@@ -226,7 +226,15 @@ Keep the state volume across upgrades. Before downgrading an applied controller,
 stop it and have the operator inspect pending recovery records: older binaries do
 not understand the new request phases. Do not delete the journal to retry recovery.
 
-Without `--apply`, `run` logs routing decisions as JSON lines and writes nothing.
+Without `--apply`, `run` previews: it logs routing decisions, holds and
+low-capacity alerts as JSON lines. It writes no GitHub variables, cancels or
+reruns no jobs, sends no low-capacity or recovery-attention warnings, and saves
+no decisions, alert records or status snapshot. A configured `notify` URL still
+receives routing-change messages ending in `[log only]`; leave `notify` (or
+`ZEROBILL_NOTIFY`) unset to preview without outbound messages. With `blacksmith`
+enabled, the local Blacksmith usage cache in the state directory can be updated.
+`status --refresh` makes the same kind of live reads but never sends notifications;
+it saves its refresh snapshot and can update the same usage cache.
 
 ## Running it as a service
 
