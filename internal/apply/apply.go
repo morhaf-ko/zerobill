@@ -127,6 +127,7 @@ type Moved struct {
 	Stage           string        `json:"stage,omitempty"`
 	StageAt         time.Time     `json:"stage_at,omitempty"`
 	Jobs            []MigratedJob `json:"jobs,omitempty"`
+	Dependents      []string      `json:"dependents,omitempty"`
 	LabelsConfirmed bool          `json:"labels_confirmed,omitempty"`
 	Problem         string        `json:"problem,omitempty"`
 	Alerted         bool          `json:"alerted,omitempty"`

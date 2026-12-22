@@ -167,8 +167,9 @@ and route. Pending recoveries are still read and reported in each of these cases
 `runs-on` is evaluated when a job queues. For automatic recovery, zerobill needs a
 fresh queued or in-progress run, an unassigned, unstarted job with only the
 stalled label, and an eligible hosted replacement confirmed in that job's repository
-variable. It reads the workflow at the original commit for `push` and
-`workflow_dispatch` and matches the jobs by their static names. Use a single
+variable. It reads the workflow at the original commit for `push`,
+`workflow_dispatch` and same-repository `pull_request` runs, and matches the jobs
+by their static names. Use a single
 `${{ vars.CI_RUNNER }}`, `${{ vars.BOT_RUNNER }}`, or `${{ vars.HOSTED_VM_RUNNER }}` label. Fixed labels, group or
 multi-label declarations, conditional expressions, matrix and reusable workflows,
 and other events can leave recovery for the operator. Routing variables are still
@@ -176,6 +177,19 @@ updated according to the normal policy. A stalled self-hosted run is assessed
 for cancellation in the same check, after route reconciliation. An ineligible
 run reports each reason once per attempt in `recovery`. Later checks reassess
 eligibility and can recover the run if the blocker clears.
+
+GitHub runs `pull_request` workflows from a merge commit that its API does not
+report for the run. Zerobill recovers such a run only when both conditions hold:
+
+- The run's commit is still the head of exactly one open pull request, and that
+  pull request comes from the same repository. Forks, closed pull requests and
+  runs superseded by a newer push stay with the operator.
+- The workflow file at that commit is identical to the one on the target branch now.
+  A pull request that edits the workflow, or whose branch has an outdated copy,
+  stays with the operator. A target branch that changed the file and changed it
+  back since the run started, or a pull request retargeted since then, is not detected.
+
+`pull_request_target` runs are never recovered.
 
 1. Request normal cancellation once. Already successful, skipped, or neutral jobs
    can remain in the attempt. Running, failed, assigned, or ambiguous jobs block
@@ -188,13 +202,20 @@ eligibility and can recover the run if the blocker clears.
    plan. A changed route, an exhausted reserve, or an unavailable variable blocks
    the request. A temporary route read failure delays the request and keeps
    ownership for the next check. Missing workflow files or denied workflow
-   access require operator attention. GitHub also reschedules dependent jobs,
-   so a declared dependency on an affected job leaves recovery to the operator.
+   access require operator attention. GitHub also reschedules every job that
+   directly or transitively needs an affected job. Each such job must either
+   exclude the run's event with a plain `github.event_name == '...'` term joined by
+   `&&`, or use the affected job's routing variable and have no `always()`,
+   `cancelled()` or `failure()` in its `if`. Other dependent jobs could run during
+   the cancellation or on an unverified runner, so they leave recovery to the
+   operator. A dependent job that has queued, started or finished work blocks
+   every request.
 4. Track the migrated jobs by name in the next attempt. `rerun` reports that their
    replacement labels were confirmed. `recovery` reports queue or GitHub-side
    waiting, runner assignment, and observed execution. A matching sibling label
    does not verify a migrated job. Missing evidence or pickup after the verification
-   window requires inspection of the linked run.
+   window requires inspection of the linked run. Dependent jobs are not tracked in
+   the new attempt.
 
 Each request's intent is saved before sending it. Restarts preserve ownership
 and deduplicate requests and confirmations. Recovery with uncertain state stays
