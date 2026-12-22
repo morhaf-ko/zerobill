@@ -43,6 +43,8 @@ type remoteRun struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	Attempt    int    `json:"run_attempt"`
+	// Base is the target branch of the one open pull request this run can belong to.
+	Base string `json:"-"`
 }
 
 type recoveryJob struct {
@@ -66,10 +68,35 @@ func key(r collect.Run) string     { return fmt.Sprintf("%s#%d", r.Repo, r.ID) }
 func runPath(r collect.Run) string { return fmt.Sprintf("/repos/%s/actions/runs/%d", r.Repo, r.ID) }
 
 func (w *Writer) run(r collect.Run) (remoteRun, error) {
-	var out remoteRun
-	err := w.GH.Get(runPath(r), &out)
+	type repository struct {
+		ID int64 `json:"id"`
+	}
+	type branch struct {
+		Ref  string     `json:"ref"`
+		SHA  string     `json:"sha"`
+		Repo repository `json:"repo"`
+	}
+	var raw struct {
+		remoteRun
+		Repository     repository `json:"repository"`
+		HeadRepository repository `json:"head_repository"`
+		PullRequests   []struct {
+			Head branch `json:"head"`
+			Base branch `json:"base"`
+		} `json:"pull_requests"`
+	}
+	err := w.GH.Get(runPath(r), &raw)
+	out := raw.remoteRun
 	if err == nil && (out.Attempt < 1 || out.Status == "") {
 		err = fmt.Errorf("%s: incomplete run metadata", key(r))
+	}
+	// GitHub lists the head branch's open pull requests in their current state, so a
+	// newer push, a closed pull request or a second target branch leaves Base empty.
+	if own := raw.Repository.ID; own != 0 && raw.HeadRepository.ID == own && len(raw.PullRequests) == 1 {
+		pr := raw.PullRequests[0]
+		if pr.Head.Repo.ID == own && pr.Base.Repo.ID == own && pr.Head.SHA == out.SHA {
+			out.Base = pr.Base.Ref
+		}
 	}
 	return out, err
 }
@@ -120,7 +147,7 @@ func runnerQueue(status string) bool {
 	return status == "queued" || status == "in_progress"
 }
 
-func migrationJobs(jobs []recoveryJob, source string, cancelled bool) ([]recoveryJob, error) {
+func migrationJobs(jobs []recoveryJob, source string, cancelled bool, dependents []string) ([]recoveryJob, error) {
 	var affected []recoveryJob
 	names := map[string]bool{}
 	for _, j := range jobs {
@@ -128,6 +155,14 @@ func migrationJobs(jobs []recoveryJob, source string, cancelled bool) ([]recover
 			return nil, fmt.Errorf("attempt job identities are incomplete or ambiguous")
 		}
 		names[j.Name] = true
+		// GitHub lists a dependent job only once the jobs it needs have finished,
+		// which includes our cancellation.
+		if slices.Contains(dependents, j.Name) {
+			if j.Status != "completed" || !unstarted(j) {
+				return nil, fmt.Errorf("dependent job %q has status %s/%s or has reached a runner", j.Name, j.Status, j.Conclusion)
+			}
+			continue
+		}
 		switch {
 		case j.Status == "completed" && (j.Conclusion == "success" || j.Conclusion == "neutral" || j.Conclusion == "skipped"):
 			continue
@@ -153,41 +188,50 @@ type Targets map[string]map[string]string
 
 var errUnverifiedRoute = errors.New("replacement route could not be verified this check")
 
-func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob, targets map[string]string, previous []MigratedJob) ([]MigratedJob, error) {
+func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob, targets map[string]string, previous Moved) ([]MigratedJob, []string, error) {
 	if len(targets) == 0 {
-		return nil, fmt.Errorf("%w for %s", errUnverifiedRoute, r.Repo)
+		return nil, nil, fmt.Errorf("%w for %s", errUnverifiedRoute, r.Repo)
 	}
-	for _, job := range previous {
+	for _, job := range previous.Jobs {
 		if _, verified := targets[job.Variable]; !verified {
-			return nil, fmt.Errorf("%w for %s", errUnverifiedRoute, job.Variable)
+			return nil, nil, fmt.Errorf("%w for %s", errUnverifiedRoute, job.Variable)
 		}
 	}
-	routes, err := discover.JobRoutes(w.GH, r.Repo, run.Path, run.SHA, run.Event)
+	routes, err := discover.JobRoutes(w.GH, r.Repo, run.Path, run.SHA, run.Event, run.Base)
 	if errors.Is(err, discover.ErrWorkflowRead) {
-		return nil, fmt.Errorf("%w: %w", errUnverifiedRoute, err)
+		return nil, nil, fmt.Errorf("%w: %w", errUnverifiedRoute, err)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	plan := make([]MigratedJob, 0, len(affected))
+	var dependents []string
 	for _, j := range affected {
 		route := routes[j.Name]
-		if route.Dependent != "" {
-			return nil, fmt.Errorf("job %q depends on %q and GitHub could rerun it", route.Dependent, j.Name)
-		}
 		variable := route.Variable
+		// The rerun also schedules every dependent. Each must stay idle through the
+		// cancellation and then use the route verified for the job it needs.
+		for _, name := range route.Dependents {
+			if d := routes[name]; !d.NeverRuns && (d.MayRunAfterCancel || d.Variable != variable) {
+				return nil, nil, fmt.Errorf("job %q depends on %q and could run after cancellation or on another route", name, j.Name)
+			}
+			if !slices.Contains(dependents, name) {
+				dependents = append(dependents, name)
+			}
+		}
 		label, verified := targets[variable]
 		if variable != "" && !verified {
-			return nil, fmt.Errorf("%w for %s", errUnverifiedRoute, variable)
+			return nil, nil, fmt.Errorf("%w for %s", errUnverifiedRoute, variable)
 		}
 		if variable == "" || label == "" || label == r.Label || label == config.WaitingLabel {
-			return nil, fmt.Errorf("job %q has no eligible replacement for its runs-on declaration", j.Name)
+			return nil, nil, fmt.Errorf("job %q has no eligible replacement for its runs-on declaration", j.Name)
 		}
 		plan = append(plan, MigratedJob{ID: j.ID, Name: j.Name, Variable: variable, Label: label})
 	}
 	sort.Slice(plan, func(i, j int) bool { return plan[i].ID < plan[j].ID })
-	if previous != nil && !slices.Equal(previous, plan) {
-		return nil, fmt.Errorf("affected jobs or their replacement route changed after cancellation")
+	slices.Sort(dependents)
+	if previous.Jobs != nil && (!slices.Equal(previous.Jobs, plan) || !slices.Equal(previous.Dependents, dependents)) {
+		return nil, nil, fmt.Errorf("affected jobs or their replacement route changed after cancellation")
 	}
 	checked := map[string]bool{}
 	for _, job := range plan {
@@ -196,18 +240,18 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 		}
 		value, err := w.variable(r.Repo, job.Variable)
 		if err != nil {
-			return nil, fmt.Errorf("%w for %s: %v", errUnverifiedRoute, job.Variable, err)
+			return nil, nil, fmt.Errorf("%w for %s: %v", errUnverifiedRoute, job.Variable, err)
 		}
 		if value != job.Label {
-			return nil, fmt.Errorf("%w: %s currently holds %q, expected %q", errUnverifiedRoute, job.Variable, value, job.Label)
+			return nil, nil, fmt.Errorf("%w: %s currently holds %q, expected %q", errUnverifiedRoute, job.Variable, value, job.Label)
 		}
 		checked[job.Variable] = true
 	}
-	return plan, nil
+	return plan, dependents, nil
 }
 
-func matchesPlan(jobs []recoveryJob, r collect.Run, cancelled bool, plan []MigratedJob) error {
-	affected, err := migrationJobs(jobs, r.Label, cancelled)
+func matchesPlan(jobs []recoveryJob, r collect.Run, cancelled bool, plan []MigratedJob, dependents []string) error {
+	affected, err := migrationJobs(jobs, r.Label, cancelled, dependents)
 	if err != nil {
 		return err
 	}
@@ -498,12 +542,12 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 		if cancelled {
 			action = "rerun-failed-jobs"
 		}
-		affected, err := migrationJobs(jobs, m.Label, cancelled)
+		affected, err := migrationJobs(jobs, m.Label, cancelled, m.Dependents)
 		if err == nil && len(m.Jobs) == 0 {
 			err = fmt.Errorf("saved cancellation has no job and replacement route evidence")
 		}
 		if err == nil {
-			_, err = w.migration(m.Run, run, affected, replacements(m.Run), m.Jobs)
+			_, _, err = w.migration(m.Run, run, affected, replacements(m.Run), m)
 		}
 		if errors.Is(err, errUnverifiedRoute) {
 			out.Recovery[k] = action + " delayed: " + err.Error()
@@ -522,7 +566,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			}
 			continue
 		}
-		if err := matchesPlan(jobs, m.Run, cancelled, m.Jobs); err != nil {
+		if err := matchesPlan(jobs, m.Run, cancelled, m.Jobs, m.Dependents); err != nil {
 			if err := fail(k, m, action+" skipped: "+err.Error()); err != nil {
 				return out, err
 			}
@@ -622,12 +666,12 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			errs = append(errs, err)
 			continue
 		}
-		affected, err := migrationJobs(jobs, r.Label, false)
+		affected, err := migrationJobs(jobs, r.Label, false, nil)
 		if err != nil {
 			reportSkip(r, err.Error())
 			continue
 		}
-		plan, err := w.migration(r, run, affected, replacements(r), nil)
+		plan, dependents, err := w.migration(r, run, affected, replacements(r), Moved{})
 		if err != nil {
 			reportSkip(r, err.Error())
 			continue
@@ -637,7 +681,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			errs = append(errs, err)
 			continue
 		}
-		if err := matchesPlan(jobs, r, false, plan); err != nil {
+		if err := matchesPlan(jobs, r, false, plan, dependents); err != nil {
 			reportSkip(r, err.Error())
 			continue
 		}
@@ -650,7 +694,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			reportSkip(r, "run changed during verification")
 			continue
 		}
-		m := Moved{Run: r, At: now, Stage: cancelRequested, StageAt: now, Jobs: plan}
+		m := Moved{Run: r, At: now, Stage: cancelRequested, StageAt: now, Jobs: plan, Dependents: dependents}
 		if err := save(k, m); err != nil {
 			return out, err
 		}

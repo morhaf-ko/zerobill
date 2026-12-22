@@ -202,19 +202,62 @@ var commitSHA = regexp.MustCompile(`^[[:xdigit:]]{40}$`)
 var workflowPath = regexp.MustCompile(`^\.github/workflows/[^/@]+\.ya?ml$`)
 var directVariable = regexp.MustCompile(`^\$\{\{\s*vars\.(CI_RUNNER|BOT_RUNNER|` + HostedVMRunner + `)\s*\}\}$`)
 
+// JobRoute describes how a declared job is routed and what a rerun would bring with it.
 type JobRoute struct {
-	Variable  string
-	Dependent string
+	Variable string
+	// Dependents are the names of all jobs that need this one, directly or transitively.
+	Dependents []string
+	// NeverRuns means the job's condition excludes the run's event.
+	NeverRuns bool
+	// MayRunAfterCancel means the job's condition replaces the default success check, so
+	// it could hold once a job it needs is cancelled.
+	MayRunAfterCancel bool
+}
+
+// Any status function, including success, replaces GitHub's default success() condition.
+var statusCheck = regexp.MustCompile(`(?i)\b(always|cancelled|failure|success)\s*\(`)
+var eventEquals = regexp.MustCompile(`^github\.event_name\s*==\s*'([a-z_]+)'$`)
+
+// excludesEvent reports whether a condition is a plain conjunction with a term that
+// requires another event. Grouping, negated groups and alternatives are not evaluated.
+func excludesEvent(condition, event string) bool {
+	condition = strings.TrimSpace(condition)
+	if strings.HasPrefix(condition, "${{") && strings.HasSuffix(condition, "}}") {
+		condition = condition[len("${{") : len(condition)-len("}}")]
+	}
+	condition = strings.ReplaceAll(condition, "()", "")
+	if strings.ContainsAny(condition, "([") || strings.Contains(condition, "||") || strings.Contains(condition, "${{") {
+		return false
+	}
+	return slices.ContainsFunc(strings.Split(condition, "&&"), func(term string) bool {
+		match := eventEquals.FindStringSubmatch(strings.TrimSpace(term))
+		return match != nil && match[1] != event
+	})
 }
 
 // JobRoutes resolves static GitHub job names to single repository-variable labels.
-func JobRoutes(gh *github.Client, repo, path, sha, event string) (map[string]JobRoute, error) {
-	if (event != "push" && event != "workflow_dispatch") || !commitSHA.MatchString(sha) || !workflowPath.MatchString(path) {
+// A pull_request run needs base, the branch it targets.
+func JobRoutes(gh *github.Client, repo, path, sha, event, base string) (map[string]JobRoute, error) {
+	if event == "pull_request" && base == "" {
+		return nil, fmt.Errorf("workflow revision cannot be verified: the run needs exactly one open same-repository pull request at its commit")
+	}
+	if (event != "push" && event != "workflow_dispatch" && event != "pull_request") || !commitSHA.MatchString(sha) || !workflowPath.MatchString(path) {
 		return nil, fmt.Errorf("workflow revision cannot be verified for event %q", event)
 	}
 	raw, _, err := readWorkflowFile(gh, repo, path, sha)
 	if err != nil {
 		return nil, err
+	}
+	if event == "pull_request" {
+		// The run used the pull request's merge commit, which the API does not report.
+		// Merging identical files leaves them unchanged.
+		current, _, err := readWorkflowFile(gh, repo, path, "refs/heads/"+base)
+		if err != nil {
+			return nil, err
+		}
+		if current != raw {
+			return nil, fmt.Errorf("workflow revision cannot be verified: the pull request's workflow differs from %q", base)
+		}
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
@@ -229,7 +272,7 @@ func JobRoutes(gh *github.Client, repo, path, sha, event string) (map[string]Job
 	}
 	routes := map[string]JobRoute{}
 	names := map[string]string{}
-	dependents := map[string]string{}
+	dependents := map[string][]string{}
 	for i := 0; i < len(jobs.Content); i += 2 {
 		id, job := jobs.Content[i].Value, jobs.Content[i+1]
 		if job.Kind != yaml.MappingNode || child(job, "<<") != nil || child(job, "uses") != nil || child(job, "strategy") != nil {
@@ -252,6 +295,13 @@ func JobRoutes(gh *github.Client, repo, path, sha, event string) (map[string]Job
 				route.Variable = match[1]
 			}
 		}
+		if n := child(job, "if"); n != nil {
+			if n.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("job %q has an unresolved condition", name)
+			}
+			route.NeverRuns = excludesEvent(n.Value, event)
+			route.MayRunAfterCancel = statusCheck.MatchString(n.Value)
+		}
 		routes[name] = route
 		if n := child(job, "needs"); n != nil {
 			nodes := n.Content
@@ -265,17 +315,22 @@ func JobRoutes(gh *github.Client, repo, path, sha, event string) (map[string]Job
 				if need.Kind != yaml.ScalarNode || need.Tag != "!!str" || strings.Contains(need.Value, "${{") {
 					return nil, fmt.Errorf("job %q has unresolved dependencies", name)
 				}
-				dependents[need.Value] = name
+				dependents[need.Value] = append(dependents[need.Value], id)
 			}
 		}
 	}
-	for id, dependent := range dependents {
+	for id := range dependents {
 		name, exists := names[id]
 		if !exists {
-			return nil, fmt.Errorf("job %q has an unknown dependency %q", dependent, id)
+			return nil, fmt.Errorf("workflow has an unknown dependency %q", id)
 		}
 		route := routes[name]
-		route.Dependent = dependent
+		for pending := slices.Clone(dependents[id]); len(pending) > 0; pending = pending[1:] {
+			if dependent := names[pending[0]]; !slices.Contains(route.Dependents, dependent) {
+				route.Dependents = append(route.Dependents, dependent)
+				pending = append(pending, dependents[pending[0]]...)
+			}
+		}
 		routes[name] = route
 	}
 	return routes, nil

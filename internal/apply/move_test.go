@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,6 +30,10 @@ type moveFixture struct {
 	run                                            remoteRun
 	workflow, event                                string
 	workflowError                                  int
+	baseWorkflow                                   string
+	baseError                                      int
+	metadata                                       map[string]any
+	dependent                                      *recoveryJob
 	jobs                                           map[int][]recoveryJob
 	posts                                          []string
 	cancelCompletes, forceCompletes, rerunAdvances bool
@@ -53,11 +58,22 @@ func newMoveFixture(t *testing.T) *moveFixture {
 		if r.Method == http.MethodGet {
 			switch r.URL.Path {
 			case "/repos/acme/app/contents/.github/workflows/ci.yml":
-				if f.workflowError != 0 {
-					w.WriteHeader(f.workflowError)
+				content, status := f.workflow, f.workflowError
+				switch ref := r.URL.Query().Get("ref"); ref {
+				case fixtureSHA:
+				case "refs/heads/main":
+					status = f.baseError
+					if f.baseWorkflow != "" {
+						content = f.baseWorkflow
+					}
+				default:
+					t.Errorf("unexpected workflow ref %q", ref)
+				}
+				if status != 0 {
+					w.WriteHeader(status)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(f.workflow))})
+				_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content))})
 				return
 			case "/repos/acme/app/actions/variables/CI_RUNNER", "/repos/acme/app/actions/variables/HOSTED_VM_RUNNER":
 				if f.onVariable != nil {
@@ -71,10 +87,12 @@ func newMoveFixture(t *testing.T) *moveFixture {
 					w.WriteHeader(f.readError)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				response := map[string]any{
 					"status": f.run.Status, "conclusion": f.run.Conclusion, "run_attempt": f.run.Attempt,
 					"path": ".github/workflows/ci.yml", "event": f.event, "head_sha": fixtureSHA,
-				})
+				}
+				maps.Copy(response, f.metadata)
+				_ = json.NewEncoder(w).Encode(response)
 				return
 			}
 			var attempt int
@@ -145,6 +163,25 @@ func (f *moveFixture) complete() {
 		if j.Status == "queued" {
 			j.Status, j.Conclusion = "completed", "cancelled"
 		}
+	}
+	if f.dependent != nil {
+		f.jobs[f.run.Attempt] = append(f.jobs[f.run.Attempt], *f.dependent)
+	}
+}
+
+// pullRequest turns the fixture's run into one for an open pull request within the repository.
+func (f *moveFixture) pullRequest() {
+	f.event = "pull_request"
+	f.metadata = map[string]any{
+		"repository": map[string]any{"id": 7}, "head_repository": map[string]any{"id": 7},
+		"pull_requests": []any{pullRequest(7, fixtureSHA, "main")},
+	}
+}
+
+func pullRequest(headRepo int, headSHA, base string) map[string]any {
+	return map[string]any{
+		"head": map[string]any{"ref": "topic", "sha": headSHA, "repo": map[string]any{"id": headRepo}},
+		"base": map[string]any{"ref": base, "sha": fixtureSHA, "repo": map[string]any{"id": 7}},
 	}
 }
 
@@ -715,5 +752,150 @@ func TestMoveHostedVMJobFromWaiting(t *testing.T) {
 	}
 	if !slices.Equal(f.posts, []string{"cancel", "rerun-failed-jobs"}) {
 		t.Fatalf("waiting recovery requests = %v", f.posts)
+	}
+}
+
+const scheduledDependent = "  report:\n    needs: build\n    if: always() && github.event_name == 'schedule' && needs.build.result != 'success'\n    runs-on: ${{ vars.CI_RUNNER }}\n"
+
+func TestMoveRecoversSameRepositoryPullRequestAcrossRestarts(t *testing.T) {
+	for _, cancelCompletes := range []bool{true, false} {
+		t.Run(fmt.Sprint(cancelCompletes), func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.pullRequest()
+			f.workflow += scheduledDependent
+			// GitHub adds the dependent to the attempt when the job it needs is cancelled.
+			f.dependent = &recoveryJob{ID: 11, Name: "report", Status: "completed", Conclusion: "cancelled", Labels: []string{"home-ci"}}
+			f.cancelCompletes = cancelCompletes
+			path := filepath.Join(t.TempDir(), "state.json")
+			var st State
+			for _, at := range []time.Duration{0, time.Minute, 5 * time.Minute, 6 * time.Minute, 7 * time.Minute, 8 * time.Minute} {
+				if _, err := f.writer.Move(&st, []collect.Run{moveRun}, moveTargets, nil, moveTime.Add(at), func() error { return SaveState(path, st) }); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if st, err = LoadState(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := []string{"cancel", "force-cancel", "rerun-failed-jobs"}
+			if cancelCompletes {
+				want = []string{"cancel", "rerun-failed-jobs"}
+			}
+			if !slices.Equal(f.posts, want) || len(st.Cancelled) != 0 || len(st.Rerun) != 1 {
+				t.Fatalf("posts=%v state=%+v", f.posts, st)
+			}
+		})
+	}
+}
+
+func TestMoveLeavesUnverifiedPullRequestsToOperator(t *testing.T) {
+	for name, change := range map[string]func(*moveFixture){
+		"fork": func(f *moveFixture) {
+			f.metadata["head_repository"] = map[string]any{"id": 8}
+			f.metadata["pull_requests"] = []any{}
+		},
+		"fork listed as pull request": func(f *moveFixture) {
+			f.metadata["pull_requests"] = []any{pullRequest(8, fixtureSHA, "main")}
+		},
+		"fork head repository only": func(f *moveFixture) { f.metadata["head_repository"] = map[string]any{"id": 8} },
+		"deleted head repository":   func(f *moveFixture) { f.metadata["head_repository"] = nil },
+		"pull_request_target":       func(f *moveFixture) { f.event = "pull_request_target" },
+		"closed pull request":       func(f *moveFixture) { f.metadata["pull_requests"] = []any{} },
+		"newer push": func(f *moveFixture) {
+			f.metadata["pull_requests"] = []any{pullRequest(7, strings.Repeat("a", 40), "main")}
+		},
+		"two target branches": func(f *moveFixture) {
+			f.metadata["pull_requests"] = []any{pullRequest(7, fixtureSHA, "main"), pullRequest(7, fixtureSHA, "next")}
+		},
+		"workflow differs from base":  func(f *moveFixture) { f.baseWorkflow = f.workflow + "# changed\n" },
+		"workflow missing from base":  func(f *moveFixture) { f.baseError = http.StatusNotFound },
+		"base workflow access denied": func(f *moveFixture) { f.baseError = http.StatusForbidden },
+		"base workflow read failure":  func(f *moveFixture) { f.baseError = http.StatusBadGateway },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.pullRequest()
+			change(f)
+			var st State
+			got := f.move(t, &st, 0, moveRun)
+			if len(f.posts) != 0 || len(st.Cancelled) != 0 || !strings.Contains(got.Recovery[key(moveRun)], "cancel skipped") {
+				t.Fatalf("posts=%v move=%+v state=%+v", f.posts, got, st)
+			}
+			// The same evidence is required again before rerunning an owned cancellation.
+			f.complete()
+			st = ownedCancellation()
+			f.move(t, &st, time.Minute)
+			if len(f.posts) != 0 || st.Cancelled[key(moveRun)].NeedsAttention() == (f.baseError == http.StatusBadGateway) {
+				t.Fatalf("posts=%v state=%+v", f.posts, st)
+			}
+		})
+	}
+}
+
+func TestMoveAllowsOnlyIdleDependentsOnTheVerifiedRoute(t *testing.T) {
+	const routed = "    runs-on: ${{ vars.CI_RUNNER }}\n"
+	for _, tc := range []struct {
+		name, workflow string
+		allowed        bool
+	}{
+		{"default condition", "  test:\n    needs: build\n" + routed, true},
+		{"condition without status check", "  test:\n    needs: [build]\n    if: github.ref != 'refs/heads/x'\n" + routed, true},
+		{"another event on a fixed runner", "  test:\n    needs: build\n    if: always() && github.event_name == 'schedule'\n    runs-on: paid\n", true},
+		{"transitive chain", "  test:\n    needs: build\n" + routed + "  deploy:\n    needs: test\n" + routed, true},
+		{"another variable", "  test:\n    needs: build\n    runs-on: ${{ vars.BOT_RUNNER }}\n", false},
+		{"transitive fixed runner", "  test:\n    needs: build\n" + routed + "  deploy:\n    needs: test\n    runs-on: paid\n", false},
+		{"always", "  test:\n    needs: build\n    if: always()\n" + routed, false},
+		{"not cancelled", "  test:\n    needs: build\n    if: ${{ !cancelled() }}\n" + routed, false},
+		{"failure", "  test:\n    needs: build\n    if: failure()\n" + routed, false},
+		{"not success", "  test:\n    needs: build\n    if: ${{ !success() }}\n" + routed, false},
+		{"success or alternative", "  test:\n    needs: build\n    if: success() || github.ref == 'refs/heads/main'\n" + routed, false},
+		{"always for this event", "  test:\n    needs: build\n    if: always() && github.event_name == 'push'\n" + routed, false},
+		{"alternative event", "  test:\n    needs: build\n    if: always() || github.event_name == 'schedule'\n" + routed, false},
+		{"negated group", "  test:\n    needs: build\n    if: always() && !(true && github.event_name == 'schedule' && true)\n" + routed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.workflow += tc.workflow
+			var st State
+			got := f.move(t, &st, 0, moveRun)
+			if (len(f.posts) == 1) != tc.allowed || (!tc.allowed && !strings.Contains(got.Recovery[key(moveRun)], "depends on")) {
+				t.Fatalf("posts=%v recovery=%v", f.posts, got.Recovery)
+			}
+		})
+	}
+}
+
+func TestMoveNeverRerunsAfterDependentStarted(t *testing.T) {
+	for name, job := range map[string]recoveryJob{
+		"queued":    {Status: "queued"},
+		"running":   {Status: "in_progress", RunnerID: 5},
+		"assigned":  {Status: "completed", Conclusion: "cancelled", RunnerID: 5},
+		"succeeded": {Status: "completed", Conclusion: "success"},
+		"failed":    {Status: "completed", Conclusion: "failure"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.workflow += "  test:\n    needs: build\n    runs-on: ${{ vars.CI_RUNNER }}\n"
+			f.cancelCompletes = true
+			job.ID, job.Name, job.Labels = 11, "test", []string{"home-ci"}
+			f.dependent = &job
+			var st State
+			f.move(t, &st, 0, moveRun)
+			f.move(t, &st, time.Minute)
+			if m := st.Cancelled[key(moveRun)]; !slices.Equal(f.posts, []string{"cancel"}) || !strings.Contains(m.Problem, "dependent job") {
+				t.Fatalf("posts=%v state=%+v", f.posts, m)
+			}
+		})
+	}
+}
+
+func TestMoveStopsWhenDependentsChangeAfterCancellation(t *testing.T) {
+	f := newMoveFixture(t)
+	f.workflow += scheduledDependent
+	f.complete()
+	st := ownedCancellation()
+	f.move(t, &st, time.Minute)
+	if m := st.Cancelled[key(moveRun)]; len(f.posts) != 0 || !m.NeedsAttention() {
+		t.Fatalf("posts=%v state=%+v", f.posts, m)
 	}
 }
