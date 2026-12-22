@@ -847,6 +847,8 @@ func TestMoveAllowsOnlyIdleDependentsOnTheVerifiedRoute(t *testing.T) {
 		{"always", "  test:\n    needs: build\n    if: always()\n" + routed, false},
 		{"not cancelled", "  test:\n    needs: build\n    if: ${{ !cancelled() }}\n" + routed, false},
 		{"failure", "  test:\n    needs: build\n    if: failure()\n" + routed, false},
+		{"not success", "  test:\n    needs: build\n    if: ${{ !success() }}\n" + routed, false},
+		{"success or alternative", "  test:\n    needs: build\n    if: success() || github.ref == 'refs/heads/main'\n" + routed, false},
 		{"always for this event", "  test:\n    needs: build\n    if: always() && github.event_name == 'push'\n" + routed, false},
 		{"alternative event", "  test:\n    needs: build\n    if: always() || github.event_name == 'schedule'\n" + routed, false},
 		{"negated group", "  test:\n    needs: build\n    if: always() && !(true && github.event_name == 'schedule' && true)\n" + routed, false},

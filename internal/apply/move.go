@@ -212,7 +212,7 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 		// The rerun also schedules every dependent. Each must stay idle through the
 		// cancellation and then use the route verified for the job it needs.
 		for _, name := range route.Dependents {
-			if d := routes[name]; !d.NeverRuns && (d.RunsAfterCancel || d.Variable != variable) {
+			if d := routes[name]; !d.NeverRuns && (d.MayRunAfterCancel || d.Variable != variable) {
 				return nil, nil, fmt.Errorf("job %q depends on %q and could run after cancellation or on another route", name, j.Name)
 			}
 			if !slices.Contains(dependents, name) {

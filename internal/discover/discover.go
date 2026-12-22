@@ -209,11 +209,13 @@ type JobRoute struct {
 	Dependents []string
 	// NeverRuns means the job's condition excludes the run's event.
 	NeverRuns bool
-	// RunsAfterCancel means the job's condition can hold once a job it needs is cancelled.
-	RunsAfterCancel bool
+	// MayRunAfterCancel means the job's condition replaces the default success check, so
+	// it could hold once a job it needs is cancelled.
+	MayRunAfterCancel bool
 }
 
-var statusCheck = regexp.MustCompile(`(?i)\b(always|cancelled|failure)\s*\(`)
+// Any status function, including success, replaces GitHub's default success() condition.
+var statusCheck = regexp.MustCompile(`(?i)\b(always|cancelled|failure|success)\s*\(`)
 var eventEquals = regexp.MustCompile(`^github\.event_name\s*==\s*'([a-z_]+)'$`)
 
 // excludesEvent reports whether a condition is a plain conjunction with a term that
@@ -298,7 +300,7 @@ func JobRoutes(gh *github.Client, repo, path, sha, event, base string) (map[stri
 				return nil, fmt.Errorf("job %q has an unresolved condition", name)
 			}
 			route.NeverRuns = excludesEvent(n.Value, event)
-			route.RunsAfterCancel = statusCheck.MatchString(n.Value)
+			route.MayRunAfterCancel = statusCheck.MatchString(n.Value)
 		}
 		routes[name] = route
 		if n := child(job, "needs"); n != nil {

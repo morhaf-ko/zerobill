@@ -206,7 +206,7 @@ report for the run. Zerobill recovers such a run only when both conditions hold:
    directly or transitively needs an affected job. Each such job must either
    exclude the run's event with a plain `github.event_name == '...'` term joined by
    `&&`, or use the affected job's routing variable and have no `always()`,
-   `cancelled()` or `failure()` in its `if`. Other dependent jobs could run during
+   `cancelled()`, `failure()` or `success()` in its `if`. Other dependent jobs could run during
    the cancellation or on an unverified runner, so they leave recovery to the
    operator. A dependent job that has queued, started or finished work blocks
    every request.

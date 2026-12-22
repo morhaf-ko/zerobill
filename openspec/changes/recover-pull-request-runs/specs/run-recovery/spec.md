@@ -51,8 +51,8 @@ affected job's routing variable and cannot start because of the cancellation.
 
 #### Scenario: A dependent could run after cancellation
 
-- **WHEN** a dependent's condition uses `always()`, `cancelled()` or `failure()`
-  without excluding the run's event
+- **WHEN** a dependent's condition uses `always()`, `cancelled()`, `failure()`
+  or `success()` without excluding the run's event
 - **THEN** the service sends no request
 
 #### Scenario: A dependent uses another route
