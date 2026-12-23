@@ -124,7 +124,7 @@ after the scan finishes. Preserve its state volume so later checks use the cache
 
 | Provider | What you set up | What zerobill reads |
 | --- | --- | --- |
-| GitHub | Private-repository and billing access | GitHub's billing report |
+| GitHub | Private-repository and billing access | GitHub's billing report; with Blacksmith enabled, also job history when the report lags |
 | Self-hosted, optional | A GitHub Actions runner or an ARC scale set | GitHub runner status and queued jobs |
 | Blacksmith, optional | The [Blacksmith GitHub App](https://www.blacksmith.sh/) | GitHub job labels and durations; usage is an estimate |
 

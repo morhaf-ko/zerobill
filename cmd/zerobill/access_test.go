@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/morhaf-ko/zerobill/internal/apply"
 	"github.com/morhaf-ko/zerobill/internal/collect"
@@ -172,7 +173,11 @@ func TestStatusChecksAccessBeforeColdScan(t *testing.T) {
 			case "/orgs/acme/repos":
 				fmt.Fprint(w, `[{"full_name":"acme/app","private":true,"owner":{"login":"acme"}}]`)
 			case "/repos/acme/app/actions/runs":
-				fmt.Fprint(w, `{"total_count":0,"workflow_runs":[]}`)
+				fmt.Fprint(w, `{"total_count":1,"workflow_runs":[{"id":1,"run_attempt":1,"status":"completed"}]}`)
+			case "/repos/acme/app/actions/runs/1/jobs":
+				start := time.Now().UTC()
+				fmt.Fprintf(w, `{"jobs":[{"id":10,"name":"build","status":"completed","labels":["ubuntu-latest"],"runner_name":"GitHub Actions 1","runner_group_name":"GitHub Actions","started_at":%q,"completed_at":%q}]}`,
+					start.Format(time.RFC3339), start.Add(7*time.Minute).Format(time.RFC3339))
 			default:
 				t.Errorf("unexpected request %s", r.URL.Path)
 				w.WriteHeader(500)
@@ -200,6 +205,9 @@ func TestStatusChecksAccessBeforeColdScan(t *testing.T) {
 			delete(r.Errors, "pause")
 			if len(r.States) != 3 || len(r.Errors) != 0 || len(paths) < 3 || paths[1] != "/orgs/acme/actions/runners" || !strings.Contains(progress.String(), "no Blacksmith API key needed") {
 				t.Fatalf("wrong read order: %v %+v %q", paths, r, progress.String())
+			}
+			if got := r.States["github"].UsedMinutes; got != 7 {
+				t.Fatalf("GitHub shows %v minutes, want the job history's 7", got)
 			}
 		}
 	}
