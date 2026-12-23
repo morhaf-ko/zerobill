@@ -68,6 +68,12 @@ type Run struct {
 func (c *Collector) Observe(providers []policy.Provider) Result {
 	r := Result{States: map[string]policy.State{}, Errors: map[string]string{}, Candidates: map[string][]Run{}, Queues: map[string]QueueDiagnostics{}}
 	month := c.now().Format("2006-01")
+	// Blacksmith's job history also gives GitHub's minutes without the report's delay.
+	var history *usage
+	var historyErr error
+	if slices.ContainsFunc(providers, func(p policy.Provider) bool { return p.Name == "blacksmith" }) {
+		history, historyErr = c.monthUsage()
+	}
 	for _, p := range providers {
 		var s policy.State
 		var err error
@@ -83,12 +89,14 @@ func (c *Collector) Observe(providers []policy.Provider) Result {
 				r.Candidates[p.Name] = candidates
 			}
 		case "blacksmith":
-			var u *usage
-			if u, err = c.monthUsage(); err == nil {
-				s.UsedMinutes = u.blacksmith()
+			if err = historyErr; err == nil {
+				s.UsedMinutes = history.blacksmith()
 			}
 		case "github":
 			s, err = c.gitHubHosted()
+			if err == nil && history != nil {
+				s.UsedMinutes = max(s.UsedMinutes, history.gitHub())
+			}
 		default:
 			err = fmt.Errorf("no collector for provider %q", p.Name)
 		}
@@ -419,20 +427,35 @@ type usage struct {
 
 // blacksmith sums billed Blacksmith minutes, scaling each job by vCPU/2.
 func (u *usage) blacksmith() float64 {
-	var total float64
-	add := func(r jobRecord) {
+	return u.sum(func(r jobRecord) float64 {
 		for _, l := range r.Labels {
 			if isBlacksmith(l) {
-				total += r.Minutes * blacksmithMultiplier(l)
-				return
+				return r.Minutes * blacksmithMultiplier(l)
 			}
 		}
-	}
+		return 0
+	})
+}
+
+var gitHubLinux = regexp.MustCompile(`^ubuntu-(latest|\d+\.\d+)$`)
+
+// gitHub sums private jobs on the standard Linux runners that linuxSKU bills.
+func (u *usage) gitHub() float64 {
+	return u.sum(func(r jobRecord) float64 {
+		if r.Private && slices.ContainsFunc(r.Labels, gitHubLinux.MatchString) {
+			return r.Minutes
+		}
+		return 0
+	})
+}
+
+func (u *usage) sum(minutes func(jobRecord) float64) float64 {
+	var total float64
 	for _, r := range u.done {
-		add(r)
+		total += minutes(r)
 	}
 	for _, r := range u.running {
-		add(r)
+		total += minutes(r)
 	}
 	return total
 }
@@ -493,13 +516,13 @@ func (c *Collector) monthUsage() (_ *usage, resultErr error) {
 				switch {
 				case j.Status == "completed" && j.CompletedAt != nil:
 					changed = true
-					st.Jobs[id] = jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, *j.CompletedAt)}
+					st.Jobs[id] = jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, *j.CompletedAt), Private: r.Private}
 				case j.Status == "completed":
 					changed = true
 					st.Jobs[id] = jobRecord{Labels: j.Labels}
 				default:
 					done = false
-					u.running = append(u.running, jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, now)})
+					u.running = append(u.running, jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, now), Private: r.Private})
 				}
 			}
 			if done {

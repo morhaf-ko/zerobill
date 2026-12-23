@@ -351,6 +351,52 @@ func TestBlacksmithSkipsJobsThatNeverRan(t *testing.T) {
 	}
 }
 
+func TestGitHubCountsJobsTheBillingReportMisses(t *testing.T) {
+	f := newFake(t)
+	f.json("/users/acme", `{"type":"Organization"}`)
+	f.json("/orgs/acme/repos", `[
+		{"full_name":"acme/app","private":true,"owner":{"login":"acme"}},
+		{"full_name":"acme/site","private":false,"owner":{"login":"acme"}}]`)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[
+		{"id":1,"run_attempt":1,"status":"completed"},
+		{"id":2,"run_attempt":1,"status":"in_progress"}]}`)
+	f.json("/repos/acme/site/actions/runs", `{"workflow_runs":[{"id":3,"run_attempt":1,"status":"completed"}]}`)
+	job := func(id int, label, runner string, ran time.Duration) string {
+		return fmt.Sprintf(`{"id":%d,"status":"completed","labels":[%q],"started_at":%q,"completed_at":%q,"runner_name":%q}`,
+			id, label, ts(3*time.Hour), ts(3*time.Hour-ran), runner)
+	}
+	// 41 + 10 finished minutes count. Other SKUs, refused jobs and public repositories do not.
+	f.json("/repos/acme/app/actions/runs/1/jobs", `{"jobs":[`+strings.Join([]string{
+		job(10, "ubuntu-latest", "GitHub Actions 1", 40*time.Minute+time.Second),
+		job(11, "ubuntu-24.04", "GitHub Actions 2", 10*time.Minute),
+		job(12, "ubuntu-24.04-arm", "GitHub Actions 3", 20*time.Minute),
+		job(13, "ubuntu-slim", "GitHub Actions 4", 20*time.Minute),
+		job(14, "ubuntu-latest", "", 20*time.Minute)}, ",")+`]}`)
+	f.json("/repos/acme/app/actions/runs/2/jobs", fmt.Sprintf(`{"jobs":[
+		{"id":20,"status":"in_progress","labels":["ubuntu-latest"],"started_at":%q,"runner_name":"GitHub Actions 5"}]}`, ts(4*time.Minute)))
+	f.json("/repos/acme/site/actions/runs/3/jobs", `{"jobs":[`+job(30, "ubuntu-latest", "GitHub Actions 6", 20*time.Minute)+`]}`)
+	c := f.collector("acme")
+	c.StatePath = filepath.Join(t.TempDir(), "state.json")
+	providers := []policy.Provider{
+		{Name: "github", Label: "ubuntu-latest", Kind: policy.Metered},
+		{Name: "blacksmith", Label: "blacksmith-2vcpu-ubuntu-2404", Kind: policy.Metered},
+	}
+	for _, tt := range []struct {
+		name     string
+		reported int
+		want     float64
+	}{{"report lags", 43, 55}, {"cached jobs", 43, 55}, {"report is higher", 70, 70}} {
+		f.json("/organizations/acme/settings/billing/usage", fmt.Sprintf(`{"usageItems":[{"product":"actions","sku":"Actions Linux","quantity":%d,"unitType":"Minutes"}]}`, tt.reported))
+		r := c.Observe(providers)
+		if len(r.Errors) != 0 || r.States["github"].UsedMinutes != tt.want || r.States["blacksmith"].UsedMinutes != 0 {
+			t.Fatalf("%s: states %+v errors %+v, want %v GitHub minutes", tt.name, r.States, r.Errors, tt.want)
+		}
+	}
+	if n := f.hits["/repos/acme/app/actions/runs/1/jobs"]; n != 1 {
+		t.Fatalf("completed run fetched %d times, want 1", n)
+	}
+}
+
 func TestOldCacheIsRebuilt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte(`{"month":"2026-11","jobs":{"1":5},"runs":{"1/1":true}}`), 0o600); err != nil {

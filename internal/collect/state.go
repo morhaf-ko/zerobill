@@ -21,6 +21,9 @@ type state struct {
 type jobRecord struct {
 	Labels  []string `json:"l,omitempty"`
 	Minutes float64  `json:"m"`
+	// Private is absent from entries cached before GitHub minutes were counted
+	// here, so those months rely on the billing report.
+	Private bool `json:"p,omitempty"`
 }
 
 // loadState returns the cache for month; a missing, other-month or unreadable

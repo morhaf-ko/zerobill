@@ -70,6 +70,12 @@ workflow uses the routing variables. It prints recovery commands and withholds
 usage estimates and recommendations. A billing 404 can mean missing access or an
 unavailable billing report; adding scopes is not a guaranteed fix.
 
+GitHub's billing report can lag behind finished jobs. With `blacksmith: true`,
+zerobill already reads this month's job history, so it also counts private jobs on
+standard `ubuntu-*` x64 runners, including running ones, and uses whichever total
+is higher. After an upgrade, jobs cached earlier in the month are not in that count,
+so it is complete from the next month. Without Blacksmith, only the report is used.
+
 Blacksmith requires its GitHub App to be installed, but zerobill calls no Blacksmith
 API. Its usage estimate comes from GitHub Actions job labels and durations.
 
@@ -131,7 +137,7 @@ The pool remains unavailable while a job exceeds `queue_timeout`.
 A usable hosted choice is held for 15 minutes to reduce switching between hosted tiers.
 Returning to usable self-hosted capacity bypasses the hold. Moving off a runner that
 is down, or a tier at its reserve, happens on the next successful check. A shorter
-`check_interval` increases API use; it does not make GitHub usage reporting real time.
+`check_interval` increases API use; it does not make GitHub's billing report real time.
 
 `BOT_RUNNER` is optional hosted-first routing for users who want to leave their own
 machines free from bot jobs:
