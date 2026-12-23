@@ -15,7 +15,8 @@ owner: your-org
 # hosted_only_repositories: [example-app]
 
 # Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.
-# github_reserve_percent: 5
+# Keep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5.
+github_reserve_percent: 0
 
 # Percentage of the Blacksmith allowance to keep in reserve. Zero uses the full allowance.
 # blacksmith_reserve_percent: 0

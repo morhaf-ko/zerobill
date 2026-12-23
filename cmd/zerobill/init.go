@@ -42,6 +42,8 @@ func initConfig(args []string, in io.Reader, out io.Writer) error {
 		return strings.TrimSpace(scan.Text()), nil
 	}
 	c := config.Defaults()
+	// Written explicitly so configs that never set a reserve keep their margin on upgrade.
+	c.GitHubReservePercent = 0
 	for c.Owner == "" {
 		c.Owner, err = ask("GitHub owner or organization: ")
 		if err != nil {
@@ -70,6 +72,7 @@ func initConfig(args []string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("create config: %w", err)
 	}
 	fmt.Fprintf(out, "\nCreated %s\nOptional defaults are commented out; uncomment a setting to change it.\n", path)
+	fmt.Fprintln(out, "GitHub reserve: 0%, which uses every included minute. Set github_reserve_percent: 5 unless a GitHub budget blocks paid usage.")
 	if source := credentialSource(); source != "GitHub CLI" {
 		fmt.Fprintf(out, "GitHub credential: %s (overrides the stored GitHub CLI login).\n", source)
 	} else {

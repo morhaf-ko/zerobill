@@ -28,6 +28,7 @@ func TestUsable(t *testing.T) {
 		{"unregistered after stall", runner, State{Stalled: true}, false, "no matching runner registered"},
 		{"paused", runner, State{Online: true, Paused: "paused"}, false, "paused"},
 		{"free minutes left", github, State{UsedMinutes: 1000}, true, "800 free minutes left"},
+		{"exhausted without a reserve", Provider{Name: "github", Kind: Metered, Monthly: 2000}, State{UsedMinutes: 2000}, false, "no free minutes left"},
 		{"at the 10% reserve", github, State{UsedMinutes: 1800}, false, "reserve"},
 	}
 	for _, tt := range tests {

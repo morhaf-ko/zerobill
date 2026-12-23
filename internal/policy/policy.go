@@ -79,6 +79,9 @@ func Usable(p Provider, s State) (bool, string) {
 	case p.Kind == Metered:
 		left := p.Limit() - s.UsedMinutes
 		if left <= 0 {
+			if p.ReservePercent == 0 {
+				return false, "no free minutes left"
+			}
 			return false, "free minutes at reserve"
 		}
 		return true, fmt.Sprintf("%.0f free minutes left", left)

@@ -8,7 +8,7 @@
 owner: your-org
 self_hosted_label: home-ci
 hosted_only_repositories: [example-app]
-github_reserve_percent: 5
+github_reserve_percent: 0
 blacksmith_reserve_percent: 0
 ```
 
@@ -24,7 +24,7 @@ existing configs untouched. It does not sign in to GitHub or change workflows.
 | `self_hosted_on_demand` | Defaults to `false`. Set `true` only if your pool provisions runners per job and may have no registrations between jobs. |
 | `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
-| `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. Defaults to 5. |
+| `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. `zerobill init` writes 0, which uses the full allowance; when unset, it is 5. Keep 5 unless a GitHub budget blocks paid usage, because usage reports can lag. See [blocked jobs near the limit](../README.md#routing-and-spending-protection). |
 | `blacksmith_reserve_percent` | Percentage kept back from the Blacksmith allowance. Integer from 0 to 99. Defaults to 0, which uses the full allowance. |
 | `check_interval` | Availability and usage polling interval, default `5m`; accepts `1m` to `1h`. Restart the service after config changes. |
 | `queue_timeout` | Treat a self-hosted pool as unavailable once a job waits longer, default `2m`; accepts `1m` to `1h`. |

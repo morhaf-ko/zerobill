@@ -27,8 +27,12 @@ func TestInit(t *testing.T) {
 			}
 			path, _ := config.Path()
 			c, err := config.Load(path)
-			if err != nil || c.Owner != "acme" || c.SelfHostedLabel != tt.runner || c.Blacksmith != tt.blacksmith || c.GitHubReservePercent != 5 || c.BlacksmithReservePercent != 0 || c.Notify != "" {
+			if err != nil || c.Owner != "acme" || c.SelfHostedLabel != tt.runner || c.Blacksmith != tt.blacksmith || c.GitHubReservePercent != 0 || c.BlacksmithReservePercent != 0 || c.Notify != "" {
 				t.Fatalf("config %+v: %v", c, err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), "\ngithub_reserve_percent: 0\n") || !strings.Contains(out.String(), "GitHub reserve: 0%") {
+				t.Fatalf("reserve not explicit: %v\n%s\n%s", err, raw, out.String())
 			}
 			info, err := os.Stat(path)
 			if err != nil || info.Mode().Perm() != 0o600 {

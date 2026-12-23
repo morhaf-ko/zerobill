@@ -152,7 +152,8 @@ owner: your-org
 # Enable after installing the Blacksmith GitHub App.
 # blacksmith: false
 
-# github_reserve_percent: 5
+# Keep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5.
+github_reserve_percent: 0
 # blacksmith_reserve_percent: 0
 # alert_remaining_percent: 20
 # check_interval: 5m
@@ -175,8 +176,9 @@ scale-set runners even when GitHub reports no labels. See the [ARC setup example
 
 1. Prefer usable matching self-hosted capacity.
 2. Otherwise select the hosted provider with the lowest fraction of its usable
-   allowance consumed. By default, a 5% reserve leaves 1,900 of 2,000 GitHub
-   minutes usable, and a 0% reserve leaves all 3,000 Blacksmith minutes usable.
+   allowance consumed. Init sets both reserves to 0%, so all 2,000 GitHub and
+   3,000 Blacksmith minutes are usable. A config or container that does not set
+   the GitHub reserve keeps 5%, which leaves 1,900 GitHub minutes usable.
 3. Stop selecting a tier at its reserve. When no eligible capacity remains,
    jobs queue on reserved label `zerobill-wait`.
 
@@ -196,7 +198,12 @@ lag, running jobs continue, fixed-label workflows bypass routing, and failed API
 reads or a stopped controller leave the last variable values in place. Configure
 provider spending limits separately. GitHub's budget must have
 [Stop usage when budget limit is reached](https://docs.github.com/en/billing/how-tos/set-up-budgets)
-enabled. zerobill does not verify provider limits or manage storage charges.
+enabled. Without that hard limit, set `github_reserve_percent: 5` to absorb
+reporting lag. zerobill does not verify provider limits or manage storage charges.
+
+If GitHub blocks jobs before its usage report reaches the limit, run
+`zerobill pause github`, wait for the next check, then rerun them. Run
+`zerobill resume github` after the allowance resets.
 
 Blacksmith and self-hosted runners still depend on GitHub Actions scheduling.
 Automatic hosted-provider outage detection is not implemented. See
