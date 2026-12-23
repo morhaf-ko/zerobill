@@ -27,8 +27,8 @@ go run ./cmd/zerobill init
 `GH_CONFIG_DIR` preserves your existing GitHub CLI login before changing the XDG
 location; only zerobill's config and state are isolated. Run these commands in a separate test shell and close it when done.
 
-Inspect `$XDG_CONFIG_HOME/zerobill/config.yaml`. Only your owner and selected options
-should be active; optional defaults are commented. To use an existing config, copy
+Inspect `$XDG_CONFIG_HOME/zerobill/config.yaml`. Only your owner, selected options and
+`github_reserve_percent: 0` should be active; optional defaults are commented. To use an existing config, copy
 it into this isolated directory and rename `runner` to `self_hosted_label`.
 
 Both commands use your normal GitHub credential and leave GitHub variables and

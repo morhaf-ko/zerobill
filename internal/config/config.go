@@ -273,7 +273,7 @@ func Create(path string, c Config) error {
 		{"self_hosted_on_demand", c.SelfHostedOnDemand, !c.SelfHostedOnDemand, "Allow an empty pool that provisions runners per job."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
 		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
-		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.\nKeep a reserve, such as 5, unless a GitHub budget blocks paid usage."},
+		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.\nKeep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5."},
 		{"blacksmith_reserve_percent", c.BlacksmithReservePercent, c.BlacksmithReservePercent == DefaultBlacksmithReservePercent, "Percentage of the Blacksmith allowance to keep in reserve. Zero uses the full allowance."},
 		{"alert_remaining_percent", c.AlertRemainingPercent, c.AlertRemainingPercent == DefaultAlertRemainingPercent, "Warn at this percentage of the full allowance remaining. Zero disables warnings.\nChoose a value above the reserves of enabled providers for advance notice."},
 		{"check_interval", c.CheckInterval.String(), c.CheckInterval == DefaultCheckInterval, "Check runner availability and usage this often. Shorter intervals use more GitHub API requests."},

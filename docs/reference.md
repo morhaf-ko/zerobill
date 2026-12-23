@@ -13,8 +13,8 @@ blacksmith_reserve_percent: 0
 ```
 
 Run `zerobill init` to create it interactively. The owner is required; self-hosted capacity
-is optional and Blacksmith defaults to off. Init comments out optional defaults and leaves
-existing configs untouched. It does not sign in to GitHub or change workflows.
+is optional and Blacksmith defaults to off. Init sets `github_reserve_percent: 0`,
+comments out optional defaults and leaves existing configs untouched. It does not sign in to GitHub or change workflows.
 
 | Key | Meaning |
 | --- | --- |
@@ -92,7 +92,8 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 zerobill compares `used_minutes / usable_allowance`, where usable allowance is the
 monthly allowance after the reserve. It selects the lower fraction, retaining a
 usable hosted choice for 15 minutes to avoid switching on every check. For example,
-950 of 1,900 GitHub minutes and 1,500 of 3,000 Blacksmith minutes are both 50% used.
+without reserves,
+1,000 of 2,000 GitHub minutes and 1,500 of 3,000 Blacksmith minutes are both 50% used.
 Ties choose Blacksmith when enabled. There is currently no configurable hosted order.
 
 Proportional sharing is the default recommendation: it keeps capacity available in
