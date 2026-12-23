@@ -92,8 +92,8 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 zerobill compares `used_minutes / usable_allowance`, where usable allowance is the
 monthly allowance after the reserve. It selects the lower fraction, retaining a
 usable hosted choice for 15 minutes to avoid switching on every check. For example,
-without reserves,
-1,000 of 2,000 GitHub minutes and 1,500 of 3,000 Blacksmith minutes are both 50% used.
+without reserves, 1,000 of 2,000 GitHub minutes and 1,500 of 3,000 Blacksmith minutes
+are both 50% used.
 Ties choose Blacksmith when enabled. There is currently no configurable hosted order.
 
 Proportional sharing is the default recommendation: it keeps capacity available in

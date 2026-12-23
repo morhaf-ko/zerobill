@@ -202,9 +202,10 @@ enabled. Without that hard limit, set `github_reserve_percent: 5` to absorb
 reporting lag. zerobill does not verify provider limits or manage storage charges.
 
 If GitHub blocks jobs before its usage report reaches the limit, run
-`zerobill pause github`. After the next check, rerun them if `CI_RUNNER` shows
-another runner. If it shows `zerobill-wait`, wait for the allowance to reset. Run
-`zerobill resume github` after the reset, then rerun any remaining jobs.
+`zerobill pause github`, and `zerobill resume github` after the allowance resets.
+Both take effect at the next check. Rerun a blocked job only once the variable its
+`runs-on` uses, such as `CI_RUNNER`, shows an available runner instead of
+`zerobill-wait`.
 
 Blacksmith and self-hosted runners still depend on GitHub Actions scheduling.
 Automatic hosted-provider outage detection is not implemented. See
