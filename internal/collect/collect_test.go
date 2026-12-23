@@ -362,18 +362,25 @@ func TestGitHubCountsJobsTheBillingReportMisses(t *testing.T) {
 		{"id":2,"run_attempt":1,"status":"in_progress"}]}`)
 	f.json("/repos/acme/site/actions/runs", `{"workflow_runs":[{"id":3,"run_attempt":1,"status":"completed"}]}`)
 	job := func(id int, label, runner string, ran time.Duration) string {
-		return fmt.Sprintf(`{"id":%d,"status":"completed","labels":[%q],"started_at":%q,"completed_at":%q,"runner_name":%q}`,
-			id, label, ts(3*time.Hour), ts(3*time.Hour-ran), runner)
+		group := "GitHub Actions"
+		if !strings.HasPrefix(runner, group) {
+			group = "default"
+		}
+		return fmt.Sprintf(`{"id":%d,"name":"build","status":"completed","labels":[%q],"started_at":%q,"completed_at":%q,"runner_name":%q,"runner_group_name":%q}`,
+			id, label, ts(3*time.Hour), ts(3*time.Hour-ran), runner, group)
 	}
-	// 41 + 10 finished minutes count. Other SKUs, refused jobs and public repositories do not.
+	// 41 + 10 finished minutes count. Other SKUs, refused jobs, self-hosted
+	// runners, public repositories and a re-run's copy of job 10 do not.
 	f.json("/repos/acme/app/actions/runs/1/jobs", `{"jobs":[`+strings.Join([]string{
 		job(10, "ubuntu-latest", "GitHub Actions 1", 40*time.Minute+time.Second),
-		job(11, "ubuntu-24.04", "GitHub Actions 2", 10*time.Minute),
+		job(11, "Ubuntu-24.04", "GitHub Actions 2", 10*time.Minute),
 		job(12, "ubuntu-24.04-arm", "GitHub Actions 3", 20*time.Minute),
 		job(13, "ubuntu-slim", "GitHub Actions 4", 20*time.Minute),
-		job(14, "ubuntu-latest", "", 20*time.Minute)}, ",")+`]}`)
+		job(14, "ubuntu-latest", "", 20*time.Minute),
+		job(15, "ubuntu-24.04", "home", 20*time.Minute),
+		job(16, "ubuntu-latest", "GitHub Actions 1", 40*time.Minute+time.Second)}, ",")+`]}`)
 	f.json("/repos/acme/app/actions/runs/2/jobs", fmt.Sprintf(`{"jobs":[
-		{"id":20,"status":"in_progress","labels":["ubuntu-latest"],"started_at":%q,"runner_name":"GitHub Actions 5"}]}`, ts(4*time.Minute)))
+		{"id":20,"status":"in_progress","labels":["ubuntu-latest"],"started_at":%q,"runner_name":"GitHub Actions 5","runner_group_name":"GitHub Actions"}]}`, ts(4*time.Minute)))
 	f.json("/repos/acme/site/actions/runs/3/jobs", `{"jobs":[`+job(30, "ubuntu-latest", "GitHub Actions 6", 20*time.Minute)+`]}`)
 	c := f.collector("acme")
 	c.StatePath = filepath.Join(t.TempDir(), "state.json")
@@ -394,6 +401,26 @@ func TestGitHubCountsJobsTheBillingReportMisses(t *testing.T) {
 	}
 	if n := f.hits["/repos/acme/app/actions/runs/1/jobs"]; n != 1 {
 		t.Fatalf("completed run fetched %d times, want 1", n)
+	}
+}
+
+func TestRerunCopiesCountOnceAcrossChecks(t *testing.T) {
+	f := newFake(t)
+	f.json("/orgs/acme/repos", `[{"full_name":"acme/app","private":true,"owner":{"login":"acme"}}]`)
+	first := fmt.Sprintf(`{"id":%%d,"name":"build","status":"completed","labels":["blacksmith-2vcpu-ubuntu-2404"],"started_at":%q,"completed_at":%q,"runner_name":"bs-1"}`,
+		ts(3*time.Hour), ts(2*time.Hour))
+	c := f.collector("acme")
+	c.StatePath = filepath.Join(t.TempDir(), "state.json")
+	for _, tt := range []struct{ run, jobs string }{
+		{`{"id":1,"run_attempt":1,"status":"completed"}`, fmt.Sprintf(first, 10)},
+		{`{"id":1,"run_attempt":2,"status":"completed"}`, fmt.Sprintf(first, 20) + "," + fmt.Sprintf(first, 10)},
+	} {
+		f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[`+tt.run+`]}`)
+		f.json("/repos/acme/app/actions/runs/1/jobs", `{"jobs":[`+tt.jobs+`]}`)
+		u, err := c.monthUsage()
+		if err != nil || u.blacksmith() != 60 {
+			t.Fatalf("%s: got %v minutes (%v), want 60", tt.run, u.blacksmith(), err)
+		}
 	}
 }
 

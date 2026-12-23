@@ -497,7 +497,16 @@ func statusObservations(a *app, progress io.Writer) collect.Result {
 					fmt.Fprintln(progress, "Estimating Blacksmith minutes from GitHub Actions job history (no Blacksmith API key needed); the first scan can take a few minutes.")
 				}
 			}
-			one := a.col.Observe([]policy.Provider{p})
+			group := []policy.Provider{p}
+			if name == "blacksmith" {
+				// The scan can raise GitHub's total above its delayed billing report.
+				for _, other := range a.providers {
+					if other.Name == "github" {
+						group = append(group, other)
+					}
+				}
+			}
+			one := a.col.Observe(group)
 			if len(one.Errors) > 0 {
 				return one
 			}

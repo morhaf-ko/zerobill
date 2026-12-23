@@ -2,6 +2,7 @@
 package collect
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/morhaf-ko/zerobill/internal/config"
@@ -31,7 +33,7 @@ type Collector struct {
 	// Repositories, as owner/name, are scanned for queued self-hosted jobs, and for
 	// a user owner also for self-hosted runners.
 	Repositories []string
-	// StatePath caches this month's Blacksmith jobs between runs.
+	// StatePath caches this month's jobs between runs.
 	StatePath string
 	Now       func() time.Time
 	// Inventory can share a check's owner repository listing with discovery.
@@ -68,12 +70,10 @@ type Run struct {
 func (c *Collector) Observe(providers []policy.Provider) Result {
 	r := Result{States: map[string]policy.State{}, Errors: map[string]string{}, Candidates: map[string][]Run{}, Queues: map[string]QueueDiagnostics{}}
 	month := c.now().Format("2006-01")
+	// Both metered providers share one scan, started after any faster runner read.
+	history := sync.OnceValues(c.monthUsage)
 	// Blacksmith's job history also gives GitHub's minutes without the report's delay.
-	var history *usage
-	var historyErr error
-	if slices.ContainsFunc(providers, func(p policy.Provider) bool { return p.Name == "blacksmith" }) {
-		history, historyErr = c.monthUsage()
-	}
+	hasHistory := slices.ContainsFunc(providers, func(p policy.Provider) bool { return p.Name == "blacksmith" })
 	for _, p := range providers {
 		var s policy.State
 		var err error
@@ -89,13 +89,17 @@ func (c *Collector) Observe(providers []policy.Provider) Result {
 				r.Candidates[p.Name] = candidates
 			}
 		case "blacksmith":
-			if err = historyErr; err == nil {
-				s.UsedMinutes = history.blacksmith()
+			var u *usage
+			if u, err = history(); err == nil {
+				s.UsedMinutes = u.blacksmith()
 			}
 		case "github":
 			s, err = c.gitHubHosted()
-			if err == nil && history != nil {
-				s.UsedMinutes = max(s.UsedMinutes, history.gitHub())
+			if err == nil && hasHistory {
+				// A failed scan is reported once, as Blacksmith's error.
+				if u, historyErr := history(); historyErr == nil {
+					s.UsedMinutes = max(s.UsedMinutes, u.gitHub())
+				}
 			}
 		default:
 			err = fmt.Errorf("no collector for provider %q", p.Name)
@@ -151,6 +155,7 @@ type workflowRun struct {
 }
 
 type job struct {
+	Name        string     `json:"name"`
 	ID          int64      `json:"id"`
 	Status      string     `json:"status"`
 	Conclusion  string     `json:"conclusion"`
@@ -163,6 +168,7 @@ type job struct {
 	RunnerName string `json:"runner_name"`
 	RunnerID   int64  `json:"runner_id"`
 	GroupID    int64  `json:"runner_group_id"`
+	GroupName  string `json:"runner_group_name"`
 	RunAttempt int    `json:"run_attempt"`
 }
 
@@ -437,12 +443,17 @@ func (u *usage) blacksmith() float64 {
 	})
 }
 
-var gitHubLinux = regexp.MustCompile(`^ubuntu-(latest|\d+\.\d+)$`)
+var gitHubLinux = regexp.MustCompile(`(?i)^ubuntu-(latest|\d+\.\d+)$`)
 
-// gitHub sums private jobs on the standard Linux runners that linuxSKU bills.
+// billedByGitHub reports whether a private repository's job ran on a standard
+// runner that linuxSKU bills. The group excludes self-hosted runners with an Ubuntu label.
+func billedByGitHub(j job) bool {
+	return j.GroupName == "GitHub Actions" && slices.ContainsFunc(j.Labels, gitHubLinux.MatchString)
+}
+
 func (u *usage) gitHub() float64 {
 	return u.sum(func(r jobRecord) float64 {
-		if r.Private && slices.ContainsFunc(r.Labels, gitHubLinux.MatchString) {
+		if r.GitHub {
 			return r.Minutes
 		}
 		return 0
@@ -508,21 +519,32 @@ func (c *Collector) monthUsage() (_ *usage, resultErr error) {
 				return nil, err
 			}
 			done := run.Status == "completed"
+			// Re-running failed jobs lists the attempt's other jobs again under new,
+			// higher ids with their original runner and times. Only the first was billed.
+			slices.SortFunc(jobs, func(a, b job) int { return cmp.Compare(a.ID, b.ID) })
+			ran := map[string]bool{}
 			for _, j := range jobs {
 				id := strconv.FormatInt(j.ID, 10)
+				if j.RunnerName != "" && j.StartedAt != nil {
+					original := j.Name + "\x00" + j.RunnerName + "\x00" + j.StartedAt.String()
+					if ran[original] {
+						j.RunnerName = ""
+					}
+					ran[original] = true
+				}
 				if _, ok := st.Jobs[id]; ok {
 					continue
 				}
 				switch {
 				case j.Status == "completed" && j.CompletedAt != nil:
 					changed = true
-					st.Jobs[id] = jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, *j.CompletedAt), Private: r.Private}
+					st.Jobs[id] = jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, *j.CompletedAt), GitHub: r.Private && billedByGitHub(j)}
 				case j.Status == "completed":
 					changed = true
 					st.Jobs[id] = jobRecord{Labels: j.Labels}
 				default:
 					done = false
-					u.running = append(u.running, jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, now), Private: r.Private})
+					u.running = append(u.running, jobRecord{Labels: j.Labels, Minutes: ranMinutes(j, now), GitHub: r.Private && billedByGitHub(j)})
 				}
 			}
 			if done {

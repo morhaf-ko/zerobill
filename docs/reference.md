@@ -72,9 +72,9 @@ unavailable billing report; adding scopes is not a guaranteed fix.
 
 GitHub's billing report can lag behind finished jobs. With `blacksmith: true`,
 zerobill already reads this month's job history, so it also counts private jobs on
-standard `ubuntu-*` x64 runners, including running ones, and uses whichever total
-is higher. After an upgrade, jobs cached earlier in the month are not in that count,
-so it is complete from the next month. Without Blacksmith, only the report is used.
+GitHub's standard `ubuntu-*` x64 runners, including running ones, and uses whichever
+total is higher. Jobs in archived repositories, and jobs cached before upgrading to
+this version, appear only in the report. Without Blacksmith, only the report is used.
 
 Blacksmith requires its GitHub App to be installed, but zerobill calls no Blacksmith
 API. Its usage estimate comes from GitHub Actions job labels and durations.
