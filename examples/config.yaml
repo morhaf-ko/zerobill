@@ -8,6 +8,10 @@ owner: your-org
 # self_hosted_name_prefix: home-ci-runner-
 # self_hosted_on_demand: false
 
+# Optional second self-hosted label, used only when nothing above has free capacity.
+# self_hosted_fallback_label: spare-ci
+# self_hosted_fallback_name_prefix: spare-ci-runner-
+
 # Enable only after installing the Blacksmith GitHub App.
 # blacksmith: false
 

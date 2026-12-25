@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,6 +81,39 @@ func TestFromEnv(t *testing.T) {
 	t.Setenv("ZEROBILL_BLACKSMITH", "yes")
 	if _, _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "use true or false") {
 		t.Fatalf("bad bool: %v", err)
+	}
+}
+
+func TestSelfHostedFallbackConfiguration(t *testing.T) {
+	for _, tt := range []struct{ label, prefix, want string }{
+		{"spare-ci", "spare-ci-runner-", ""},
+		{"", "", ""},
+		{"", "spare-ci-runner-", "needs self_hosted_fallback_label"},
+		{"home-ci", "", "must differ"},
+		{WaitingLabel, "", "reserved"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, fmt.Appendf(nil, "owner: acme\nself_hosted_label: home-ci\nself_hosted_fallback_label: %q\nself_hosted_fallback_name_prefix: %q\n", tt.label, tt.prefix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ZEROBILL_OWNER", "acme")
+		t.Setenv("ZEROBILL_SELF_HOSTED_LABEL", "home-ci")
+		t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL", tt.label)
+		t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX", tt.prefix)
+		file, fileErr := Load(path)
+		env, _, envErr := FromEnv()
+		for _, got := range []struct {
+			c   *Config
+			err error
+		}{{file, fileErr}, {env, envErr}} {
+			if tt.want != "" {
+				if got.err == nil || !strings.Contains(got.err.Error(), tt.want) {
+					t.Fatalf("%+v: error %v", tt, got.err)
+				}
+			} else if got.err != nil || got.c.SelfHostedFallbackLabel != tt.label || got.c.SelfHostedFallbackNamePrefix != tt.prefix {
+				t.Fatalf("%+v: config %+v, error %v", tt, got.c, got.err)
+			}
+		}
 	}
 }
 

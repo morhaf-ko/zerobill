@@ -10,6 +10,7 @@ var (
 	runner     = Provider{Name: "runner", Label: "home-ci", Kind: SelfHosted}
 	blacksmith = Provider{Name: "blacksmith", Label: "blacksmith-2vcpu-ubuntu-2404", Kind: Metered, Monthly: 3000, ReservePercent: 10}
 	github     = Provider{Name: "github", Label: "ubuntu-latest", Kind: Metered, Monthly: 2000, ReservePercent: 10}
+	fallback   = Provider{Name: "fallback", Label: "spare-ci", Kind: SelfHosted, LastResort: true}
 	ci         = Route{Variable: "CI_RUNNER", Providers: []Provider{runner, blacksmith, github}, Fallback: Provider{Name: "waiting", Label: "zerobill-wait"}}
 )
 
@@ -25,6 +26,8 @@ func TestUsable(t *testing.T) {
 		{"registered but offline", runner, State{Registered: true}, false, "offline"},
 		{"unregistered pool", runner, State{}, false, "no matching runner registered"},
 		{"queue stall", runner, State{Online: true, Registered: true, OldestQueued: 11 * time.Minute}, false, "a job waited 11m0s"},
+		{"last resort keeps a long queue", fallback, State{Online: true, Registered: true, OldestQueued: 2 * time.Hour}, true, "online"},
+		{"last resort offline", fallback, State{Registered: true, OldestQueued: 2 * time.Hour}, false, "a job waited"},
 		{"unregistered after stall", runner, State{Stalled: true}, false, "no matching runner registered"},
 		{"paused", runner, State{Online: true, Paused: "paused"}, false, "paused"},
 		{"free minutes left", github, State{UsedMinutes: 1000}, true, "800 free minutes left"},

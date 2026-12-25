@@ -51,6 +51,8 @@ type statusSnapshot struct {
 	Checked              time.Time                 `json:"checked"`
 	SelfHostedLabel      string                    `json:"self_hosted_label,omitempty"`
 	SelfHostedNamePrefix string                    `json:"self_hosted_name_prefix,omitempty"`
+	FallbackLabel        string                    `json:"self_hosted_fallback_label,omitempty"`
+	FallbackNamePrefix   string                    `json:"self_hosted_fallback_name_prefix,omitempty"`
 	GitHubMinutes        float64                   `json:"github_minutes"`
 	States               map[string]policy.State   `json:"states"`
 	Applied              map[string]policy.Applied `json:"applied,omitempty"`
@@ -67,7 +69,7 @@ func (a *app) statusPath() string  { return filepath.Join(a.stateDir, "status.js
 func (a *app) refreshPath() string { return filepath.Join(a.stateDir, "status-refresh.json") }
 
 func (a *app) snapshot(checked time.Time, repos []discover.Repo, states map[string]policy.State) statusSnapshot {
-	s := statusSnapshot{Owner: a.cfg.Owner, Checked: checked, SelfHostedLabel: a.cfg.SelfHostedLabel, SelfHostedNamePrefix: a.cfg.SelfHostedNamePrefix, States: states}
+	s := statusSnapshot{Owner: a.cfg.Owner, Checked: checked, SelfHostedLabel: a.cfg.SelfHostedLabel, SelfHostedNamePrefix: a.cfg.SelfHostedNamePrefix, FallbackLabel: a.cfg.SelfHostedFallbackLabel, FallbackNamePrefix: a.cfg.SelfHostedFallbackNamePrefix, States: states}
 	for _, p := range a.providers {
 		if p.Name == "github" {
 			s.GitHubMinutes = p.Monthly
@@ -158,6 +160,7 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		s.Checked, s.States = refresh.Checked, refresh.States
 		s.GitHubMinutes = refresh.GitHubMinutes
 		s.SelfHostedLabel, s.SelfHostedNamePrefix = refresh.SelfHostedLabel, refresh.SelfHostedNamePrefix
+		s.FallbackLabel, s.FallbackNamePrefix = refresh.FallbackLabel, refresh.FallbackNamePrefix
 	}
 	if s.Checked.IsZero() {
 		fmt.Fprintf(w, "%s\n\n", a.cfg.Owner)
@@ -170,6 +173,9 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 	providers, routes := build(a.cfg, s.GitHubMinutes)
 	if s.SelfHostedLabel != a.cfg.SelfHostedLabel || s.SelfHostedNamePrefix != a.cfg.SelfHostedNamePrefix {
 		delete(s.States, "runner")
+	}
+	if s.FallbackLabel != a.cfg.SelfHostedFallbackLabel || s.FallbackNamePrefix != a.cfg.SelfHostedFallbackNamePrefix {
+		delete(s.States, "fallback")
 	}
 	currentMonth := s.Checked.UTC().Format("2006-01") == now.Format("2006-01")
 	age := max(now.Sub(s.Checked).Round(time.Second), 0)
@@ -353,7 +359,7 @@ func renderCapacity(w io.Writer, providers []policy.Provider, states map[string]
 		columns += "\tMONTH END AT THIS PACE"
 	}
 	fmt.Fprintln(tw, columns)
-	names := map[string]string{"runner": "Self-hosted", "blacksmith": "Blacksmith", "github": "GitHub Actions"}
+	names := map[string]string{"runner": "Self-hosted", "fallback": "Fallback", "blacksmith": "Blacksmith", "github": "GitHub Actions"}
 	for _, p := range providers {
 		s, ok := states[p.Name]
 		state, used, reserve, free, pace := "Unavailable", "-", "-", "-", "-"
@@ -487,7 +493,7 @@ func workflowSteps(w io.Writer, found discover.Result, source string) {
 // Check inexpensive reads before starting the cold monthly job scan.
 func statusObservations(a *app, progress io.Writer) collect.Result {
 	r := collect.Result{States: map[string]policy.State{}, Errors: map[string]string{}}
-	for _, name := range []string{"github", "runner", "blacksmith"} {
+	for _, name := range []string{"github", "runner", "fallback", "blacksmith"} {
 		for _, p := range a.providers {
 			if p.Name != name {
 				continue

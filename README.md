@@ -179,8 +179,9 @@ scale-set runners even when GitHub reports no labels. See the [ARC setup example
    allowance consumed. Init sets both reserves to 0%, so all 2,000 GitHub and
    3,000 Blacksmith minutes are usable. A config or container that does not set
    the GitHub reserve keeps 5%, which leaves 1,900 GitHub minutes usable.
-3. Stop selecting a tier at its reserve. When no eligible capacity remains,
-   jobs queue on reserved label `zerobill-wait`.
+3. Stop selecting a tier at its reserve. Then use the optional
+   [self-hosted fallback](docs/homelab.md#a-second-machine-as-the-last-resort).
+   When no eligible capacity remains, jobs queue on reserved label `zerobill-wait`.
 
 By default a matching runner must be registered and online. Set
 `self_hosted_on_demand: true` only for a pool that creates runners per job.

@@ -457,6 +457,54 @@ func TestOnDemandQueueStallRecovery(t *testing.T) {
 	}
 }
 
+// The order is runner, free hosted minutes, fallback, then the waiting label.
+func TestFallbackPoolIsTheLastResort(t *testing.T) {
+	c, vars := newTestController(t, true)
+	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
+	c.a.cfg.HostedOnlyRepositories = []string{"hosted"}
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	c.repos = append(c.repos, discover.Repo{Name: "acme/hosted", Vars: []string{"CI_RUNNER"}})
+	online := policy.State{Online: true, Registered: true}
+	observe := func(runner, fallback policy.State, used float64) collect.Result {
+		return collect.Result{States: map[string]policy.State{"runner": runner, "fallback": fallback, "blacksmith": {UsedMinutes: used}, "github": {UsedMinutes: used}}}
+	}
+	for _, s := range []struct {
+		name     string
+		at       time.Duration
+		r        collect.Result
+		ci, only string
+	}{
+		{"runner online", 0, observe(online, online, 0), "home-ci", "blacksmith-2vcpu-ubuntu-2404"},
+		{"hosted minutes before fallback", time.Minute, observe(policy.State{}, online, 0), "blacksmith-2vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404"},
+		{"nothing else left", 30 * time.Minute, observe(policy.State{}, online, 3000), "spare-ci", "zerobill-wait"},
+		{"long fallback queue", 31 * time.Minute, observe(policy.State{}, policy.State{Online: true, Registered: true, OldestQueued: 2 * time.Hour}, 3000), "spare-ci", "zerobill-wait"},
+		{"between one-job runners", 33 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "spare-ci", "zerobill-wait"},
+		{"fallback gone", 45 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "zerobill-wait", "zerobill-wait"},
+		{"runner back", 46 * time.Minute, observe(online, online, 3000), "home-ci", "zerobill-wait"},
+	} {
+		l := step(t, c, s.at, s.r)
+		if l.Errors != nil || vars.values["acme/app/CI_RUNNER"] != s.ci || vars.values["acme/hosted/CI_RUNNER"] != s.only {
+			t.Fatalf("%s: errors %v, variables %v", s.name, l.Errors, vars.values)
+		}
+	}
+}
+
+func TestStalledRunMayMoveToFallback(t *testing.T) {
+	c, _ := newTestController(t, true)
+	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	online := map[string]policy.State{"runner": {Online: true}, "fallback": {Online: true}}
+	if !c.replacementEligible(routeLine{Provider: "fallback", Label: "spare-ci"}, online) {
+		t.Fatal("an online fallback must accept recovered runs")
+	}
+	if c.replacementEligible(routeLine{Provider: "fallback", Label: "spare-ci"}, map[string]policy.State{"fallback": {}}) {
+		t.Fatal("an absent fallback must not accept recovered runs")
+	}
+	if c.replacementEligible(routeLine{Provider: "runner", Label: "home-ci"}, online) {
+		t.Fatal("recovery must not move runs onto the primary self-hosted pool")
+	}
+}
+
 func TestPauseTakesTheRunnerOut(t *testing.T) {
 	c, _ := newTestController(t, false)
 	if err := (pauses.Set{"runner": now.Add(time.Hour)}).Save(c.a.pausePath()); err != nil {

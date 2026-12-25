@@ -78,6 +78,22 @@ With a warm pool, ZeroBill sees capacity when GitHub reports a matching runner
 online. For an empty pool that provisions after a job queues, see the
 [on-demand availability rules](reference.md#how-a-runner-counts-as-down).
 
+## A second machine as the last resort
+
+Set `self_hosted_fallback_label` for a smaller or slower machine that should run jobs
+only when your main runner is down and the free hosted minutes are used up:
+
+```yaml
+self_hosted_label: home-ci
+self_hosted_fallback_label: spare-ci
+self_hosted_fallback_name_prefix: spare-ci-runner-
+```
+
+Give the machine only the fallback label, or GitHub can also assign it jobs meant for the
+main runner. Pause it with `zerobill pause fallback`. Repositories in
+`hosted_only_repositories` never use it. Check that your jobs work on its CPU
+architecture, and set `platforms:` on image builds.
+
 ## Runners created per job, such as GARM
 
 [GARM](https://github.com/cloudbase/garm) creates a runner for each job. Configure

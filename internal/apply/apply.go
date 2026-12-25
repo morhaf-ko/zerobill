@@ -106,7 +106,9 @@ type State struct {
 	// current unbroken run of checks. Warm marks labels whose pool kept an idle
 	// runner across two checks, so its return shows up without a probe job.
 	IdleSince map[string]time.Time `json:"idle_since,omitempty"`
-	Warm      map[string]bool      `json:"warm,omitempty"`
+	// OnlineAt holds when a last-resort pool last had a runner online.
+	OnlineAt map[string]time.Time `json:"online_at,omitempty"`
+	Warm     map[string]bool      `json:"warm,omitempty"`
 	// Cancelled holds pending recoveries and failures awaiting operator attention.
 	Cancelled map[string]Moved `json:"cancelled,omitempty"`
 	// Rerun holds handled runs, including externally completed attempts, to prevent loops.
