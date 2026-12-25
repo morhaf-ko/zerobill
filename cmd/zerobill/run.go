@@ -527,6 +527,9 @@ func reads(r discover.Repo, variable string) bool {
 	return false
 }
 
+// fallbackGrace is how long a last-resort pool stays usable after its last online runner.
+const fallbackGrace = 3 * time.Minute
+
 // adjust adds what zerobill remembers to the observed states: pauses, and a
 // queue stall that keeps the self-hosted runner down until a runner is online
 // again, or until it is retried: after RetryAfter for a pool that only registers
@@ -543,6 +546,9 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 	}
 	if st.IdleSince == nil {
 		st.IdleSince = map[string]time.Time{}
+	}
+	if st.OnlineAt == nil {
+		st.OnlineAt = map[string]time.Time{}
 	}
 	if st.Warm == nil {
 		st.Warm = map[string]bool{}
@@ -573,6 +579,15 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 				st.Warm[p.Label] = true
 			case !ok || d >= 2*checkInterval:
 				st.IdleSince[p.Label] = now
+			}
+			// One-job runners leave a last-resort pool empty for moments between jobs.
+			// Routing to the waiting label then would strand the jobs that start.
+			if p.LastResort {
+				if s.Online {
+					st.OnlineAt[p.Name] = now
+				} else if at, ok := st.OnlineAt[p.Name]; ok && now.Sub(at) < max(fallbackGrace, 2*checkInterval) {
+					s.Online = true
+				}
 			}
 			_, stalled := st.Stalled[p.Name]
 			switch {

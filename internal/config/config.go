@@ -29,18 +29,21 @@ const (
 
 // Config selects available capacity and the controller's checking and warning thresholds.
 type Config struct {
-	Owner                    string        `yaml:"owner"`
-	HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories,omitempty"`
-	SelfHostedLabel          string        `yaml:"self_hosted_label,omitempty"`
-	SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix,omitempty"`
-	SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand,omitempty"`
-	Blacksmith               bool          `yaml:"blacksmith,omitempty"`
-	GitHubReservePercent     int           `yaml:"github_reserve_percent"`
-	BlacksmithReservePercent int           `yaml:"blacksmith_reserve_percent"`
-	AlertRemainingPercent    int           `yaml:"alert_remaining_percent"`
-	CheckInterval            time.Duration `yaml:"check_interval"`
-	QueueTimeout             time.Duration `yaml:"queue_timeout"`
-	Notify                   string        `yaml:"notify,omitempty"`
+	Owner                  string   `yaml:"owner"`
+	HostedOnlyRepositories []string `yaml:"hosted_only_repositories,omitempty"`
+	SelfHostedLabel        string   `yaml:"self_hosted_label,omitempty"`
+	SelfHostedNamePrefix   string   `yaml:"self_hosted_name_prefix,omitempty"`
+	SelfHostedOnDemand     bool     `yaml:"self_hosted_on_demand,omitempty"`
+	// The fallback pool is used only when nothing else has free capacity.
+	SelfHostedFallbackLabel      string        `yaml:"self_hosted_fallback_label,omitempty"`
+	SelfHostedFallbackNamePrefix string        `yaml:"self_hosted_fallback_name_prefix,omitempty"`
+	Blacksmith                   bool          `yaml:"blacksmith,omitempty"`
+	GitHubReservePercent         int           `yaml:"github_reserve_percent"`
+	BlacksmithReservePercent     int           `yaml:"blacksmith_reserve_percent"`
+	AlertRemainingPercent        int           `yaml:"alert_remaining_percent"`
+	CheckInterval                time.Duration `yaml:"check_interval"`
+	QueueTimeout                 time.Duration `yaml:"queue_timeout"`
+	Notify                       string        `yaml:"notify,omitempty"`
 }
 
 func Defaults() Config {
@@ -88,6 +91,8 @@ func Load(path string) (*Config, error) {
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
 		SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix"`
 		SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand"`
+		FallbackLabel            string        `yaml:"self_hosted_fallback_label"`
+		FallbackNamePrefix       string        `yaml:"self_hosted_fallback_name_prefix"`
 		Blacksmith               bool          `yaml:"blacksmith"`
 		Notify                   string        `yaml:"notify"`
 		ReservePercent           yaml.Node     `yaml:"reserve_percent"`
@@ -111,6 +116,7 @@ func Load(path string) (*Config, error) {
 	c.HostedOnlyRepositories = file.HostedOnlyRepositories
 	c.SelfHostedNamePrefix = file.SelfHostedNamePrefix
 	c.SelfHostedOnDemand = file.SelfHostedOnDemand
+	c.SelfHostedFallbackLabel, c.SelfHostedFallbackNamePrefix = file.FallbackLabel, file.FallbackNamePrefix
 	for _, field := range []struct {
 		name    string
 		node    yaml.Node
@@ -148,6 +154,8 @@ func FromEnv() (*Config, bool, error) {
 		return nil, false, nil
 	}
 	c.SelfHostedNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_NAME_PREFIX")
+	c.SelfHostedFallbackLabel = os.Getenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL")
+	c.SelfHostedFallbackNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX")
 	if raw := os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"); raw != "" {
 		for _, name := range strings.Split(raw, ",") {
 			c.HostedOnlyRepositories = append(c.HostedOnlyRepositories, strings.TrimSpace(name))
@@ -233,6 +241,20 @@ func (c *Config) check() error {
 	if c.SelfHostedLabel == WaitingLabel {
 		return fmt.Errorf("self_hosted_label cannot be %s; this label is reserved for waiting jobs", WaitingLabel)
 	}
+	switch c.SelfHostedFallbackLabel {
+	case "":
+		if c.SelfHostedFallbackNamePrefix != "" {
+			return errors.New("self_hosted_fallback_name_prefix needs self_hosted_fallback_label")
+		}
+	case WaitingLabel:
+		return fmt.Errorf("self_hosted_fallback_label cannot be %s; this label is reserved for waiting jobs", WaitingLabel)
+	case c.SelfHostedLabel:
+		return errors.New("self_hosted_fallback_label must differ from self_hosted_label")
+	}
+	// A runner matching both pools would make one look online when only the other is.
+	if a, b := c.SelfHostedNamePrefix, c.SelfHostedFallbackNamePrefix; a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+		return errors.New("self_hosted_name_prefix and self_hosted_fallback_name_prefix must not overlap")
+	}
 	for _, field := range []struct {
 		name  string
 		value time.Duration
@@ -271,6 +293,8 @@ func Create(path string, c Config) error {
 		{"self_hosted_label", defaultExample(c.SelfHostedLabel, "home-ci"), c.SelfHostedLabel == "", "Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.\nOnly include machines you want used automatically. Omit without your own runners."},
 		{"self_hosted_name_prefix", defaultExample(c.SelfHostedNamePrefix, "home-ci-runner-"), c.SelfHostedNamePrefix == "", "Optional runner name prefix for the self-hosted label, such as an ARC scale set."},
 		{"self_hosted_on_demand", c.SelfHostedOnDemand, !c.SelfHostedOnDemand, "Allow an empty pool that provisions runners per job."},
+		{"self_hosted_fallback_label", defaultExample(c.SelfHostedFallbackLabel, "spare-ci"), c.SelfHostedFallbackLabel == "", "Optional second self-hosted label, used only when nothing above has free capacity."},
+		{"self_hosted_fallback_name_prefix", defaultExample(c.SelfHostedFallbackNamePrefix, "spare-ci-runner-"), c.SelfHostedFallbackNamePrefix == "", "Optional runner name prefix for the fallback label."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
 		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
 		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.\nKeep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5."},

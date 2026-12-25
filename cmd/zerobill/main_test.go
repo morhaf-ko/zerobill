@@ -457,6 +457,52 @@ func TestOnDemandQueueStallRecovery(t *testing.T) {
 	}
 }
 
+// The order is runner, free hosted minutes, fallback, then the waiting label.
+func TestFallbackPoolIsTheLastResort(t *testing.T) {
+	c, vars := newTestController(t, true)
+	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
+	c.a.cfg.HostedOnlyRepositories = []string{"hosted"}
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	c.repos = append(c.repos, discover.Repo{Name: "acme/hosted", Vars: []string{"CI_RUNNER"}})
+	online := policy.State{Online: true, Registered: true}
+	observe := func(runner, fallback policy.State, used float64) collect.Result {
+		return collect.Result{States: map[string]policy.State{"runner": runner, "fallback": fallback, "blacksmith": {UsedMinutes: used}, "github": {UsedMinutes: used}}}
+	}
+	for _, s := range []struct {
+		name     string
+		at       time.Duration
+		r        collect.Result
+		ci, only string
+	}{
+		{"runner online", 0, observe(online, online, 0), "home-ci", "blacksmith-2vcpu-ubuntu-2404"},
+		{"hosted minutes before fallback", time.Minute, observe(policy.State{}, online, 0), "blacksmith-2vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404"},
+		{"nothing else left", 30 * time.Minute, observe(policy.State{}, online, 3000), "spare-ci", "zerobill-wait"},
+		{"long fallback queue", 31 * time.Minute, observe(policy.State{}, policy.State{Online: true, Registered: true, OldestQueued: 2 * time.Hour}, 3000), "spare-ci", "zerobill-wait"},
+		{"between one-job runners", 33 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "spare-ci", "zerobill-wait"},
+		{"fallback gone", 45 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "zerobill-wait", "zerobill-wait"},
+		{"runner back", 46 * time.Minute, observe(online, online, 3000), "home-ci", "zerobill-wait"},
+	} {
+		l := step(t, c, s.at, s.r)
+		if l.Errors != nil || vars.values["acme/app/CI_RUNNER"] != s.ci || vars.values["acme/hosted/CI_RUNNER"] != s.only {
+			t.Fatalf("%s: errors %v, variables %v", s.name, l.Errors, vars.values)
+		}
+	}
+}
+
+// A small fallback queues jobs and can vanish, so a cancelled run could be lost on it.
+func TestRecoveryNeverTargetsSelfHostedPools(t *testing.T) {
+	c, _ := newTestController(t, true)
+	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	states := map[string]policy.State{"runner": {Online: true}, "fallback": {Online: true}, "github": {}}
+	for provider, want := range map[string]bool{"runner": false, "fallback": false, "github": true} {
+		label := map[string]string{"runner": "home-ci", "fallback": "spare-ci", "github": "ubuntu-latest"}[provider]
+		if got := c.replacementEligible(routeLine{Provider: provider, Label: label}, states); got != want {
+			t.Fatalf("%s eligible %t, want %t", provider, got, want)
+		}
+	}
+}
+
 func TestPauseTakesTheRunnerOut(t *testing.T) {
 	c, _ := newTestController(t, false)
 	if err := (pauses.Set{"runner": now.Add(time.Hour)}).Save(c.a.pausePath()); err != nil {

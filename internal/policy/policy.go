@@ -38,7 +38,12 @@ type Provider struct {
 	Monthly        float64
 	ReservePercent int
 	QueueTimeout   time.Duration
-	OnDemand       bool
+	// NamePrefix also matches registered runners by name, as ARC scale sets need.
+	NamePrefix string
+	OnDemand   bool
+	// LastResort marks a self-hosted pool tried only after every other provider.
+	// A long queue on it beats the waiting label, so only an outage rules it out.
+	LastResort bool
 }
 
 // Limit is the metered minutes usable before the reserve.
@@ -85,7 +90,7 @@ func Usable(p Provider, s State) (bool, string) {
 			return false, "free minutes at reserve"
 		}
 		return true, fmt.Sprintf("%.0f free minutes left", left)
-	case s.OldestQueued > queueTimeout:
+	case s.OldestQueued > queueTimeout && !(p.LastResort && s.Online):
 		return false, fmt.Sprintf("a job waited %s", s.OldestQueued.Round(time.Second))
 	case s.Online:
 		return true, "online"

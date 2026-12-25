@@ -109,7 +109,7 @@ func TestSelfHostedOrg(t *testing.T) {
 		{"id":20,"status":"in_progress","labels":["home-ci"],"created_at":%q},
 		{"id":21,"status":"queued","labels":["home-ci"],"created_at":%q}]}`, ts(time.Hour), ts(12*time.Minute)))
 
-	s, movable, _, err := f.collector("acme", "acme/app").selfHosted("home-ci", 0)
+	s, movable, _, err := f.collector("acme", "acme/app").selfHosted("home-ci", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +145,33 @@ func TestSelfHostedRunnerNamePrefix(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFake(t)
 			f.json("/orgs/acme/actions/runners", `{"runners":[`+tt.runner+`]}`)
-			c := f.collector("acme")
-			c.SelfHostedNamePrefix = tt.prefix
-			s, _, _, err := c.selfHosted(tt.label, 0)
+			s, _, _, err := f.collector("acme").selfHosted(tt.label, tt.prefix, 0)
 			if err != nil || s.Registered != tt.registered || s.Online != tt.online || s.Idle != tt.online {
 				t.Fatalf("state %+v, error %v, want registered=%t and online/idle=%t", s, err, tt.registered, tt.online)
 			}
 		})
+	}
+}
+
+func TestObserveKeepsSelfHostedPoolsApart(t *testing.T) {
+	f := newFake(t)
+	f.json("/orgs/acme/actions/runners", `{"runners":[
+		{"name":"home-ci-runner-a","status":"offline","labels":[]},
+		{"name":"spare-ci-runner-b","status":"online","busy":true,"labels":[]}]}`)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":1,"run_attempt":1,"status":"queued"}]}`)
+	f.json("/repos/acme/app/actions/runs/1/jobs", fmt.Sprintf(`{"jobs":[{"id":10,"status":"queued","labels":["home-ci"],"created_at":%q}]}`, ts(4*time.Minute)))
+	r := f.collector("acme", "acme/app").Observe([]policy.Provider{
+		{Name: "runner", Label: "home-ci", NamePrefix: "home-ci-runner-", Kind: policy.SelfHosted},
+		{Name: "fallback", Label: "spare-ci", NamePrefix: "spare-ci-runner-", Kind: policy.SelfHosted, LastResort: true},
+	})
+	if len(r.Errors) != 0 {
+		t.Fatal(r.Errors)
+	}
+	if s := r.States["runner"]; s.Online || !s.Registered || s.OldestQueued != 4*time.Minute {
+		t.Fatalf("runner %+v", s)
+	}
+	if s := r.States["fallback"]; !s.Online || s.Idle || s.OldestQueued != 0 {
+		t.Fatalf("fallback %+v", s)
 	}
 }
 
@@ -164,9 +184,7 @@ func TestSelfHostedNamePrefixQueue(t *testing.T) {
 		{"id":11,"status":"queued","labels":["home-ci","gpu"],"created_at":%q},
 		{"id":12,"status":"queued","labels":["home-ci-runner-"],"created_at":%q}]}`,
 		ts(4*time.Minute), ts(3*time.Minute), ts(5*time.Minute)))
-	c := f.collector("acme", "acme/app")
-	c.SelfHostedNamePrefix = "home-ci-runner-"
-	s, runs, diagnostic, err := c.selfHosted("home-ci", 2*time.Minute)
+	s, runs, diagnostic, err := f.collector("acme", "acme/app").selfHosted("home-ci", "home-ci-runner-", 2*time.Minute)
 	if err != nil || s.OldestQueued != 4*time.Minute || len(runs) != 1 || runs[0].Label != "home-ci" {
 		t.Fatalf("state %+v, runs %+v, error %v, want a 4m stall on home-ci", s, runs, err)
 	}
@@ -184,7 +202,7 @@ func TestSelfHostedReportsStalledRunWithSibling(t *testing.T) {
 		{"id":10,"status":"queued","labels":["home-ci"],"created_at":%q},
 		{"id":11,"status":"in_progress","labels":["ubuntu-24.04"],"created_at":%q}]}`, ts(4*time.Minute), ts(4*time.Minute)))
 
-	s, runs, _, err := f.collector("acme", "acme/app").selfHosted("home-ci", 2*time.Minute)
+	s, runs, _, err := f.collector("acme", "acme/app").selfHosted("home-ci", "", 2*time.Minute)
 	if err != nil || s.OldestQueued != 4*time.Minute || len(runs) != 1 || runs[0].ID != 1 {
 		t.Fatalf("stalled run was not sent for recovery assessment: state=%+v runs=%+v err=%v", s, runs, err)
 	}
@@ -196,7 +214,7 @@ func TestSelfHostedUserReadsRepositoryRunners(t *testing.T) {
 	f.json("/repos/octo/app/actions/runners", `{"runners":[{"status":"offline","labels":[{"name":"home-ci"}]}]}`)
 	f.json("/repos/octo/app/actions/runs", `{"workflow_runs":[]}`)
 
-	s, movable, _, err := f.collector("octo", "octo/app").selfHosted("home-ci", 0)
+	s, movable, _, err := f.collector("octo", "octo/app").selfHosted("home-ci", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

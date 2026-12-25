@@ -158,7 +158,7 @@ func (a *app) connect() error {
 			return fmt.Errorf("signed in as %s using %s, but owner %s is a personal account; use that account's credential or change owner in the config", acct.Login, a.authSource, cfg.Owner)
 		}
 	}
-	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, SelfHostedNamePrefix: cfg.SelfHostedNamePrefix, StatePath: filepath.Join(a.stateDir, "cache.json")}
+	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, StatePath: filepath.Join(a.stateDir, "cache.json")}
 	a.providers, a.routes = build(cfg, includedMinutes(acct.Plan.Name))
 	return nil
 }
@@ -216,9 +216,14 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 	waiting := policy.Provider{Name: "waiting", Label: config.WaitingLabel}
 	ci, bot := hosted, hosted
 	if cfg.SelfHostedLabel != "" {
-		runner := policy.Provider{Name: "runner", Label: cfg.SelfHostedLabel, Kind: policy.SelfHosted, QueueTimeout: cfg.QueueTimeout, OnDemand: cfg.SelfHostedOnDemand}
+		runner := policy.Provider{Name: "runner", Label: cfg.SelfHostedLabel, Kind: policy.SelfHosted, NamePrefix: cfg.SelfHostedNamePrefix, QueueTimeout: cfg.QueueTimeout, OnDemand: cfg.SelfHostedOnDemand}
 		ci = append([]policy.Provider{runner}, hosted...)
 		bot = append(slices.Clone(hosted), runner)
+	}
+	if cfg.SelfHostedFallbackLabel != "" {
+		fallback := policy.Provider{Name: "fallback", Label: cfg.SelfHostedFallbackLabel, Kind: policy.SelfHosted, NamePrefix: cfg.SelfHostedFallbackNamePrefix, QueueTimeout: cfg.QueueTimeout, LastResort: true}
+		ci = append(slices.Clone(ci), fallback)
+		bot = append(slices.Clone(bot), fallback)
 	}
 	routes := []policy.Route{
 		{Variable: "CI_RUNNER", Providers: ci, Fallback: waiting},
@@ -269,14 +274,14 @@ func (a *app) appliedPath() string { return filepath.Join(a.stateDir, "applied.j
 // providerArg returns the provider args[0] names, if the config has it.
 func providerArg(a *app, args []string) (string, error) {
 	if len(args) == 0 {
-		return "", errors.New("name a provider: runner, blacksmith or github")
+		return "", errors.New("name a provider: runner, blacksmith, github or fallback")
 	}
 	for _, p := range a.providers {
 		if p.Name == args[0] {
 			return p.Name, nil
 		}
 	}
-	return "", fmt.Errorf("%s is not configured; providers are runner (with self_hosted_label: set), blacksmith (with blacksmith: true) and github", args[0])
+	return "", fmt.Errorf("%s is not configured; providers are runner (with self_hosted_label: set), blacksmith (with blacksmith: true), github and fallback (with self_hosted_fallback_label: set)", args[0])
 }
 
 func pause(args []string, now time.Time) error {
