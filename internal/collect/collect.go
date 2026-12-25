@@ -65,7 +65,8 @@ type Run struct {
 	Attempt int    `json:"attempt"`
 	Label   string `json:"label,omitempty"`
 	// HostedOnly keeps a run off other self-hosted pools: its own pool is online and
-	// working through a queue, so only free hosted minutes would start it sooner.
+	// working through a queue, so only free hosted minutes would start it sooner. It
+	// does not apply once the run is cancelled.
 	HostedOnly bool `json:"-"`
 }
 

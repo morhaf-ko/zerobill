@@ -341,7 +341,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 		l.Errors["write"] = "skipped: a read failed"
 	}
 	targets := apply.Targets{}
-	stuck := c.stuck(states, r)
+	stuck := c.stuck(now, states, r)
 	recovery := make(map[string]bool)
 	for _, run := range stuck {
 		recovery[run.Repo] = true
@@ -349,7 +349,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	for _, run := range c.state.Cancelled {
 		recovery[run.Repo] = true
 	}
-	waitingTargets := apply.Targets{}
+	rerunTargets := apply.Targets{}
 	var changes []string
 	for _, rt := range c.a.routes {
 		applied := c.state.Routes[rt.Key()]
@@ -359,7 +359,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 		// shows the holds a real run would make.
 		took := !c.apply && readsOK
 		if write {
-			eligible := c.replacementEligible(rl, states)
+			usable, startable := c.replacement(rl, states)
 			rl.Written = []string{}
 			for _, repo := range c.repos {
 				if !c.a.routeApplies(rt, repo) {
@@ -378,13 +378,16 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 					targets[repo.Name] = map[string]string{}
 				}
 				targets[repo.Name][rt.Variable] = ""
-				if eligible {
+				if startable {
 					targets[repo.Name][rt.Variable] = d.Label
 				}
-				if waitingTargets[repo.Name] == nil {
-					waitingTargets[repo.Name] = map[string]string{}
+				if rerunTargets[repo.Name] == nil {
+					rerunTargets[repo.Name] = map[string]string{}
 				}
-				waitingTargets[repo.Name][rt.Variable] = targets[repo.Name][rt.Variable]
+				rerunTargets[repo.Name][rt.Variable] = ""
+				if usable {
+					rerunTargets[repo.Name][rt.Variable] = d.Label
+				}
 				// A partial write still moves jobs, so it starts the hold.
 				took = true
 				if changed {
@@ -411,7 +414,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	if write && scanWaiting != nil {
 		var repos []string
 		for _, repo := range c.repos {
-			if slices.ContainsFunc(slices.Collect(maps.Values(waitingTargets[repo.Name])), func(label string) bool { return label != "" }) {
+			if slices.ContainsFunc(slices.Collect(maps.Values(targets[repo.Name])), func(label string) bool { return label != "" }) {
 				repos = append(repos, repo.Name)
 			}
 		}
@@ -426,7 +429,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	}
 	if c.apply {
 		checkpoint := func() error { return apply.SaveState(c.a.appliedPath(), c.state) }
-		moves, err := c.writer.Move(&c.state, stuck, targets, waitingTargets, now, checkpoint)
+		moves, err := c.writer.Move(&c.state, stuck, targets, rerunTargets, now, checkpoint)
 		l.Cancelled, l.Forced, l.Rerun, l.Recovery = moves.Cancelled, moves.Forced, moves.Rerun, moves.Recovery
 		if err != nil {
 			l.Errors["move"] = err.Error()
@@ -499,17 +502,18 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	return json.NewEncoder(w).Encode(l)
 }
 
-func (c *controller) replacementEligible(route routeLine, states map[string]policy.State) bool {
+// replacement reports whether the route's pool is usable, and whether it can start a moved
+// run now: moving needs a runner that exists, not one expected on demand.
+func (c *controller) replacement(route routeLine, states map[string]policy.State) (usable, startable bool) {
 	for _, p := range c.a.providers {
 		if p.Name == route.Provider && p.Label == route.Label {
 			if state, ok := states[p.Name]; ok {
-				usable, _ := policy.Usable(p, state)
-				// Moving a run needs a runner that exists, not one expected on demand.
-				return usable && (p.Kind == policy.Metered || state.Online)
+				usable, _ = policy.Usable(p, state)
+				return usable, usable && (p.Kind == policy.Metered || state.Online)
 			}
 		}
 	}
-	return false
+	return false, false
 }
 
 func (a *app) routingWarnings(repos []discover.Repo) []string {
@@ -533,8 +537,18 @@ func reads(r discover.Repo, variable string) bool {
 	return false
 }
 
-// fallbackGrace is how long a last-resort pool stays usable after its last online runner.
-const fallbackGrace = 3 * time.Minute
+// onlineGrace is how long after its last online runner a pool still counts as working.
+const onlineGrace = 3 * time.Minute
+
+// recentlyOnline reports whether the pool had a runner online within the grace period.
+func recentlyOnline(a *app, st *apply.State, name string, now time.Time) bool {
+	interval := a.cfg.CheckInterval
+	if interval == 0 {
+		interval = config.DefaultCheckInterval
+	}
+	at, ok := st.OnlineAt[name]
+	return ok && now.Sub(at) < max(onlineGrace, 2*interval)
+}
 
 // adjust adds what zerobill remembers to the observed states: pauses, and a
 // queue stall that keeps the self-hosted runner down until a runner is online
@@ -586,14 +600,12 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 			case !ok || d >= 2*checkInterval:
 				st.IdleSince[p.Label] = now
 			}
-			// One-job runners leave a last-resort pool empty for moments between jobs.
-			// Routing to the waiting label then would strand the jobs that start.
-			if p.LastResort {
-				if s.Online {
-					st.OnlineAt[p.Name] = now
-				} else if at, ok := st.OnlineAt[p.Name]; ok && now.Sub(at) < max(fallbackGrace, 2*checkInterval) {
-					s.Online = true
-				}
+			// One-job runners leave a pool empty for moments between jobs. Routing a
+			// last-resort pool to the waiting label then would strand the jobs that start.
+			if s.Online {
+				st.OnlineAt[p.Name] = now
+			} else if p.LastResort && recentlyOnline(a, st, p.Name, now) {
+				s.Online = true
 			}
 			_, stalled := st.Stalled[p.Name]
 			switch {
@@ -617,8 +629,9 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 	return states
 }
 
-// stuck returns candidate runs for an unusable self-hosted pool.
-func (c *controller) stuck(states map[string]policy.State, r collect.Result) []collect.Run {
+// stuck returns candidate runs for an unusable self-hosted pool. A pool that just had a
+// runner online may only be between one-job runners, so it still counts as online.
+func (c *controller) stuck(now time.Time, states map[string]policy.State, r collect.Result) []collect.Run {
 	var runs []collect.Run
 	for _, p := range c.a.providers {
 		if p.Kind != policy.SelfHosted {
@@ -626,8 +639,9 @@ func (c *controller) stuck(states map[string]policy.State, r collect.Result) []c
 		}
 		if s, ok := states[p.Name]; ok {
 			if usable, _ := policy.Usable(p, s); !usable {
+				online := s.Online || recentlyOnline(c.a, &c.state, p.Name, now)
 				for _, run := range r.Candidates[p.Name] {
-					run.HostedOnly = s.Online
+					run.HostedOnly = online
 					runs = append(runs, run)
 				}
 			}

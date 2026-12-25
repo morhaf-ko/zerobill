@@ -150,8 +150,8 @@ When the fallback is offline too, new jobs still queue on its label, because a j
 cannot change labels while it waits. A paused fallback gets no new jobs.
 
 Automatic recovery can move queued runs onto any self-hosted pool with a runner online,
-but only if their own pool has none. Runs queued behind other jobs on an online pool move
-only to free hosted minutes.
+but only if their own pool has had none for the grace period (3 minutes, or two checks if
+longer). Runs queued behind other jobs on a working pool move only to free hosted minutes.
 
 A usable hosted choice is held for 15 minutes to reduce switching between hosted tiers.
 Returning to usable self-hosted capacity bypasses the hold. Moving off a runner that

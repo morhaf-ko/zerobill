@@ -493,23 +493,31 @@ func TestRecoveryTargetsOnlyPoolsThatCanRunJobs(t *testing.T) {
 	c, _ := newTestController(t, true)
 	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
 	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	c.a.providers[0].OnDemand = true
 	states := map[string]policy.State{"runner": {}, "fallback": {Online: true}, "github": {}}
 	for provider, want := range map[string]bool{"runner": false, "fallback": true, "github": true} {
 		label := map[string]string{"runner": "home-ci", "fallback": "spare-ci", "github": "ubuntu-latest"}[provider]
-		if got := c.replacementEligible(routeLine{Provider: provider, Label: label}, states); got != want {
-			t.Fatalf("%s eligible %t, want %t", provider, got, want)
+		usable, startable := c.replacement(routeLine{Provider: provider, Label: label}, states)
+		if !usable || startable != want {
+			t.Fatalf("%s usable %t, startable %t, want %t", provider, usable, startable, want)
 		}
 	}
 }
 
-// Runs leave a dead pool for any usable one, but a busy pool only for hosted minutes.
-func TestStuckRunsOfAnOnlinePoolMoveOnlyToHostedMinutes(t *testing.T) {
-	c, _ := newTestController(t, true)
-	for _, online := range []bool{true, false} {
-		runs := c.stuck(map[string]policy.State{"runner": {Online: online, Registered: true, OldestQueued: time.Hour}},
+// Runs leave a dead pool for any usable one, but a working pool only for hosted minutes,
+// even in the moments between its one-job runners.
+func TestStuckRunsOfAWorkingPoolMoveOnlyToHostedMinutes(t *testing.T) {
+	for _, tt := range []struct {
+		online     bool
+		lastOnline time.Duration
+		hostedOnly bool
+	}{{true, 0, true}, {false, time.Minute, true}, {false, time.Hour, false}} {
+		c, _ := newTestController(t, true)
+		c.state.OnlineAt = map[string]time.Time{"runner": now.Add(-tt.lastOnline)}
+		runs := c.stuck(now, map[string]policy.State{"runner": {Online: tt.online, Registered: true, OldestQueued: time.Hour}},
 			collect.Result{Candidates: map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1}}}})
-		if len(runs) != 1 || runs[0].HostedOnly != online {
-			t.Fatalf("online %t: %+v", online, runs)
+		if len(runs) != 1 || runs[0].HostedOnly != tt.hostedOnly {
+			t.Fatalf("%+v: %+v", tt, runs)
 		}
 	}
 }

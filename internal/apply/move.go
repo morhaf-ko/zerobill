@@ -364,12 +364,11 @@ func (m Moved) PendingStatus() string {
 
 // Move checkpoints mutation intent before each POST. An uncertain POST is reconciled,
 // never resubmitted; GitHub offers no atomic attempt condition on these endpoints.
-func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Targets, now time.Time, checkpoint func() error) (Moves, error) {
+// A stuck run moves only to targets. A run already cancelled must restart, so it may use
+// any of rerunTargets, including a pool that starts runners on demand.
+func (w *Writer) Move(st *State, stuck []collect.Run, targets, rerunTargets Targets, now time.Time, checkpoint func() error) (Moves, error) {
 	out := Moves{Recovery: map[string]string{}}
 	replacements := func(run collect.Run) map[string]string {
-		if run.Label == config.WaitingLabel {
-			return waitingTargets[run.Repo]
-		}
 		if !run.HostedOnly {
 			return targets[run.Repo]
 		}
@@ -570,7 +569,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 		}
 		var plan []MigratedJob
 		if err == nil {
-			plan, _, err = w.migration(m.Run, run, affected, replacements(m.Run), m)
+			plan, _, err = w.migration(m.Run, run, affected, rerunTargets[m.Repo], m)
 		}
 		if errors.Is(err, errUnverifiedRoute) {
 			out.Recovery[k] = action + " delayed: " + err.Error()

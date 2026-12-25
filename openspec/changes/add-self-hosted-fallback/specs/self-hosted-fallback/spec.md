@@ -51,18 +51,20 @@ the age of its queue, and for a short grace period after the last online observa
 ### Requirement: Move queued runs only to a pool that can start them
 
 Guarded recovery SHALL accept a self-hosted replacement only while it has a runner
-online and the run's own pool has none. After a cancellation, the service SHALL keep the
-run until a rerun is accepted, using the route usable at that time.
+online and the run's own pool has had none for the grace period. After a cancellation, the
+service SHALL keep the run until a rerun is accepted, using any route usable at that time,
+including a pool that starts runners on demand.
 
 #### Scenario: The primary pool dies with jobs queued
 
-- **WHEN** an eligible run waits on the primary label, no primary runner is online and
-  the route selects an online fallback
+- **WHEN** an eligible run waits on the primary label, no primary runner has been
+  online for the grace period and the route selects an online fallback
 - **THEN** the service cancels the run and reruns it on the fallback
 
 #### Scenario: The primary pool is only busy
 
-- **WHEN** a run waits past the queue timeout while a primary runner is online
+- **WHEN** a run waits past the queue timeout while a primary runner is online or was online
+  within the grace period
 - **THEN** the service moves it to free hosted minutes or leaves it queued
 
 #### Scenario: The route changes after the cancellation
