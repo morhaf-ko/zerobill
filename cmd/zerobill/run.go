@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -146,6 +147,11 @@ func newController(a *app, write bool) (*controller, error) {
 	c := &controller{a: a, apply: write, state: st}
 	if write {
 		c.writer = &apply.Writer{GH: a.gh}
+		for _, p := range a.providers {
+			if p.Kind == policy.SelfHosted {
+				c.writer.SelfHosted = append(c.writer.SelfHosted, p.Label)
+			}
+		}
 	}
 	return c, nil
 }
@@ -161,6 +167,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 	collector := *c.a.col
 	collector.GH = gh
 	collector.Repositories = names(c.repos)
+	collector.Reads = collect.NewQueueReads()
 	collector.Inventory = sync.OnceValues(func() ([]github.Repo, error) {
 		return gh.Repos(c.a.cfg.Owner, c.a.org)
 	})
@@ -374,12 +381,10 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 				if eligible {
 					targets[repo.Name][rt.Variable] = d.Label
 				}
-				if rt.Repository != "" || rt.Variable == discover.HostedVMRunner {
-					if waitingTargets[repo.Name] == nil {
-						waitingTargets[repo.Name] = map[string]string{}
-					}
-					waitingTargets[repo.Name][rt.Variable] = targets[repo.Name][rt.Variable]
+				if waitingTargets[repo.Name] == nil {
+					waitingTargets[repo.Name] = map[string]string{}
 				}
+				waitingTargets[repo.Name][rt.Variable] = targets[repo.Name][rt.Variable]
 				// A partial write still moves jobs, so it starts the hold.
 				took = true
 				if changed {
@@ -406,7 +411,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	if write && scanWaiting != nil {
 		var repos []string
 		for _, repo := range c.repos {
-			if waitingTargets[repo.Name]["CI_RUNNER"] != "" || waitingTargets[repo.Name][discover.HostedVMRunner] != "" {
+			if slices.ContainsFunc(slices.Collect(maps.Values(waitingTargets[repo.Name])), func(label string) bool { return label != "" }) {
 				repos = append(repos, repo.Name)
 			}
 		}
@@ -499,7 +504,8 @@ func (c *controller) replacementEligible(route routeLine, states map[string]poli
 		if p.Name == route.Provider && p.Label == route.Label {
 			if state, ok := states[p.Name]; ok {
 				usable, _ := policy.Usable(p, state)
-				return usable && p.Kind == policy.Metered
+				// Moving a run needs a runner that exists, not one expected on demand.
+				return usable && (p.Kind == policy.Metered || state.Online)
 			}
 		}
 	}
@@ -620,7 +626,10 @@ func (c *controller) stuck(states map[string]policy.State, r collect.Result) []c
 		}
 		if s, ok := states[p.Name]; ok {
 			if usable, _ := policy.Usable(p, s); !usable {
-				runs = append(runs, r.Candidates[p.Name]...)
+				for _, run := range r.Candidates[p.Name] {
+					run.HostedOnly = s.Online
+					runs = append(runs, run)
+				}
 			}
 		}
 	}

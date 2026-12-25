@@ -615,3 +615,28 @@ func TestColdMonthKeepsCompletedAttemptsAfterInterruptedRead(t *testing.T) {
 		t.Fatalf("cold month did not resume: %+v %v", second, f.hits)
 	}
 }
+
+// GitHub can list a run and still answer 404 for its jobs, permanently.
+func TestRunWithoutReadableJobsDoesNotBlockTheOthers(t *testing.T) {
+	f := newFake(t)
+	f.json("/orgs/acme/actions/runners", `{"runners":[]}`)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":1,"run_attempt":1,"status":"queued"},{"id":2,"run_attempt":1,"status":"queued"}]}`)
+	f.routes["/repos/acme/app/actions/runs/1/jobs"] = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }
+	f.json("/repos/acme/app/actions/runs/2/jobs", fmt.Sprintf(`{"jobs":[{"id":20,"status":"queued","labels":["home-ci"],"created_at":%q}]}`, ts(4*time.Minute)))
+	c := f.collector("acme", "acme/app")
+	c.StatePath = t.TempDir() + "/cache.json"
+	c.Reads = NewQueueReads()
+	c.Inventory = func() ([]github.Repo, error) { return []github.Repo{{Name: "acme/app", Private: true}}, nil }
+	r := c.Observe([]policy.Provider{
+		{Name: "runner", Label: "home-ci", Kind: policy.SelfHosted},
+		{Name: "fallback", Label: "spare-ci", Kind: policy.SelfHosted, LastResort: true},
+		{Name: "blacksmith", Kind: policy.Metered},
+	})
+	if len(r.Errors) != 0 || r.States["runner"].OldestQueued != 4*time.Minute || r.Queues["runner"].Causes["GitHub cannot list a run's jobs"] == 0 {
+		t.Fatalf("%+v", r)
+	}
+	// One queue read serves both pools; the usage scan reads the same path once more.
+	if got := f.hits["/repos/acme/app/actions/runs/2/jobs"]; got != 2 {
+		t.Fatalf("read the queued run's jobs %d times", got)
+	}
+}

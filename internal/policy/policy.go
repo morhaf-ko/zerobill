@@ -142,6 +142,13 @@ func Decide(rt Route, states map[string]State) Decision {
 		}
 		return Decision{Provider: p.Name, Label: p.Label, Reason: reason(why, skipped)}
 	}
+	// Jobs keep the label they queue with, so waiting on a machine that will return
+	// beats a label no runner serves.
+	for _, p := range rt.Providers {
+		if s, ok := states[p.Name]; ok && p.LastResort && s.Paused == "" {
+			return Decision{Provider: p.Name, Label: p.Label, Reason: reason("no free capacity, jobs wait for a fallback runner", skipped)}
+		}
+	}
 	return Decision{Provider: rt.Fallback.Name, Label: rt.Fallback.Label, Reason: reason("no free capacity, jobs queue on zerobill-wait; never assign this label to a runner", skipped)}
 }
 

@@ -129,3 +129,13 @@ func TestHostedHoldAndNoCapacity(t *testing.T) {
 		t.Fatalf("paid fallback: %+v held %v", d, held)
 	}
 }
+
+// A paused fallback must not collect jobs that its online runner would start.
+func TestJobsWaitOnTheFallbackUnlessItIsPaused(t *testing.T) {
+	rt := Route{Variable: "CI_RUNNER", Providers: []Provider{runner, fallback}, Fallback: Provider{Name: "waiting", Label: "zerobill-wait"}}
+	for state, want := range map[State]string{{}: "spare-ci", {Registered: true}: "spare-ci", {Online: true, Paused: "paused"}: "zerobill-wait"} {
+		if d := Decide(rt, map[string]State{"runner": {}, "fallback": state}); d.Label != want {
+			t.Fatalf("%+v: %+v", state, d)
+		}
+	}
+}

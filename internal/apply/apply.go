@@ -18,8 +18,11 @@ import (
 
 // Writer sets repository variables through the GitHub REST API.
 type Writer struct {
-	GH      *github.Client
-	checked map[variableKey]variableCheck
+	GH *github.Client
+	// SelfHosted lists the self-hosted labels. A long queue on them is normal, so a
+	// rerun counts as done once its jobs queue there.
+	SelfHosted []string
+	checked    map[variableKey]variableCheck
 }
 
 type variableKey struct{ repo, name string }

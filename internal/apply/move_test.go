@@ -44,6 +44,8 @@ type moveFixture struct {
 	onJobs                                         func()
 	onVariable                                     func()
 	beforePost                                     func(string)
+	variable, rerunLabel                           string
+	rerunQueued                                    bool
 	writer                                         *Writer
 }
 
@@ -53,7 +55,7 @@ func queuedJob() recoveryJob {
 
 func newMoveFixture(t *testing.T) *moveFixture {
 	t.Helper()
-	f := &moveFixture{event: "push", workflow: "jobs:\n  build:\n    runs-on: ${{ vars.CI_RUNNER }}\n", run: remoteRun{Status: "queued", Attempt: 1}, jobs: map[int][]recoveryJob{1: {queuedJob()}}, forceCompletes: true, rerunAdvances: true}
+	f := &moveFixture{event: "push", workflow: "jobs:\n  build:\n    runs-on: ${{ vars.CI_RUNNER }}\n", run: remoteRun{Status: "queued", Attempt: 1}, jobs: map[int][]recoveryJob{1: {queuedJob()}}, forceCompletes: true, rerunAdvances: true, variable: "hosted-ci", rerunLabel: "hosted-ci"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			switch r.URL.Path {
@@ -79,7 +81,7 @@ func newMoveFixture(t *testing.T) *moveFixture {
 				if f.onVariable != nil {
 					f.onVariable()
 				}
-				_ = json.NewEncoder(w).Encode(map[string]string{"value": "hosted-ci"})
+				_ = json.NewEncoder(w).Encode(map[string]string{"value": f.variable})
 				return
 			}
 			if r.URL.Path == runPath(moveRun) {
@@ -142,7 +144,10 @@ func newMoveFixture(t *testing.T) *moveFixture {
 			if f.rerunAdvances {
 				f.run.Attempt++
 				f.run.Status, f.run.Conclusion = "queued", ""
-				f.jobs[f.run.Attempt] = []recoveryJob{{ID: 20, Name: "build", Status: "in_progress", Labels: []string{"hosted-ci"}, Runner: "hosted"}}
+				f.jobs[f.run.Attempt] = []recoveryJob{{ID: 20, Name: "build", Status: "in_progress", Labels: []string{f.rerunLabel}, Runner: "hosted"}}
+				if f.rerunQueued {
+					f.jobs[f.run.Attempt][0].Status, f.jobs[f.run.Attempt][0].Runner = "queued", ""
+				}
 			}
 		default:
 			t.Errorf("unexpected POST %s", r.URL.Path)
@@ -512,7 +517,7 @@ func TestMoveRejectsStaleQueueAndUnusableRoutes(t *testing.T) {
 	}
 }
 
-func TestMoveDoesNotFollowChangedRouteAfterCancellation(t *testing.T) {
+func TestMoveDelaysRerunUntilTheVariableHoldsTheRoute(t *testing.T) {
 	f := newMoveFixture(t)
 	f.cancelCompletes = true
 	st := State{}
@@ -897,5 +902,58 @@ func TestMoveStopsWhenDependentsChangeAfterCancellation(t *testing.T) {
 	f.move(t, &st, time.Minute)
 	if m := st.Cancelled[key(moveRun)]; len(f.posts) != 0 || !m.NeedsAttention() {
 		t.Fatalf("posts=%v state=%+v", f.posts, m)
+	}
+}
+
+// A cancelled run starts again only through its rerun, so a route that changes in
+// between must delay or redirect that request, never drop it.
+func TestMoveNeverDropsACancelledRunWhenTheRouteChanges(t *testing.T) {
+	for _, label := range []string{"spare-ci", "home-ci"} {
+		t.Run(label, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.writer.SelfHosted = []string{"home-ci", "spare-ci"}
+			f.cancelCompletes = true
+			st := State{}
+			f.move(t, &st, 0, moveRun)
+			move := func(at time.Duration, label string) Moves {
+				t.Helper()
+				out, err := f.writer.Move(&st, nil, Targets{"acme/app": {"CI_RUNNER": label}}, nil, moveTime.Add(at), noop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			for _, at := range []time.Duration{time.Minute, 3 * time.Hour} {
+				if got := move(at, ""); !strings.Contains(got.Recovery[key(moveRun)], "no free capacity yet") || st.Cancelled[key(moveRun)].NeedsAttention() {
+					t.Fatalf("without capacity: %+v %+v", got, st)
+				}
+			}
+			f.variable, f.rerunLabel, f.rerunQueued = label, label, true
+			move(4*time.Hour, label)
+			got := move(4*time.Hour+time.Minute, label)
+			if len(got.Rerun) != 1 || len(st.Cancelled) != 0 || !slices.Equal(f.posts, []string{"cancel", "rerun-failed-jobs"}) {
+				t.Fatalf("after capacity returned: %+v %+v %v", got, st, f.posts)
+			}
+		})
+	}
+}
+
+func TestMoveKeepsRunsOfAWorkingPoolOffOtherSelfHostedPools(t *testing.T) {
+	for _, tt := range []struct {
+		label      string
+		hostedOnly bool
+		posts      int
+	}{{"spare-ci", true, 0}, {"spare-ci", false, 1}, {"hosted-ci", true, 1}} {
+		f := newMoveFixture(t)
+		f.writer.SelfHosted = []string{"home-ci", "spare-ci"}
+		f.variable = tt.label
+		run := moveRun
+		run.HostedOnly = tt.hostedOnly
+		if _, err := f.writer.Move(&State{}, []collect.Run{run}, Targets{"acme/app": {"CI_RUNNER": tt.label}}, nil, moveTime, noop); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.posts) != tt.posts {
+			t.Fatalf("%+v: posts %v", tt, f.posts)
+		}
 	}
 }

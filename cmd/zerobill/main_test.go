@@ -457,7 +457,7 @@ func TestOnDemandQueueStallRecovery(t *testing.T) {
 	}
 }
 
-// The order is runner, free hosted minutes, fallback, then the waiting label.
+// The order is runner, free hosted minutes, then the fallback, where jobs also wait.
 func TestFallbackPoolIsTheLastResort(t *testing.T) {
 	c, vars := newTestController(t, true)
 	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
@@ -479,7 +479,7 @@ func TestFallbackPoolIsTheLastResort(t *testing.T) {
 		{"nothing else left", 30 * time.Minute, observe(policy.State{}, online, 3000), "spare-ci", "zerobill-wait"},
 		{"long fallback queue", 31 * time.Minute, observe(policy.State{}, policy.State{Online: true, Registered: true, OldestQueued: 2 * time.Hour}, 3000), "spare-ci", "zerobill-wait"},
 		{"between one-job runners", 33 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "spare-ci", "zerobill-wait"},
-		{"fallback gone", 45 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "zerobill-wait", "zerobill-wait"},
+		{"fallback gone, jobs wait for it", 45 * time.Minute, observe(policy.State{}, policy.State{}, 3000), "spare-ci", "zerobill-wait"},
 		{"runner back", 46 * time.Minute, observe(online, online, 3000), "home-ci", "zerobill-wait"},
 	} {
 		l := step(t, c, s.at, s.r)
@@ -489,16 +489,27 @@ func TestFallbackPoolIsTheLastResort(t *testing.T) {
 	}
 }
 
-// A small fallback queues jobs and can vanish, so a cancelled run could be lost on it.
-func TestRecoveryNeverTargetsSelfHostedPools(t *testing.T) {
+func TestRecoveryTargetsOnlyPoolsThatCanRunJobs(t *testing.T) {
 	c, _ := newTestController(t, true)
 	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
 	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
-	states := map[string]policy.State{"runner": {Online: true}, "fallback": {Online: true}, "github": {}}
-	for provider, want := range map[string]bool{"runner": false, "fallback": false, "github": true} {
+	states := map[string]policy.State{"runner": {}, "fallback": {Online: true}, "github": {}}
+	for provider, want := range map[string]bool{"runner": false, "fallback": true, "github": true} {
 		label := map[string]string{"runner": "home-ci", "fallback": "spare-ci", "github": "ubuntu-latest"}[provider]
 		if got := c.replacementEligible(routeLine{Provider: provider, Label: label}, states); got != want {
 			t.Fatalf("%s eligible %t, want %t", provider, got, want)
+		}
+	}
+}
+
+// Runs leave a dead pool for any usable one, but a busy pool only for hosted minutes.
+func TestStuckRunsOfAnOnlinePoolMoveOnlyToHostedMinutes(t *testing.T) {
+	c, _ := newTestController(t, true)
+	for _, online := range []bool{true, false} {
+		runs := c.stuck(map[string]policy.State{"runner": {Online: online, Registered: true, OldestQueued: time.Hour}},
+			collect.Result{Candidates: map[string][]collect.Run{"runner": {{Repo: "acme/app", ID: 1}}}})
+		if len(runs) != 1 || runs[0].HostedOnly != online {
+			t.Fatalf("online %t: %+v", online, runs)
 		}
 	}
 }

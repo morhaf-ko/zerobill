@@ -90,7 +90,8 @@ self_hosted_fallback_name_prefix: spare-ci-runner-
 ```
 
 Give the machine only the fallback label, or GitHub can also assign it jobs meant for the
-main runner. Pause it with `zerobill pause fallback`. Repositories in
+main runner. Jobs also wait on this label while the machine is off, and start when it
+returns. Pause it with `zerobill pause fallback`. Repositories in
 `hosted_only_repositories` never use it. Check that your jobs work on its CPU
 architecture, and set `platforms:` on image builds.
 
