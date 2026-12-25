@@ -37,6 +37,8 @@ type Collector struct {
 	Now       func() time.Time
 	// Inventory can share a check's owner repository listing with discovery.
 	Inventory func() ([]github.Repo, error)
+	// Reads shares one check's queue reads between pools. Nil reads every time.
+	Reads *QueueReads
 }
 
 // Result holds the state of every provider that was observed and the error of
@@ -62,6 +64,49 @@ type Run struct {
 	ID      int64  `json:"id"`
 	Attempt int    `json:"attempt"`
 	Label   string `json:"label,omitempty"`
+	// HostedOnly keeps a run off other self-hosted pools: its own pool is online and
+	// working through a queue, so only free hosted minutes would start it sooner. It
+	// does not apply once the run is cancelled.
+	HostedOnly bool `json:"-"`
+}
+
+// QueueReads holds one check's queue reads, which every self-hosted pool and the
+// waiting label share.
+type QueueReads struct {
+	runs map[string][]workflowRun
+	jobs map[string][]job
+}
+
+func NewQueueReads() *QueueReads {
+	return &QueueReads{runs: map[string][]workflowRun{}, jobs: map[string][]job{}}
+}
+
+func (c *Collector) queueRuns(repo, status string) ([]workflowRun, error) {
+	key := repo + " " + status
+	if c.Reads != nil {
+		if runs, ok := c.Reads.runs[key]; ok {
+			return runs, nil
+		}
+	}
+	runs, err := c.runs("/repos/" + repo + "/actions/runs?status=" + status + "&per_page=100")
+	if err == nil && c.Reads != nil {
+		c.Reads.runs[key] = runs
+	}
+	return runs, err
+}
+
+func (c *Collector) queueJobs(repo string, runID int64) ([]job, error) {
+	key := fmt.Sprintf("%s %d", repo, runID)
+	if c.Reads != nil {
+		if jobs, ok := c.Reads.jobs[key]; ok {
+			return jobs, nil
+		}
+	}
+	jobs, err := c.jobs(repo, runID, "latest")
+	if err == nil && c.Reads != nil {
+		c.Reads.jobs[key] = jobs
+	}
+	return jobs, err
 }
 
 // Observe collects state for each provider. A failed provider is reported in
@@ -243,7 +288,7 @@ func (c *Collector) queued(repos []string, label, prefix string, timeout time.Du
 		}
 		seen := map[int64]bool{}
 		for _, status := range []string{"queued", "in_progress"} {
-			runs, err := c.runs("/repos/" + repo + "/actions/runs?status=" + status + "&per_page=100")
+			runs, err := c.queueRuns(repo, status)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -256,7 +301,11 @@ func (c *Collector) queued(repos []string, label, prefix string, timeout time.Du
 					causes["run left runner-queue view; GitHub approvals, concurrency or other state possible"]++
 					continue
 				}
-				jobs, err := c.jobs(repo, run.ID, "latest")
+				jobs, err := c.queueJobs(repo, run.ID)
+				if github.IsNotFound(err) {
+					causes["GitHub cannot list a run's jobs"]++
+					continue
+				}
 				if err != nil {
 					return 0, nil, err
 				}
@@ -514,6 +563,10 @@ func (c *Collector) monthUsage() (_ *usage, resultErr error) {
 				continue
 			}
 			jobs, err := c.jobs(repo, run.ID, "all")
+			if github.IsNotFound(err) {
+				// GitHub lists the run but not its jobs. Later checks read it again.
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

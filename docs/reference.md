@@ -93,7 +93,7 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 | Free minutes | GitHub: 2,000 on Free, 3,000 on Pro and Team, read from your plan. Blacksmith: 3,000. |
 | Reserve | Stop selecting a free tier at its configured limit: allowance × (100 − the provider’s reserve percentage) / 100 |
 | Sharing | Among usable free tiers, the one with the smallest share used, so all last the month |
-| Nothing usable | Jobs queue on reserved label `zerobill-wait`. Never assign this label to a runner. |
+| Nothing usable | With a fallback pool, jobs wait on its label and start when it is free or back online. Without one, or while it is paused, they queue on reserved label `zerobill-wait`. Never assign this label to a runner. |
 | Interval | `check_interval`, default 5 minutes |
 
 ## Hosted balancing and outages
@@ -138,15 +138,20 @@ comes online or the retry period elapses. The retry period is one hour for
 per-job pools and six hours for pools previously observed keeping an idle runner.
 The pool remains unavailable while a job exceeds `queue_timeout`.
 
-The fallback pool, provider name `fallback`, follows two different rules, because the
-only alternative is `zerobill-wait`:
+The fallback pool, provider name `fallback`, follows two different rules, because no
+other capacity is left when it is used:
 
 - While a runner is online, a job waiting longer than `queue_timeout` does not make
   it unavailable. Jobs queue behind each other on a small machine.
 - It stays available for 3 minutes, or two check intervals if longer, after its last
   online runner. One-job runners leave the pool empty between jobs.
 
-Only new jobs reach the fallback. Automatic recovery never moves queued runs onto it.
+When the fallback is offline too, new jobs still queue on its label, because a job
+cannot change labels while it waits. A paused fallback gets no new jobs.
+
+Automatic recovery can move queued runs onto any self-hosted pool with a runner online,
+but only if their own pool has had none for the grace period (3 minutes, or two checks if
+longer). Runs queued behind other jobs on a working pool move only to free hosted minutes.
 
 A usable hosted choice is held for 15 minutes to reduce switching between hosted tiers.
 Returning to usable self-hosted capacity bypasses the hold. Moving off a runner that
@@ -162,14 +167,13 @@ runs-on: ${{ github.actor == 'renovate[bot]' && vars.BOT_RUNNER || vars.CI_RUNNE
 
 Most users should use only `CI_RUNNER`. When hosted capacity is exhausted, both
 `CI_RUNNER` and `BOT_RUNNER` select eligible self-hosted capacity or fall back to
-`zerobill-wait`. Jobs already on the reserved label through these default routes
-need a manual retry after capacity returns.
+`zerobill-wait`.
 Use `runs-on: ${{ vars.HOSTED_VM_RUNNER }}` for individual jobs that must run on
 hosted VMs. Keep other jobs on their existing variable. ZeroBill selects
 GitHub-hosted Ubuntu or, if enabled, Blacksmith from their observed included
 capacity. The only fallback is `zerobill-wait`. The optional
 `hosted_only_repositories` policy uses the same provider rules for a whole
-repository's `CI_RUNNER`. A waiting job on either hosted-only route can recover
+repository's `CI_RUNNER`. A job waiting on the reserved label can recover
 when capacity returns and the run meets the conditions below. Exhaustion
 protects subsequent routing decisions and does not pause existing executions.
 
@@ -181,12 +185,13 @@ The free-capacity and outage limits are explained in the
 Each interval it sets each supported routing variable in the repositories that read it,
 writing differing values. A failed provider, pause, or complete discovery read
 blocks variable writes for that check. A partial workflow scan omits repositories
-it could not inspect. A failed variable operation is reported for that repository
+it could not inspect. A run whose jobs GitHub answers with 404 is skipped and does not
+block writes; `observed` counts it under the queue causes. A failed variable operation is reported for that repository
 and route. Pending recoveries are still read and reported in each of these cases.
 
 `runs-on` is evaluated when a job queues. For automatic recovery, zerobill needs a
 fresh queued or in-progress run, an unassigned, unstarted job with only the
-stalled label, and an eligible hosted replacement confirmed in that job's repository
+stalled label, and an eligible replacement confirmed in that job's repository
 variable. It reads the workflow at the original commit for `push`,
 `workflow_dispatch` and same-repository `pull_request` runs, and matches the jobs
 by their static names. Use a single
@@ -218,9 +223,9 @@ report for the run. Zerobill recovers such a run only when both conditions hold:
    attempt, same affected jobs, and same verified route still qualify. GitHub
    waiting, pending, or requested runs remain under GitHub's scheduler.
 3. After confirmed cancellation, use GitHub's failed-jobs rerun endpoint once.
-   The cancelled jobs and their replacement routes must still match the saved
-   plan. A changed route, an exhausted reserve, or an unavailable variable blocks
-   the request. A temporary route read failure delays the request and keeps
+   The cancelled jobs must still match the saved plan. The rerun uses the route of
+   that check, which can differ from the saved one or be the original label. While
+   no route has capacity or a route cannot be read, the request waits and keeps
    ownership for the next check. Missing workflow files or denied workflow
    access require operator attention. GitHub also reschedules every job that
    directly or transitively needs an affected job. Each such job must either
@@ -234,7 +239,8 @@ report for the run. Zerobill recovers such a run only when both conditions hold:
    replacement labels were confirmed. `recovery` reports queue or GitHub-side
    waiting, runner assignment, and observed execution. A matching sibling label
    does not verify a migrated job. Missing evidence or pickup after the verification
-   window requires inspection of the linked run. Dependent jobs are not tracked in
+   window requires inspection of the linked run. On a self-hosted label, where a long
+   queue is normal, confirmed labels complete the recovery. Dependent jobs are not tracked in
    the new attempt.
 
 Each request's intent is saved before sending it. Restarts preserve ownership

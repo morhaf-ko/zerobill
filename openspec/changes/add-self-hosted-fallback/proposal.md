@@ -9,7 +9,10 @@ up, so jobs queue on `zerobill-wait` although a runner is free.
 - Add an optional fallback pool, tried after the primary pool and the hosted tiers.
 - Keep the fallback selected while a runner is online, whatever the queue age, and
   through the short gaps between one-job runners.
-- Leave guarded recovery unchanged: it never moves queued runs onto the fallback.
+- Queue jobs on the fallback label, not `zerobill-wait`, when nothing is usable.
+- Let guarded recovery move queued runs onto the fallback when their own pool has no
+  runner, and never drop a run it has cancelled.
+- Skip a run whose jobs GitHub cannot list instead of blocking every route.
 
 ## Capabilities
 

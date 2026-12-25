@@ -223,15 +223,23 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 		if variable != "" && !verified {
 			return nil, nil, fmt.Errorf("%w for %s", errUnverifiedRoute, variable)
 		}
-		if variable == "" || label == "" || label == r.Label || label == config.WaitingLabel {
+		// A cancelled run may go back to its original label: only a rerun starts it.
+		usable := label != "" && label != config.WaitingLabel && (label != r.Label || run.Status == "completed")
+		switch {
+		case variable != "" && !usable && previous.Jobs != nil:
+			// The run is already cancelled or being cancelled, so wait for capacity.
+			return nil, nil, fmt.Errorf("%w: %s has no free capacity yet", errUnverifiedRoute, variable)
+		case variable == "" || !usable:
 			return nil, nil, fmt.Errorf("job %q has no eligible replacement for its runs-on declaration", j.Name)
 		}
 		plan = append(plan, MigratedJob{ID: j.ID, Name: j.Name, Variable: variable, Label: label})
 	}
 	sort.Slice(plan, func(i, j int) bool { return plan[i].ID < plan[j].ID })
 	slices.Sort(dependents)
-	if previous.Jobs != nil && (!slices.Equal(previous.Jobs, plan) || !slices.Equal(previous.Dependents, dependents)) {
-		return nil, nil, fmt.Errorf("affected jobs or their replacement route changed after cancellation")
+	// The label may differ: the rerun uses the route verified below, not the saved one.
+	sameJob := func(a, b MigratedJob) bool { return a.ID == b.ID && a.Name == b.Name && a.Variable == b.Variable }
+	if previous.Jobs != nil && (!slices.EqualFunc(previous.Jobs, plan, sameJob) || !slices.Equal(previous.Dependents, dependents)) {
+		return nil, nil, fmt.Errorf("affected jobs changed after cancellation")
 	}
 	checked := map[string]bool{}
 	for _, job := range plan {
@@ -328,6 +336,10 @@ func rerunEvidence(jobs []recoveryJob, expected []MigratedJob, runStatus string)
 	}
 }
 
+func (w *Writer) selfHosted(jobs []MigratedJob) bool {
+	return !slices.ContainsFunc(jobs, func(j MigratedJob) bool { return !slices.Contains(w.SelfHosted, j.Label) })
+}
+
 func (m Moved) since() time.Time {
 	if !m.StageAt.IsZero() {
 		return m.StageAt
@@ -352,13 +364,22 @@ func (m Moved) PendingStatus() string {
 
 // Move checkpoints mutation intent before each POST. An uncertain POST is reconciled,
 // never resubmitted; GitHub offers no atomic attempt condition on these endpoints.
-func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Targets, now time.Time, checkpoint func() error) (Moves, error) {
+// A stuck run moves only to targets. A run already cancelled must restart, so it may use
+// any of rerunTargets, including a pool that starts runners on demand.
+func (w *Writer) Move(st *State, stuck []collect.Run, targets, rerunTargets Targets, now time.Time, checkpoint func() error) (Moves, error) {
 	out := Moves{Recovery: map[string]string{}}
 	replacements := func(run collect.Run) map[string]string {
-		if run.Label == config.WaitingLabel {
-			return waitingTargets[run.Repo]
+		if !run.HostedOnly {
+			return targets[run.Repo]
 		}
-		return targets[run.Repo]
+		hosted := make(map[string]string, len(targets[run.Repo]))
+		for variable, label := range targets[run.Repo] {
+			if slices.Contains(w.SelfHosted, label) {
+				label = ""
+			}
+			hosted[variable] = label
+		}
+		return hosted
 	}
 	if st.Cancelled == nil {
 		st.Cancelled = map[string]Moved{}
@@ -475,7 +496,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 				if err := fail(k, m, problem); err != nil {
 					return out, err
 				}
-			case executing:
+			case executing || (confirmed && run.Status != "completed" && w.selfHosted(m.Jobs)):
 				m.Attempt = run.Attempt
 				if err := handled(k, m); err != nil {
 					return out, err
@@ -546,8 +567,9 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 		if err == nil && len(m.Jobs) == 0 {
 			err = fmt.Errorf("saved cancellation has no job and replacement route evidence")
 		}
+		var plan []MigratedJob
 		if err == nil {
-			_, _, err = w.migration(m.Run, run, affected, replacements(m.Run), m)
+			plan, _, err = w.migration(m.Run, run, affected, rerunTargets[m.Repo], m)
 		}
 		if errors.Is(err, errUnverifiedRoute) {
 			out.Recovery[k] = action + " delayed: " + err.Error()
@@ -590,6 +612,7 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, waitingTargets Ta
 			out.Recovery[k] = action + " delayed: run changed during verification"
 			continue
 		}
+		m.Jobs = plan
 		m.Stage, m.StageAt, m.Problem = forceRequested, now, ""
 		if cancelled {
 			m.Stage = rerunRequested

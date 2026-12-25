@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestWaitingScanFollowsCapacityWrites(t *testing.T) {
 	r := result(policy.State{Online: true, Registered: true})
 	var output bytes.Buffer
 	err := c.step(&output, now, r, func(repos []string) ([]collect.Run, error) {
-		if len(repos) != 1 || repos[0] != "acme/app" || vars.values["acme/app/CI_RUNNER"] != blacksmithLabel {
+		if !slices.Contains(repos, "acme/app") || vars.values["acme/app/CI_RUNNER"] != blacksmithLabel {
 			t.Fatalf("waiting scan ran before scoped reconciliation: %v, %v", repos, vars.values)
 		}
 		return nil, errors.New("waiting queue read failed")
