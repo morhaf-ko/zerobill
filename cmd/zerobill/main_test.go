@@ -489,19 +489,17 @@ func TestFallbackPoolIsTheLastResort(t *testing.T) {
 	}
 }
 
-func TestStalledRunMayMoveToFallback(t *testing.T) {
+// A small fallback queues jobs and can vanish, so a cancelled run could be lost on it.
+func TestRecoveryNeverTargetsSelfHostedPools(t *testing.T) {
 	c, _ := newTestController(t, true)
 	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
 	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
-	online := map[string]policy.State{"runner": {Online: true}, "fallback": {Online: true}}
-	if !c.replacementEligible(routeLine{Provider: "fallback", Label: "spare-ci"}, online) {
-		t.Fatal("an online fallback must accept recovered runs")
-	}
-	if c.replacementEligible(routeLine{Provider: "fallback", Label: "spare-ci"}, map[string]policy.State{"fallback": {}}) {
-		t.Fatal("an absent fallback must not accept recovered runs")
-	}
-	if c.replacementEligible(routeLine{Provider: "runner", Label: "home-ci"}, online) {
-		t.Fatal("recovery must not move runs onto the primary self-hosted pool")
+	states := map[string]policy.State{"runner": {Online: true}, "fallback": {Online: true}, "github": {}}
+	for provider, want := range map[string]bool{"runner": false, "fallback": false, "github": true} {
+		label := map[string]string{"runner": "home-ci", "fallback": "spare-ci", "github": "ubuntu-latest"}[provider]
+		if got := c.replacementEligible(routeLine{Provider: provider, Label: label}, states); got != want {
+			t.Fatalf("%s eligible %t, want %t", provider, got, want)
+		}
 	}
 }
 

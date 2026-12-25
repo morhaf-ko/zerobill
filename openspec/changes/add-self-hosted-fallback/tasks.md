@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add the settings, provider and route order, with file, environment and routing tests.
 - [x] 1.2 Keep the fallback available with a long queue and between runners, with tests.
-- [x] 1.3 Accept the fallback as a recovery replacement, with tests.
+- [x] 1.3 Keep recovery limited to hosted replacements, with a test.
 - [x] 1.4 Update the reference, homelab guide, README and examples.
 
 ## 2. Acceptance

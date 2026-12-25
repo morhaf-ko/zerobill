@@ -499,7 +499,7 @@ func (c *controller) replacementEligible(route routeLine, states map[string]poli
 		if p.Name == route.Provider && p.Label == route.Label {
 			if state, ok := states[p.Name]; ok {
 				usable, _ := policy.Usable(p, state)
-				return usable && (p.Kind == policy.Metered || p.LastResort)
+				return usable && p.Kind == policy.Metered
 			}
 		}
 	}

@@ -91,13 +91,15 @@ func TestSelfHostedFallbackConfiguration(t *testing.T) {
 		{"", "spare-ci-runner-", "needs self_hosted_fallback_label"},
 		{"home-ci", "", "must differ"},
 		{WaitingLabel, "", "reserved"},
+		{"spare-ci", "home-ci-runner-spare-", "must not overlap"},
 	} {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(path, fmt.Appendf(nil, "owner: acme\nself_hosted_label: home-ci\nself_hosted_fallback_label: %q\nself_hosted_fallback_name_prefix: %q\n", tt.label, tt.prefix), 0o600); err != nil {
+		if err := os.WriteFile(path, fmt.Appendf(nil, "owner: acme\nself_hosted_label: home-ci\nself_hosted_name_prefix: home-ci-runner-\nself_hosted_fallback_label: %q\nself_hosted_fallback_name_prefix: %q\n", tt.label, tt.prefix), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("ZEROBILL_OWNER", "acme")
 		t.Setenv("ZEROBILL_SELF_HOSTED_LABEL", "home-ci")
+		t.Setenv("ZEROBILL_SELF_HOSTED_NAME_PREFIX", "home-ci-runner-")
 		t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL", tt.label)
 		t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX", tt.prefix)
 		file, fileErr := Load(path)

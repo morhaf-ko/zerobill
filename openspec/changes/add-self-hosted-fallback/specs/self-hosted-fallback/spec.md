@@ -42,13 +42,13 @@ the age of its queue, and for a short grace period after the last online observa
 - **WHEN** no fallback runner has been online for longer than the grace period
 - **THEN** the service stops selecting it
 
-### Requirement: Recover stalled runs onto the fallback
+### Requirement: Do not move queued runs onto the fallback
 
-The service SHALL accept a usable fallback as the replacement for guarded recovery. It
-SHALL NOT move runs onto the primary self-hosted pool.
+Guarded recovery SHALL NOT select the fallback as a replacement. A small pool can queue
+jobs or disappear between a cancellation and its rerun.
 
 #### Scenario: The primary pool stops with jobs queued
 
-- **WHEN** an eligible run is stalled on the primary label and the route selects the
-  fallback
-- **THEN** the service recovers the run under the existing recovery checks
+- **WHEN** a run is stalled on the primary label and the route selects the fallback
+- **THEN** new jobs use the fallback and the service sends no cancellation for the
+  stalled run

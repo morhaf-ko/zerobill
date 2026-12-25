@@ -9,13 +9,13 @@ up, so jobs queue on `zerobill-wait` although a runner is free.
 - Add an optional fallback pool, tried after the primary pool and the hosted tiers.
 - Keep the fallback selected while a runner is online, whatever the queue age, and
   through the short gaps between one-job runners.
-- Let guarded recovery move a stalled run onto the fallback.
+- Leave guarded recovery unchanged: it never moves queued runs onto the fallback.
 
 ## Capabilities
 
 ### New capabilities
 
-- `self-hosted-fallback` covers the order, availability and recovery rules.
+- `self-hosted-fallback` covers the order, availability and recovery boundary.
 
 ## Impact
 

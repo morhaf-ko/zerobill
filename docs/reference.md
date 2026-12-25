@@ -23,7 +23,7 @@ comments out optional defaults and leaves existing configs untouched. It does no
 | `self_hosted_name_prefix` | Optional. Also match registered runners whose names start with this exact, case-sensitive prefix. Set alongside `self_hosted_label`. |
 | `self_hosted_on_demand` | Defaults to `false`. Set `true` only if your pool provisions runners per job and may have no registrations between jobs. |
 | `self_hosted_fallback_label` | Optional. A second self-hosted label, used only when no other provider has free capacity. It must differ from `self_hosted_label`. |
-| `self_hosted_fallback_name_prefix` | Optional. Like `self_hosted_name_prefix`, for the fallback label. |
+| `self_hosted_fallback_name_prefix` | Optional. Like `self_hosted_name_prefix`, for the fallback label. The two prefixes must not overlap. |
 | `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
 | `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. `zerobill init` writes 0, which uses the full allowance; when unset, it is 5. Keep 5 unless a GitHub budget blocks paid usage, because usage reports can lag. See [blocked jobs near the limit](../README.md#routing-and-spending-protection). |
@@ -146,6 +146,8 @@ only alternative is `zerobill-wait`:
 - It stays available for 3 minutes, or two check intervals if longer, after its last
   online runner. One-job runners leave the pool empty between jobs.
 
+Only new jobs reach the fallback. Automatic recovery never moves queued runs onto it.
+
 A usable hosted choice is held for 15 minutes to reduce switching between hosted tiers.
 Returning to usable self-hosted capacity bypasses the hold. Moving off a runner that
 is down, or a tier at its reserve, happens on the next successful check. A shorter
@@ -184,7 +186,7 @@ and route. Pending recoveries are still read and reported in each of these cases
 
 `runs-on` is evaluated when a job queues. For automatic recovery, zerobill needs a
 fresh queued or in-progress run, an unassigned, unstarted job with only the
-stalled label, and an eligible hosted or fallback replacement confirmed in that job's repository
+stalled label, and an eligible hosted replacement confirmed in that job's repository
 variable. It reads the workflow at the original commit for `push`,
 `workflow_dispatch` and same-repository `pull_request` runs, and matches the jobs
 by their static names. Use a single

@@ -251,6 +251,10 @@ func (c *Config) check() error {
 	case c.SelfHostedLabel:
 		return errors.New("self_hosted_fallback_label must differ from self_hosted_label")
 	}
+	// A runner matching both pools would make one look online when only the other is.
+	if a, b := c.SelfHostedNamePrefix, c.SelfHostedFallbackNamePrefix; a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+		return errors.New("self_hosted_name_prefix and self_hosted_fallback_name_prefix must not overlap")
+	}
 	for _, field := range []struct {
 		name  string
 		value time.Duration
