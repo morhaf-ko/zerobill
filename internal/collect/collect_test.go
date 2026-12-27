@@ -225,7 +225,8 @@ func TestSelfHostedUserReadsRepositoryRunners(t *testing.T) {
 
 const billingReport = `{"usageItems":[
 	{"product":"actions","sku":"Actions Linux","quantity":43,"unitType":"Minutes","repositoryName":"a"},
-	{"product":"actions","sku":"Actions Linux","quantity":7,"unitType":"Minutes","repositoryName":"b"},
+	{"product":"Actions","sku":"Actions Linux","quantity":7,"unitType":"minutes","repositoryName":"b"},
+	{"product":"actions","sku":"Actions Linux","quantity":3,"unitType":"Hours"},
 	{"product":"actions","sku":"Actions Windows","quantity":5,"unitType":"Minutes"},
 	{"product":"actions","sku":"Actions storage","quantity":0.12,"unitType":"GigabyteHours"}]}`
 
