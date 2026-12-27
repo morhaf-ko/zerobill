@@ -432,7 +432,7 @@ func (c *Collector) gitHubHosted() (policy.State, error) {
 	}
 	var s policy.State
 	for _, it := range report.UsageItems {
-		if strings.EqualFold(it.Product, "actions") && it.SKU == linuxSKU && it.UnitType == "Minutes" {
+		if strings.EqualFold(it.Product, "actions") && it.SKU == linuxSKU && strings.EqualFold(it.UnitType, "minutes") {
 			s.UsedMinutes += it.Quantity
 		}
 	}
