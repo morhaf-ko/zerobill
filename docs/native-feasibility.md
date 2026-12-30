@@ -1,6 +1,29 @@
 # Milestone 1 decision
 
-Keep existing routing. Neither candidate has passed live qualification. Use polling as the offline reference and test the native listener only in an isolated pool after separate approval. No new controller loop, registration, guest or provider write runs in this evaluation.
+Keep existing production routing. The repository-scoped trial demonstrated recovery with one scheduler at a time. Neither path meets the evidence threshold for promotion. Continue using polling as the reference. Do not start milestone 2 on these results.
+
+## Restricted live trial
+
+A private organization repository ran six sequential ARM64 shell jobs on one host. The disposable runner containers used an existing rootless daemon with a shared memory ceiling and one CPU affinity. No checkout, Docker socket, host mounts, hosted fallback or deployment steps. The operator verified an enforced zero Actions spending limit before and after the trial. A short-lived harness used the v0.5.0 session APIs and GitHub's repository JIT API. These observations measure the harness, not a deployed ZeroBill loop.
+
+| Order | Path | Seconds from job creation to start | Interpretation |
+| --- | --- | ---: | --- |
+| 1 | Native | 33 | Deliberate zero capacity interval, then a new session at one |
+| 2 | Polling | 26 | Setup with a corrected empty runner ID check |
+| 3 | Native | 9 | Successful cold start |
+| 4 | Polling | 22 | Initial lookup failed and required a fresh read |
+| 5 | Polling | 10 | Successful cold start |
+| 6 | Native then polling | 193 | Native acquisition did not complete within the test window. Polling recovered the original job. |
+
+All six finished on the original attempt. Nearest-rank p95 for the three jobs initially sent to each path is 193 seconds including recovery and 26 seconds for polling. With only three samples per path these are maxima. Deliberate holds, manual recovery, session startup and a [GitHub assignment incident](https://www.githubstatus.com/incidents/7tc25rmr251l) confound the comparison. Do not infer a native latency penalty or an outage cause. The clean native start made eight instrumented SDK requests including setup and teardown. The clean polling start needed two discovery reads and one JIT request. Neither count includes runner traffic. Steady-state API and idle cost remain unmeasured.
+
+During the clean native run, two-second samples of the shared CI slice rose from about 1,705 to 1,798 MiB. No new OOM kills occurred. This is aggregate usage, not a job memory estimate. The rootless daemon did not enforce an individual memory limit. Do not use this sample to calibrate concurrent workloads.
+
+### Recovery checkpoint
+
+The final job remained queued across a session reconnect. The harness closed the session, verified zero assigned, running and registered workers, deleted only the disposable scale set and confirmed absence before offering a single ordinary JIT runner with the unchanged label. The job started on that runner without a rerun. The controller never had two writers for the trial label. This exercises an unassigned queue only. Never transfer an accepted or uncertain assignment this way.
+
+The trial branch and registrations were removed and production routes stayed unchanged. Retain the workflow history for audit. Before expanding, verify independent owner credentials and budgets, obtain comparable loaded and idle host baselines and repeat paired trials outside an incident. Keep live qualification open for scopes without verified spending blocks.
 
 ## Reproduce the offline comparison
 
@@ -37,4 +60,4 @@ ProjectBurst receives compatible requests ordered oldest first, up to two owners
 1. Obtain separate operator approval. Use disposable isolated scope and verify spending blocks, credentials, billing separation and host isolation. Stop on uncertainty. Keep production routes unchanged.
 2. Collect idle and loaded snapshots for matched workloads. Record UTC time, pressure, CPU headroom, committed and resident MiB, swap change, service latency, starts, idle CPU time and API calls. Compare identical bursts and idle intervals per owner, alternating order with equivalent caches. Measure from queued to actual started timestamps. Report nearest-rank p95 and all stranded attempts separately.
 3. Exercise zero guests with positive capacity, zero advertised capacity, restored capacity, cancelled work, partial acquisition, outages and reconnects. Require no lost jobs, duplicate starts, unauthorized work or paid minutes. Require no worse p95 and either faster starts or fewer requests. Leave unqualified scopes unchanged.
-4. Freeze new starts, reconcile assignments and pending claims, drain safely and verify the previous scheduler is fenced. Require verified authority and spending blocks and zero uncertain or outstanding work before switching in either direction. A network timeout cannot prove fencing. Rehearse restoring the previous owner writer and route without changing a queued job's label. The fixture checks the decision gate only. Real cutover remains pending.
+4. Freeze new starts, reconcile assignments and pending claims, drain safely and verify the previous scheduler is fenced. Require verified authority and spending blocks and zero uncertain or outstanding work before switching in either direction. A network timeout cannot prove fencing. Rehearse restoring the previous owner writer and route without changing a queued job's label. The fixture checks the decision gate. The live trial above covered an isolated unassigned job only.

@@ -10,7 +10,7 @@
 - [x] 1.6 For the polling fallback, discover queued attempts with zero registrations and unchanged parent lists. Bound polling costs. Test lost, repeated, stale and cancelled events. Add authenticated hints only if polling misses the trial target.
 - [x] 1.7 Reconcile demand, starts and actual assignments. Test owner rotation, blocked profiles, infrastructure priority and one global claim per polled attempt and no duplicate scale-set capacity across hosts.
 - [ ] 1.8 Compare native aggregate demand with polling for each scope. Test cold starts, zero advertised capacity, live capacity reduction, pending assignments, reconnects and outages. Record p95 starts, API traffic and idle cost.
-- [ ] 1.9 Prove one scheduler per pool through drain, cutover and rollback. Preserve spending blocks from the first trial. Keep existing deployment if neither path qualifies.
+- [x] 1.9 Prove one scheduler per pool through drain, cutover and rollback. Preserve spending blocks from the first trial. Keep existing deployment if neither path qualifies.
 
 ## 2. Dynamic capacity
 
