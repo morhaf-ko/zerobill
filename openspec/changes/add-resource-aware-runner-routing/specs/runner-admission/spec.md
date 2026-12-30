@@ -39,6 +39,23 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 - **WHEN** forecast growth leaves room for two guests but CPU permits only one
 - **THEN** the host reduces the target to one even before memory pressure becomes severe
 
+#### Scenario: Linux capacity runs independently of learning
+
+- **WHEN** no learning database is installed and verified fixed-size work queues
+- **THEN** bounded Linux admission can start from zero using host evidence and safety records alone
+- **AND** learning or Apple rollback cannot remove host limits
+
+#### Scenario: An AI launcher requests exclusive access
+
+- **WHEN** an authenticated local launcher requests a drain before measured pressure rises
+- **THEN** Studio closes new admissions across Linux and macOS immediately, drains accepted work and acknowledges release only after verified memory return
+- **AND** automatic pressure protection still applies when no launcher signals demand
+
+#### Scenario: The independent Apple trial fails
+
+- **WHEN** simulator, isolation or shared capacity checks fail
+- **THEN** stop new Apple admissions and safely drain the disposable guest without changing Linux routing or enabling paid fallback
+
 ### Requirement: Learn safe Studio Linux profiles
 
 The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Casa and macOS SHALL retain their independent policies.

@@ -59,9 +59,25 @@ Enrolled Linux routes SHALL prefer compatible free hosted providers using existi
 
 ### Requirement: Discover demand from zero
 
-The controller SHALL reconcile verified job attempts through polling even with no listeners. It SHALL deduplicate claims across hosts, respect existing infrastructure demand and serve competing eligible owners fairly.
+The controller SHALL evaluate the native scale set client against verified polling before choosing one scheduler per pool. Both paths SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure demand and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
 
-#### Scenario: An event arrives twice or goes missing
+#### Scenario: A native session reconnects after capacity drops
+
+- **WHEN** a scale set reports assigned work including running jobs after a reconnect
+- **THEN** the controller reconciles aggregate assignments against active, starting and idle capacity once before requesting starts
+- **AND** it preserves accepted jobs, withholds unsafe starts and never activates a parallel polling scheduler
+
+#### Scenario: A pool fails native qualification
+
+- **WHEN** native cold starts, owner isolation, recovery or the efficiency comparison fails
+- **THEN** use verified polling only after draining and fencing the old scheduler, or keep the existing deployment if neither qualifies
+
+#### Scenario: Hosted policy rolls back
+
+- **WHEN** hosted-first selection fails the private canary
+- **THEN** restore verified previous routes without disabling local admission safeguards or spending protection
+
+#### Scenario: A polling pool receives duplicate or missing events
 
 - **WHEN** a job queues in an unchanged parent run with zero guests and duplicate or missing events
 - **THEN** the next successful poll detects demand and at most one start is reserved for that attempt

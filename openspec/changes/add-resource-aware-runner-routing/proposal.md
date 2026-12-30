@@ -13,7 +13,14 @@ An online runner can be busy, and a quiet Linux guest can hide growing AI or ren
 - Keep Casa's shared limit and the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
 - Prefer one embedded SQLite database per owner on the controller's persistent VPS volume for disposable learning history. Verify bounded storage, performance and static release builds before adopting a driver. Preserve existing controller state and store safety exclusions independently.
 - Use a verified baseline for new or infrequent jobs. Reclaim stale measurements automatically without weakening memory protections or interrupting accepted jobs.
-- Roll out in stages. Measure completion time, jobs per hour, hosted usage, idle VM time and interference before enabling additional capacity.
+
+## Milestones
+
+1. **Native feasibility.** Compare GitHub's Scale Set Client with existing polling. Choose one scheduler per pool and retain a tested rollback path.
+2. **Dynamic capacity.** Deliver on-demand Linux guests and local AI priority with fixed sizes, independent of SQLite and hosted-policy changes.
+3. **Cost optimization.** Enable verified hosted-first selection for eligible private Linux work. Enforce spending protection throughout all five milestones.
+4. **Resource optimization.** Trial bounded learning and compatible job classes. Keep fixed sizing available independently.
+5. **Apple workloads.** Trial one isolated macOS guest within Studio's shared budget. Keep it disabled until independently approved.
 
 ## Capabilities
 
