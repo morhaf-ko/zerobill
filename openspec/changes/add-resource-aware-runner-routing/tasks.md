@@ -21,6 +21,8 @@
 - [ ] 3.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. Require zero warm floor and no competing autostart before activation.
 - [ ] 3.4 Compare 4 GiB Studio Linux guests to the current 5 GiB baseline. Gate 2 and 6 GiB profiles on measured needs and trustworthy matching. Test two Casa containers sharing 5 GiB and reject shared routes whose minimum either host cannot guarantee at full concurrency. Keep any third lightweight slot within that ceiling.
 - [ ] 3.5 Coordinate the disabled Apple profile with host IaC. Test a single 10 GiB then 8 GiB guest plus overhead, trusted images, unsigned builds, simulator runtimes, clone cleanup and safe denial without admission. Retain the 12 GiB baseline for comparison.
+- [ ] 3.6 Collect bounded whole-attempt peaks and outcomes. Test service overlap, partial reads, duplicate attempts, workflow and matrix changes, owner isolation, stale evidence and untrusted inputs.
+- [ ] 3.7 Replay 20-attempt windows with the 25% trial margin. Test rounding, outliers, CPU constraints, mixed labels, pressure, persistent exhaustion floors, withdrawal racing assignment after exhaustion, shadow isolation, incompatible baselines and no automatic retries.
 
 ## 4. Prove and roll back
 
@@ -28,3 +30,4 @@
 - [ ] 4.2 With operator approval, run shadow then a private canary, one owner and one profile first. Verify hosted billing protection and local fallback before expanding to both hosts and owners.
 - [ ] 4.3 Record five paired bursts of jobs compatible with both hosts, cold-start and warm timings, five-job overlap, successful throughput, p95 queue time, idle VM time and paid minutes. Run 20 paired AI and render trials per workload. Enforce the design's 5% regression limits and stop conditions.
 - [ ] 4.4 Restore previous variables, reconcile outstanding labels, drain guests and verify one writer per scope. Record pass or rollback for each optional profile and the separate third Casa slot trial.
+- [ ] 4.5 Compare advisory recommendations against later observations and paired fixed-size runs. Record throughput, committed GiB-minutes per success, failures and p95 queue and completion times. Require all safety gates and approval before activation. Rehearse rollback without clearing exclusions.

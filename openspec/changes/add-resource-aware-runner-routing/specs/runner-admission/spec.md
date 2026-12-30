@@ -39,6 +39,27 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 - **WHEN** forecast growth leaves room for two guests but CPU permits only one
 - **THEN** the host reduces the target to one even before memory pressure becomes severe
 
+### Requirement: Learn safe Studio Linux profiles
+
+The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Casa and macOS SHALL retain their independent policies.
+
+#### Scenario: A trial crosses a profile boundary
+
+- **WHEN** 20 complete comparable successful attempts have a p95 of 1.7 GiB and no peak above 4 GiB
+- **THEN** the 25% trial margin rules out 2 GiB and recommends 4 GiB if CPU and matching requirements permit
+
+#### Scenario: A single peak exceeds the prediction
+
+- **WHEN** 19 eligible attempts peak at 1.5 GiB and the twentieth peaks at 3 GiB
+- **THEN** the supervisor refuses a reduction to 2 GiB despite the lower p95 estimate
+
+#### Scenario: A workload exhausts memory
+
+- **WHEN** a workload exhausts memory at 4 GiB in applied mode while another matching 4 GiB listener is idle or registering
+- **THEN** the supervisor blocks 4 GiB and smaller profiles immediately for future matching jobs even after restart
+- **AND** it immediately withdraws affected idle and pending listeners, reconciles racing assignments and lets accepted jobs finish
+- **AND** it never retries the failed job and withholds admission with an alert if no safe profile fits
+
 ### Requirement: Reclaim guests safely
 
 The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.

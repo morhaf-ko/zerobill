@@ -72,6 +72,27 @@ The controller SHALL reconcile verified job attempts through polling even with n
 - **WHEN** both owners have compatible waiting jobs and slots become free repeatedly
 - **THEN** after infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
 
+### Requirement: Restrict learned sizing to compatible future work
+
+ZeroBill SHALL isolate history by verified workload and environment, evaluate all possible matches before offering a smaller listener and preserve queued and running assignments. Predictions SHALL remain advisory until the operator approves a passing trial.
+
+#### Scenario: A light check shares a label with a build
+
+- **WHEN** a check fits 2 GiB and a build eligible for the same listener needs 4 GiB
+- **THEN** the controller refuses a 2 GiB listener on that label even if only the check is visible
+- **AND** it excludes any host unable to guarantee the shared requirement
+
+#### Scenario: A workflow changes or observations expire
+
+- **WHEN** a matrix variant changes, identity is ambiguous or comparable history is stale or incomplete
+- **THEN** the controller retains a safe approved baseline or withholds admission if none fits
+- **AND** it never borrows evidence from another scope or resizes queued or active work
+
+#### Scenario: Learning saves memory but delays jobs
+
+- **WHEN** paired trials reduce committed memory but increase p95 completion time
+- **THEN** automatic sizing remains disabled or rolls back to safe fixed sizing for future demand
+
 ### Requirement: Trial decisions before activation
 
 Shadow mode SHALL report sample age, commitments, reasons, proposed slots, actual slots and routes without mutating routing, notifications, recovery, registrations or guests. Promotion SHALL require measured improvement, local workload protection, zero interrupted jobs and zero paid minutes.

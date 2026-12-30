@@ -9,7 +9,8 @@ An online runner can be busy, and a quiet Linux guest can hide growing AI or ren
 - Cover private personal and organization repositories without moving ownership. Give each owner independent authority and billing state. Keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
 - Opt compatible private Linux CI into hosted-first routing. Consume confirmed included capacity under enforced spending blocks, then use a shared local label. Preserve the existing default and restricted routes. Keep infrastructure on Casa.
 - Start Studio guests only for verified queued work. Use one physical budget for both owners, Linux and macOS. Give AI and 3D work priority and return idle guests to zero.
-- Start with one measured Studio Linux guest size. Test smaller and larger profiles separately. Reserve a dedicated fixed label for unsigned Apple jobs with no automatic paid fallback.
+- Learn Studio Linux memory needs from comparable job attempts. Report recommendations first. Enable automatic sizing for future jobs only after a controlled trial beats fixed sizing without harming completion times, reliability or local work.
+- Keep Casa's shared limit and the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
 - Roll out in stages. Measure completion time, jobs per hour, hosted usage, idle VM time and interference before enabling additional capacity.
 
 ## Capabilities
