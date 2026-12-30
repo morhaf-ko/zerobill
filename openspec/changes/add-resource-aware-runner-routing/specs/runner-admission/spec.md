@@ -1,0 +1,146 @@
+## Purpose
+
+Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
+
+## ADDED Requirements
+
+### Requirement: Give local work priority on Studio
+
+Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand, forecast growth, measured overhead and all starting, idle, active, draining or uncertain commitments exactly once. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
+
+#### Scenario: Standard Linux trial
+
+- **WHEN** Studio has no existing commitments, CPU permits three standard 4 GiB guests and 15, 10, 5 or less than 4 GiB remains for guest RAM after deductions
+- **THEN** the total permitted Linux counts are three, two, one and zero respectively, subject to verified demand
+
+#### Scenario: Existing guests are partially resident
+
+- **WHEN** two standard guests use 5 GiB of their 8 GiB commitment and the total safe budget is 10 GiB
+- **THEN** the supervisor has 2 GiB left and rejects a third standard guest despite unused resident capacity
+
+#### Scenario: An Apple job competes with Linux
+
+- **WHEN** a single 10 GiB Apple guest with 2 GiB overhead consumes 12 of 15 GiB
+- **THEN** the host denies a 4 GiB Linux start and any second Apple start
+- **AND** the 8 GiB Apple trial also pays overhead and requires independent simulator and build validation
+
+#### Scenario: A smaller guest cannot serve a general build
+
+- **WHEN** an experimental 2 GiB or 6 GiB profile lacks verified workload matching
+- **THEN** it cannot register on the general pool or accept an untrusted sizing request
+
+#### Scenario: Two owners race for the last available capacity
+
+- **WHEN** simultaneous requests would fit separately but exceed the combined budget
+- **THEN** the first reservation is charged before the second is evaluated and a restart cannot duplicate either claim
+
+#### Scenario: A render begins
+
+- **WHEN** forecast growth leaves room for two guests but CPU permits only one
+- **THEN** the host reduces the target to one even before memory pressure becomes severe
+
+#### Scenario: Linux capacity runs independently of learning
+
+- **WHEN** no learning database is installed and verified fixed-size work queues
+- **THEN** bounded Linux admission can start from zero using host evidence and safety records alone
+- **AND** learning or Apple rollback cannot remove host limits
+
+#### Scenario: An AI launcher requests exclusive access
+
+- **WHEN** an authenticated local launcher requests a drain before measured pressure rises
+- **THEN** Studio closes new admissions across Linux and macOS immediately, drains accepted work and acknowledges release only after verified memory return
+- **AND** automatic pressure protection still applies when no launcher signals demand
+
+#### Scenario: The independent Apple trial fails
+
+- **WHEN** simulator, isolation or shared capacity checks fail
+- **THEN** stop new Apple admissions and safely drain the disposable guest without changing Linux routing or enabling paid fallback
+
+### Requirement: Learn safe Studio Linux profiles
+
+The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Casa and macOS SHALL retain their independent policies.
+
+#### Scenario: A trial crosses a profile boundary
+
+- **WHEN** 20 complete comparable successful attempts have a p95 of 1.7 GiB and no peak above 4 GiB
+- **THEN** the 25% trial margin rules out 2 GiB and recommends 4 GiB if CPU and matching requirements permit
+
+#### Scenario: A single peak exceeds the prediction
+
+- **WHEN** 19 eligible attempts peak at 1.5 GiB and the twentieth peaks at 3 GiB
+- **THEN** the supervisor refuses a reduction to 2 GiB despite the lower p95 estimate
+
+#### Scenario: A workload exhausts memory
+
+- **WHEN** a workload exhausts memory at 4 GiB in applied mode while another matching 4 GiB listener is idle or registering
+- **THEN** the supervisor blocks 4 GiB and smaller profiles immediately for future matching jobs even after restart
+- **AND** it immediately withdraws affected idle and pending listeners, reconciles racing assignments and lets accepted jobs finish
+- **AND** it never retries the failed job and withholds admission with an alert if no safe profile fits
+
+### Requirement: Preserve safety independently of learning history
+
+The controller SHALL keep durable per-owner exclusions outside disposable history, with at most 2,000 bounded workload records and reserved capacity to block the owner. Cleanup, a new profile version or a restart SHALL NOT clear exclusions.
+
+#### Scenario: A restored safety record cannot be verified
+
+- **WHEN** safety state is missing after initialization, stale, corrupt, full or cannot persist a new exclusion
+- **THEN** block new affected local starts, including after restart, and alert until verified reconciliation
+- **AND** block the whole owner's local starts when scope is uncertain, preserve accepted jobs and keep eligible hosted routes available
+
+#### Scenario: Learning history is discarded
+
+- **WHEN** a profile with a confirmed memory failure expires or is evicted
+- **THEN** its excluded sizes remain unavailable until reviewed requalification
+
+### Requirement: Reclaim guests safely
+
+The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.
+
+#### Scenario: All queues empty
+
+- **WHEN** the idle grace period expires without eligible demand
+- **THEN** the host withdraws idle Studio listeners, shuts down their guests and verifies zero remaining guest commitments before reporting release
+
+#### Scenario: Demand falls during a job
+
+- **WHEN** the target drops to zero with one idle guest and one assigned guest
+- **THEN** the idle guest stops now and the assigned guest stops after completion without taking another job
+
+#### Scenario: Shutdown fails or assignment races withdrawal
+
+- **WHEN** a stop fails or the agent cannot rule out an assignment
+- **THEN** it reports the blocked drain, retains the commitment and never forces shutdown or cancels work
+
+#### Scenario: A host restarts under pressure
+
+- **WHEN** saved state says three slots but current pressure requires zero
+- **THEN** no listener starts and the agent drains any surviving guests
+- **AND** a brief healthy sample cannot reopen a slot
+
+### Requirement: Bound Casa concurrency
+
+Casa SHALL share one 5 GiB ceiling across two general runner containers including infrastructure. Host CPU, memory, swap, I/O pressure and service health SHALL reduce admissions down to zero. A third slot SHALL remain disabled unless a separate lightweight benchmark passes within that same ceiling and the operator enables it.
+
+#### Scenario: Storage stalls
+
+- **WHEN** Casa reports severe I/O pressure with one busy slot
+- **THEN** the job finishes and no new job starts until sustained recovery
+
+#### Scenario: A third job requests a browser
+
+- **WHEN** two general slots are occupied and the lightweight trial is enabled
+- **THEN** only explicitly approved lightweight work may use the third slot and it cannot match general or infrastructure jobs
+
+### Requirement: Limit control to trusted hosts and fresh observations
+
+Only one applied controller per owner SHALL issue expiring host-specific admission limits. Agents SHALL enforce stricter local limits independently, accept only authenticated in-scope requests and deny new work on missing, stale or invalid evidence. CI jobs SHALL have no access to the control channel or host credentials.
+
+#### Scenario: A lease expires or a message is replayed
+
+- **WHEN** telemetry or authority expires, or a stale command arrives after reboot
+- **THEN** the agent admits no new jobs without fresh valid authority, drains safely and reports the reason
+
+#### Scenario: A caller requests another guest
+
+- **WHEN** a request names an unmanaged VM, another host or an arbitrary command
+- **THEN** the agent rejects it without executing it
