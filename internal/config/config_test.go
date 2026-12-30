@@ -350,6 +350,11 @@ func TestFallbackOnlyRepositoryConfiguration(t *testing.T) {
 		t.Fatalf("file %+v (%v)", file, err)
 	}
 
+	t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL", "ubuntu-24.04-example-ci")
+	if _, _, err := FromEnv(); err != nil {
+		t.Fatalf("rejected a custom fallback label: %v", err)
+	}
+
 	for _, tt := range []struct {
 		list, label, want string
 	}{

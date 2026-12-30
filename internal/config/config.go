@@ -230,7 +230,12 @@ var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
 // Hosted runner labels and their versioned variants resolve through runs-on
 // even when ZeroBill has no usable hosted capacity.
-var hostedRunnerLabel = regexp.MustCompile(`(?i)^(?:(?:ubuntu|windows|macos)-(?:latest|slim|[0-9]+(?:\.[0-9]+)?)|xcode-[0-9]+(?:\.[0-9]+)?)(?:-|$)|^blacksmith-[0-9]+vcpu-`)
+var hostedRunnerLabel = regexp.MustCompile(`(?i)^(?:` +
+	`ubuntu-(?:latest|slim|[0-9]{2}\.[0-9]{2}(?:-arm)?)|` +
+	`windows-(?:latest|[0-9]{2,4}(?:-vs[0-9]{4})?(?:-arm)?)|` +
+	`macos-(?:latest|[0-9]+)(?:-intel|-large|-xlarge)?|` +
+	`xcode-[0-9]+(?:\.[0-9]+)*(?:-xlarge)?|` +
+	`blacksmith-[0-9]+vcpu-.+)$`)
 
 func (c *Config) check() error {
 	if c.Owner == "" {
