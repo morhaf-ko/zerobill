@@ -37,7 +37,11 @@ comments out optional defaults and leaves existing configs untouched. It does no
 | `notify` | An [ntfy](https://ntfy.sh/) topic, Discord or Slack webhook, or other URL that accepts a plain-text POST. Routing changes trigger messages even in preview, where they end in `[log only]`. Zerobill logs failed deliveries of routing messages without retrying them. It sends low-capacity warnings only with `--apply` and complete reads. Zerobill records each successful warning once per provider, owner and UTC month and retries failed warnings on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
 Use unqualified repository names in both lists. Names are case-insensitive, and
-a repository can appear in only one list.
+a repository can appear in only one list. For `fallback_only_repositories`, use
+a label unique to your fallback pool. ZeroBill rejects built-in hosted runner
+label patterns, Blacksmith runner labels, and case-insensitive matches for the
+primary or waiting label. Use a label distinct from any custom hosted runner
+names in your account as well.
 
 Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`,
 `ZEROBILL_SELF_HOSTED_NAME_PREFIX`, `ZEROBILL_BLACKSMITH` (`true`),

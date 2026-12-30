@@ -39,5 +39,7 @@ use the same scope. Other routes SHALL retain their provider order.
 
 #### Scenario: Invalid repository assignment
 
-- **WHEN** the fallback is missing or a listed repository is also listed as hosted-only
+- **WHEN** the fallback is missing, its label overlaps a built-in hosted runner
+  label pattern, a Blacksmith runner label, the primary label or the waiting
+  label, or a listed repository is also listed as hosted-only
 - **THEN** configuration fails validation

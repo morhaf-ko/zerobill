@@ -228,12 +228,24 @@ func repositoryList(raw string) []string {
 
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
+// Hosted runner labels and their versioned variants resolve through runs-on
+// even when ZeroBill has no usable hosted capacity.
+var hostedRunnerLabel = regexp.MustCompile(`(?i)^(?:(?:ubuntu|windows|macos)-(?:latest|slim|[0-9]+(?:\.[0-9]+)?)|xcode-[0-9]+(?:\.[0-9]+)?)(?:-|$)|^blacksmith-[0-9]+vcpu-`)
+
 func (c *Config) check() error {
 	if c.Owner == "" {
 		return errors.New("owner is required")
 	}
-	if len(c.FallbackOnlyRepositories) != 0 && c.SelfHostedFallbackLabel == "" {
-		return errors.New("fallback_only_repositories needs self_hosted_fallback_label")
+	if len(c.FallbackOnlyRepositories) != 0 {
+		label := strings.TrimSpace(c.SelfHostedFallbackLabel)
+		switch {
+		case label == "":
+			return errors.New("fallback_only_repositories needs self_hosted_fallback_label")
+		case hostedRunnerLabel.MatchString(label):
+			return errors.New("fallback_only_repositories needs a self-hosted fallback label, not a hosted runner label")
+		case strings.EqualFold(label, c.SelfHostedLabel), strings.EqualFold(label, WaitingLabel):
+			return errors.New("fallback_only_repositories needs a label distinct from the primary and waiting labels")
+		}
 	}
 	seen := map[string]string{}
 	for _, list := range []struct {
