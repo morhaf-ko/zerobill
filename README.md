@@ -174,6 +174,8 @@ scale-set runners even when GitHub reports no labels. See the [ARC setup example
 
 ## Routing and spending protection
 
+ZeroBill uses this order for the shared `CI_RUNNER` route.
+
 1. Prefer usable matching self-hosted capacity.
 2. Otherwise select the hosted provider with the lowest fraction of its usable
    allowance consumed. Init sets both reserves to 0%, so all 2,000 GitHub and
@@ -182,6 +184,10 @@ scale-set runners even when GitHub reports no labels. See the [ARC setup example
 3. Stop selecting a tier at its reserve. Then use the optional
    [self-hosted fallback](docs/homelab.md#a-second-machine-as-the-last-resort).
    When no eligible capacity remains, jobs queue on reserved label `zerobill-wait`.
+
+Use `fallback_only_repositories` to route selected repositories’ `CI_RUNNER`
+directly to the fallback pool. The [routing reference](docs/reference.md#routing)
+describes the repository overrides.
 
 By default a matching runner must be registered and online. Set
 `self_hosted_on_demand: true` only for a pool that creates runners per job.

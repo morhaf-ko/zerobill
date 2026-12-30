@@ -400,7 +400,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 				applied = policy.Applied{Provider: d.Provider, Label: d.Label, Since: now}
 				destination := rt.Variable
 				if rt.Repository != "" {
-					destination = "hosted-only " + rt.Variable
+					destination = "repository-specific " + rt.Variable
 				}
 				changes = append(changes, fmt.Sprintf("%s → %s (%s)", destination, d.Label, d.Reason))
 			}
@@ -522,7 +522,7 @@ func (a *app) routingWarnings(repos []discover.Repo) []string {
 		if rt.Repository != "" && !slices.ContainsFunc(repos, func(repo discover.Repo) bool {
 			return a.routeApplies(rt, repo)
 		}) {
-			warnings = append(warnings, fmt.Sprintf("hosted-only %s has no discovered CI_RUNNER caller", rt.Repository))
+			warnings = append(warnings, fmt.Sprintf("%s has no discovered workflow caller", rt.Key()))
 		}
 	}
 	return warnings

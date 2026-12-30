@@ -220,8 +220,9 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 		ci = append([]policy.Provider{runner}, hosted...)
 		bot = append(slices.Clone(hosted), runner)
 	}
+	var fallback policy.Provider
 	if cfg.SelfHostedFallbackLabel != "" {
-		fallback := policy.Provider{Name: "fallback", Label: cfg.SelfHostedFallbackLabel, Kind: policy.SelfHosted, NamePrefix: cfg.SelfHostedFallbackNamePrefix, QueueTimeout: cfg.QueueTimeout, LastResort: true}
+		fallback = policy.Provider{Name: "fallback", Label: cfg.SelfHostedFallbackLabel, Kind: policy.SelfHosted, NamePrefix: cfg.SelfHostedFallbackNamePrefix, QueueTimeout: cfg.QueueTimeout, LastResort: true}
 		ci = append(slices.Clone(ci), fallback)
 		bot = append(slices.Clone(bot), fallback)
 	}
@@ -236,6 +237,12 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 			Providers: hosted, Fallback: waiting,
 		})
 	}
+	for _, name := range cfg.FallbackOnlyRepositories {
+		routes = append(routes, policy.Route{
+			Variable: "CI_RUNNER", Repository: strings.ToLower(cfg.Owner + "/" + name),
+			Providers: []policy.Provider{fallback}, Fallback: waiting,
+		})
+	}
 	return ci, routes
 }
 
@@ -247,14 +254,9 @@ func (a *app) routeApplies(rt policy.Route, repo discover.Repo) bool {
 	if rt.Repository != "" {
 		return strings.EqualFold(rt.Repository, repo.Name)
 	}
-	if rt.Variable == "CI_RUNNER" {
-		for _, name := range a.cfg.HostedOnlyRepositories {
-			if strings.EqualFold(a.cfg.Owner+"/"+name, repo.Name) {
-				return false
-			}
-		}
-	}
-	return true
+	return !slices.ContainsFunc(a.routes, func(scoped policy.Route) bool {
+		return scoped.Variable == rt.Variable && scoped.Repository != "" && strings.EqualFold(scoped.Repository, repo.Name)
+	})
 }
 
 // includedMinutes returns a plan's included Linux minutes: GitHub Free $12, Pro
