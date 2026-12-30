@@ -365,6 +365,8 @@ func TestFallbackOnlyRepositoryConfiguration(t *testing.T) {
 		{"example-infra", "", "needs self_hosted_fallback_label"},
 		{"example-infra", "UBUNTU-LATEST", "hosted runner label"},
 		{"example-infra", "ubuntu-24.04-arm", "hosted runner label"},
+		{"example-infra", "ubuntu-latest-4-cores", "hosted runner label"},
+		{"example-infra", "windows-latest-8-cores", "hosted runner label"},
 		{"example-infra", "windows-11-vs2026-arm", "hosted runner label"},
 		{"example-infra", "macos-26-xlarge", "hosted runner label"},
 		{"example-infra", "xcode-27", "hosted runner label"},

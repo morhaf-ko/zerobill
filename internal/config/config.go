@@ -233,6 +233,7 @@ var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 var hostedRunnerLabel = regexp.MustCompile(`(?i)^(?:` +
 	`ubuntu-(?:latest|slim|[0-9]{2}\.[0-9]{2}(?:-arm)?)|` +
 	`windows-(?:latest|[0-9]{2,4}(?:-vs[0-9]{4})?(?:-arm)?)|` +
+	`ubuntu-latest-(?:4|8|16)-cores|windows-latest-8-cores|` +
 	`macos-(?:latest|[0-9]+)(?:-intel|-large|-xlarge)?|` +
 	`xcode-[0-9]+(?:\.[0-9]+)*(?:-xlarge)?|` +
 	`blacksmith-[0-9]+vcpu-.+)$`)
