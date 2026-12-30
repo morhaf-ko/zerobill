@@ -1,6 +1,25 @@
 # Milestone 1 decision
 
-Prefer the native listener for the next controlled trial. Keep existing production routing and retain polling for comparison and recovery. Qualification remains open. Stop before milestone 2.
+Keep existing production routing for both scopes. Prefer the native listener for the next isolated comparison. No scheduler switch is authorized by this evaluation. GitHub reported [runner startup delays](https://www.githubstatus.com/incidents/7tc25rmr251l) during measurement and one local cleanup interrupted provisioning. Repeat on dedicated slots under normal service before promoting either path. Stop before milestone 2.
+
+## Two installation trials on 2026-12-30 UTC
+
+Each owner ran two paired five-job bursts per path. The trials used the same job, hardware and timing definitions as the earlier paired repeat below. We reversed the CPU and daemon assignments between owners. All 40 jobs succeeded on attempt one with 40 distinct disposable runners. Neither the personal nor organization trial used hosted runners. We verified zero spending blocks before dispatch.
+
+| Scope and batch | Median wait, native / polling | Nearest-rank p95, native / polling | Finish, native / polling | Approximate controller calls, native / polling |
+| --- | ---: | ---: | ---: | ---: |
+| Personal 1 | 42 / 58 s | 74 / 97 s | 82 / 107 s | 29 / 24 |
+| Personal 2, interrupted | 50 / 139 s | 81 / 175 s | 89 / 183 s | 30 / incomplete |
+| Organization 1 | 55 / 54 s | 88 / 92 s | 96 / 100 s | 29 / 24 |
+| Organization 2 | 41 / 58 s | 75 / 97 s | 84 / 106 s | 30 / 24 |
+
+Each row has only five starts per path, so p95 is the slowest start. Across both organization batches the median was 48 / 56 seconds and p95 was 88 / 97 seconds. Compare only the first personal batch for speed. The second included a recovery and a polling counter reset. A normal runner exited and its cleanup killed a trial container on the same rootless daemon (exit 137, zero cgroup OOM kills). After verifying that the container was gone and registration offline and idle, we removed that registration and resumed polling on the other daemon with the same label. All five queued polling jobs finished without resubmission. Never share a daemon with a service that cleans all containers. Require an exclusive drained slot or a dedicated service before repeating this trial.
+
+Each path began with zero guests. In the first 21 idle seconds per owner, polling recorded six repository reads, including its initial scan. Native held one long poll open after setup. These counts exclude runner traffic, the separate observer and dispatch. Timing samples use different API families and cannot be converted directly to quota or cost savings.
+
+After draining each timing pool, a separate empty scale set advertised one slot, then zero, closed its session, reconnected at zero and restored one. Both installations returned HTTP 202 on every 50-second idle request. Four idle reads took about 200 seconds per owner with no guest starts. We verified zero assignments, registrations and running jobs and removed both sets. Both temporary branches were removed with unchanged default branch heads. Each app installation and its local signing key remain available to the operator.
+
+The live idle drill verifies the capacity header and session lifecycle. It cannot prove withdrawal of a previously accepted assignment. The SDK fixture below reproduces that race and simulated outages. Preserve accepted work and check local capacity again before starting a guest. An unplanned host interruption required intervention in this trial. The feasibility decision is to keep the current deployment and withhold promotion.
 
 ## Owner separation in the isolated trial
 
