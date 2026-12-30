@@ -1,8 +1,31 @@
 # Milestone 1 decision
 
-Keep existing production routing. The repository-scoped trial demonstrated recovery with one scheduler at a time. Neither path meets the evidence threshold for promotion. Continue using polling as the reference. Do not start milestone 2 on these results.
+Prefer the native listener for the next controlled trial. Keep existing production routing and retain polling for comparison and recovery. Qualification remains open. Stop before milestone 2.
 
-## Restricted live trial
+## Paired repeat on 2026-12-30 UTC
+
+Four private repository pushes each queued five shell jobs per path together. Each path had one slot with zero warm guests. Both used disposable ARM64 runners from the same cached image (2.339.1), separate rootless daemons on one host and one CPU each. We swapped slots halfway through. Jobs performed a small checksum and a one-second wait without checkout, secrets or hosted fallback. All 40 measured jobs succeeded on their original attempt.
+
+| Path | Median wait | Nearest-rank p95 wait | Seconds to finish each five-job burst | Approximate controller requests per burst |
+| --- | ---: | ---: | --- | --- |
+| Native | 35 s | 65 s | 74, 72, 74, 71 | 30, 30, 31, 30 |
+| Polling | 49 s | 85 s | 91, 106, 88, 92 | 22, 24, 22, 24 |
+
+Wait is GitHub started_at minus created_at per job. Finish is the final completion for that path measured from the first job creation in the pair. Each path has 20 observations clustered into four bursts. The native listener stayed connected with a ceiling of one before dispatch and used the SDK timeout. Polling scanned queued and active runs every ten seconds when free and waited for each guest to exit. It filtered the trial branch before reading jobs. Neither path ran the deployed controller. Request deltas use callback and poll samples near burst boundaries, include discovery and provisioning, and exclude runner, dispatch, monitoring and cleanup traffic. Acknowledgements can cross boundaries. These totals do not establish equivalent rate-limit costs.
+
+We excluded ten setup jobs across two runs. A native harness race delayed an assignment during guest shutdown. We reconnected, serialized guest handoff and rechecked capacity before starting the measured bursts. All setup jobs eventually succeeded. GitHub was [investigating an assignment incident](https://www.githubstatus.com/incidents/7tc25rmr251l) during this repeat. Recheck under normal service with matched idle intervals and each independently authorized scope. Do not infer production reliability from these short bursts.
+
+The listener closed with no outstanding work. We removed the disposable scale set and branch, verified zero repository registrations and trial containers, and verified the enforced zero spending limit and both existing runner services. Production routing stayed unchanged.
+
+### Scope and host evidence
+
+The private organization inventory covered 14 repositories, 38 workflows, 70 direct job definitions (67 using CI_RUNNER), 16 reusable calls and 23 input bindings. The personal inventory covered nine private repositories, nine workflows, 12 direct Ubuntu jobs and two reusable calls. Review pull request triggers, service containers, platform constraints, fixed labels and reusable consumers at a trusted revision before enabling each route. Treat unverified combinations as ineligible. Only the organization had a confirmed zero spending block. Personal budget verification was unavailable. Neither owner gained a route. A single credential cannot demonstrate independent owner failure handling.
+
+On 2026-12-30 UTC, two-second samples of the shared Linux CI slice showed 1,720 MiB and 0.001 average cores at 23:06:04–18 before dispatch. During the first burst at 23:06:24–23:07:45, usage ranged from 1,720 to 1,910 MiB, averaged 0.476 cores and swap declined by 0.61 MiB. These numbers include background services. They cannot size builds or individual guests.
+
+Local service HTTP p95 on the Linux host was 3.178 ms at idle (30 samples) and 4.542 ms during the trial (75). On the separate Mac, a low-priority single-core checksum from 23:08:56 to 23:09:09 UTC left swap at zero. Local HTTP p95 was 6.018 ms before and 1.897 ms during that short load. All probes returned 200. This noisy baseline cannot predict AI pressure or justify a concurrency increase.
+
+## Initial restricted live trial
 
 A private organization repository ran six sequential ARM64 shell jobs on one host. The disposable runner containers used an existing rootless daemon with a shared memory ceiling and one CPU affinity. No checkout, Docker socket, host mounts, hosted fallback or deployment steps. The operator verified an enforced zero Actions spending limit before and after the trial. A short-lived harness used the v0.5.0 session APIs and GitHub's repository JIT API. These observations measure the harness, not a deployed ZeroBill loop.
 

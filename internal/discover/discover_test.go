@@ -117,3 +117,42 @@ func TestDiscover(t *testing.T) {
 		t.Fatalf("fixed %q errors %v", got.Fixed, got.Errors)
 	}
 }
+
+func TestRefreshExcludesTransferredAndPublicRepositories(t *testing.T) {
+	// Keep the scanner and conditional cache alive across visibility and ownership changes.
+	inventory := []string{
+		`[{"full_name":"acme/app","private":true,"owner":{"login":"acme"}}]`,
+		`[{"full_name":"acme/app","private":false,"owner":{"login":"acme"}}]`,
+		`[{"full_name":"other/app","private":true,"owner":{"login":"other"}}]`,
+	}
+	var index int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/orgs/acme/repos":
+			fmt.Fprint(w, inventory[index])
+			index++
+		case "/repos/acme/app/contents/.github/workflows":
+			fmt.Fprint(w, `[{"name":"ci.yml","path":".github/workflows/ci.yml","type":"file","sha":"abc"}]`)
+		case "/repos/acme/app/contents/.github/workflows/ci.yml":
+			fmt.Fprintf(w, `{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(workflow)))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	gh := github.New("test")
+	gh.BaseURL = srv.URL
+	gh.EnableConditionalReads()
+	var scanner Scanner
+	for step, want := range []int{1, 0, 0} {
+		repos, err := gh.Repos("acme", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := scanner.Scan(gh, repos)
+		if err != nil || len(result.Repos) != want || result.PrivateRepos != want || len(result.Errors) > 0 {
+			t.Fatalf("step %d: %+v %v", step, result, err)
+		}
+	}
+}

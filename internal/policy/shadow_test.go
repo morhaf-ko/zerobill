@@ -128,3 +128,24 @@ func TestNativeBurstReconcilesAcrossHosts(t *testing.T) {
 		t.Fatalf("pressure: %d", n)
 	}
 }
+
+func TestShadowPressureReplay(t *testing.T) {
+	// OS-available memory already excludes the resident fraction. Reconstruct
+	// the host envelope with verified residency, then charge the entire guest.
+	at := time.Unix(100, 0)
+	for _, step := range []struct {
+		available, resident, swapBefore, swapNow int
+		expected                                 int
+	}{
+		{5120, 5120, 0, 0, 0}, // 10 GiB envelope, 8 committed, no new 4 GiB guest
+		{8192, 5120, 0, 0, 1},
+		{8192, 5120, 0, 128, 0},
+		{8192, 5120, 128, 64, 1},
+	} {
+		sample := HostSample{At: at, FreeMiB: step.available + step.resident, CommittedMiB: 8192, CPUs: 6, CommittedCPUs: 4, Pressure: step.swapNow > step.swapBefore, ServiceLatency: 3 * time.Millisecond, ServiceLimit: 10 * time.Millisecond}
+		if n, reason := ShadowLimit(at, sample, 4096, 2, 1); n != step.expected {
+			t.Fatalf("%+v => %d (%s)", step, n, reason)
+		}
+		at = at.Add(5 * time.Second)
+	}
+}
