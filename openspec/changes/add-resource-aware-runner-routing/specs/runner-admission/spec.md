@@ -6,17 +6,33 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ### Requirement: Give local work priority on Studio
 
-Studio SHALL reserve zero memory for CI. Its total target SHALL be the smaller of three, the safe CPU slot count and the number of whole 5 GiB guests that fit after OS margin, VM overhead and projected local growth. Count each existing guest once, including guests starting or draining. Severe pressure or an exclusive AI or 3D request SHALL set the target to zero immediately.
+Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand, forecast growth, measured overhead and all starting, idle, active, draining or uncertain commitments exactly once. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
 
-#### Scenario: Memory limits the total
+#### Scenario: Standard Linux trial
 
-- **WHEN** CPU permits three and the total safe CI budget is 15, 10, 5 or less than 5 GiB
-- **THEN** the target is three, two, one or zero respectively, including at zero GiB
+- **WHEN** Studio has no existing commitments, CPU permits three standard 4 GiB guests and 15, 10, 5 or less than 4 GiB remains for guest RAM after deductions
+- **THEN** the total permitted Linux counts are three, two, one and zero respectively, subject to verified demand
 
-#### Scenario: Guests already consume memory
+#### Scenario: Existing guests are partially resident
 
-- **WHEN** two guests run and only 5 GiB remains safe beyond their full commitments
-- **THEN** at most one more may start and a repeated observation cannot authorize a fourth
+- **WHEN** two standard guests use 5 GiB of their 8 GiB commitment and the total safe budget is 10 GiB
+- **THEN** the supervisor has 2 GiB left and rejects a third standard guest despite unused resident capacity
+
+#### Scenario: An Apple job competes with Linux
+
+- **WHEN** a single 10 GiB Apple guest with 2 GiB overhead consumes 12 of 15 GiB
+- **THEN** the host denies a 4 GiB Linux start and any second Apple start
+- **AND** the 8 GiB Apple trial also pays overhead and requires independent simulator and build validation
+
+#### Scenario: A smaller guest cannot serve a general build
+
+- **WHEN** an experimental 2 GiB or 6 GiB profile lacks verified workload matching
+- **THEN** it cannot register on the general pool or accept an untrusted sizing request
+
+#### Scenario: Two owners race for the last available capacity
+
+- **WHEN** simultaneous requests would fit separately but exceed the combined budget
+- **THEN** the first reservation is charged before the second is evaluated and a restart cannot duplicate either claim
 
 #### Scenario: A render begins
 
@@ -25,7 +41,12 @@ Studio SHALL reserve zero memory for CI. Its total target SHALL be the smaller o
 
 ### Requirement: Reclaim guests safely
 
-The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and restore at most one slot per sustained healthy window.
+The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.
+
+#### Scenario: All queues empty
+
+- **WHEN** the idle grace period expires without eligible demand
+- **THEN** the host withdraws idle Studio listeners, shuts down their guests and verifies zero remaining guest commitments before reporting release
 
 #### Scenario: Demand falls during a job
 
@@ -45,7 +66,7 @@ The agent SHALL close excess slots to new assignments immediately, drain accepte
 
 ### Requirement: Bound Casa concurrency
 
-Casa SHALL share one 5 GiB ceiling across two general slots including infrastructure. Host CPU, memory, swap, I/O pressure and service health SHALL reduce admissions down to zero. A third slot SHALL remain disabled unless a separate lightweight benchmark passes within that same ceiling and the operator enables it.
+Casa SHALL share one 5 GiB ceiling across two general runner containers including infrastructure. Host CPU, memory, swap, I/O pressure and service health SHALL reduce admissions down to zero. A third slot SHALL remain disabled unless a separate lightweight benchmark passes within that same ceiling and the operator enables it.
 
 #### Scenario: Storage stalls
 
@@ -59,7 +80,7 @@ Casa SHALL share one 5 GiB ceiling across two general slots including infrastruc
 
 ### Requirement: Limit control to trusted hosts and fresh observations
 
-Only one applied controller SHALL issue expiring host-specific admission limits. Agents SHALL enforce stricter local limits independently, accept only authenticated in-scope requests and deny new work on missing, stale or invalid evidence. CI jobs SHALL have no access to the control channel or host credentials.
+Only one applied controller per owner SHALL issue expiring host-specific admission limits. Agents SHALL enforce stricter local limits independently, accept only authenticated in-scope requests and deny new work on missing, stale or invalid evidence. CI jobs SHALL have no access to the control channel or host credentials.
 
 #### Scenario: A lease expires or a message is replayed
 

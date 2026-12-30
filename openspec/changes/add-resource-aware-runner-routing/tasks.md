@@ -1,27 +1,30 @@
 # Tasks
 
-## 1. Observe capacity
+## 1. Inventory and observe
 
-- [ ] 1.1 Define opt-in configuration and document it in the reference and example. Test default parity, route conflicts, label collisions and missing calibration.
-- [ ] 1.2 Collect bounded host snapshots and document units and freshness. Replay macOS and Linux fixtures for swap, CPU, pressure, growth, Casa service degradation and missing samples.
-- [ ] 1.3 Add pure capacity decisions with supplied timestamps. Test 0/5/10/15 GiB boundaries, partially resident guests, concurrent starts, drains, exclusive demand and hysteresis.
-- [ ] 1.4 Document and implement isolated shadow status. Verify a recorded burst shows proposed slots and reasons with zero mutations, notifications or control requests.
+- [ ] 1.1 Inventory each owner's private workflows, reusable inputs, fixed labels, trust, platform requirements, provider eligibility and billing boundaries. Document enrollment and test unchanged legacy defaults, transfers, visibility changes, collisions and incompatible routes.
+- [ ] 1.2 Isolate owner credentials, API budgets, state, journals and notifications. Prove a failed owner cannot change another owner's routes. Reject multiple writers and duplicate allowance claims.
+- [ ] 1.3 Record bounded host snapshots with timestamps and units. Replay pressure, swap growth, CPU, guest attribution, projected demand, stale data and service latency. Measure idle and loaded baselines.
+- [ ] 1.4 Implement pure policy and isolated shadow output. Verify zero mutations, notifications or guest actions. Document thresholds, override precedence and failure reasons.
 
-## 2. Control admission
+## 2. Route and discover demand
 
-- [ ] 2.1 Document the trust boundary and enforce authenticated leases. Test replay, wrong host, competing controllers, expiry, watchdog loss and denied access from jobs.
-- [ ] 2.2 Integrate one-job registration and withdrawal. Simulate assignment during drain and prove the job finishes exactly once before listener replacement.
-- [ ] 2.3 Reconcile named guests and runner services. Test startup conflicts, sleep, machine replacement, failed stops and confirmed memory release with a fake supervisor. Document safe startup and rollback.
-- [ ] 2.4 Enforce Casa's aggregate limit. Test infrastructure contention and prove a third slot defaults off and rejects general jobs even during an approved lightweight trial.
+- [ ] 2.1 Reuse hosted-first ordering for enrolled Linux routes. Test pauses, holds, stale reads, pending claims, month boundaries, rejected jobs, hard limits, zero reserve and shared billing.
+- [ ] 2.2 Verify route writes and recovery across controller restarts. Cover Casa-only, hosted-only, public exclusion, fixed Apple labels, hosted incidents and a sixth waiting job. Prove pressure cannot trigger cancellation.
+- [ ] 2.3 Discover queued attempts with zero registrations and unchanged parent lists. Bound polling costs. Test lost, repeated, stale and cancelled events. Add authenticated hints only if polling misses the trial target.
+- [ ] 2.4 Reconcile demand, starts and actual assignments. Test owner rotation, blocked profiles, infrastructure priority and one global claim per attempt across hosts.
 
-## 3. Route compatible jobs
+## 3. Admit and reclaim guests
 
-- [ ] 3.1 Join host and GitHub observations by slot. Test competing repository registrations across restart and drain, duplicate labels, stale hosts, access restrictions, pauses and scoped discovery with recorded responses.
-- [ ] 3.2 Extend policy, status and verified writes. Replay five simultaneous jobs and a sixth after polling. Check free overflow, reserves, holds, hard limits, failed reads and existing repository overrides.
-- [ ] 3.3 Test recovery through restart with queued labels, busy guests, offline grace, guarded pull requests and pending cancellations. Verify no pressure-driven cancellation. Document the queue limits in the routing reference.
+- [ ] 3.1 Implement authenticated leases and host-local atomic accounting. Replay cross-owner and cross-OS races, missing calibration, stale boots, watchdog loss, duplicate starts, partial residency and pressure hysteresis.
+- [ ] 3.2 Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown.
+- [ ] 3.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. Require zero warm floor and no competing autostart before activation.
+- [ ] 3.4 Compare 4 GiB Studio Linux guests to the current 5 GiB baseline. Gate 2 and 6 GiB profiles on measured needs and trustworthy matching. Test two Casa containers sharing 5 GiB and reject shared routes whose minimum either host cannot guarantee at full concurrency. Keep any third lightweight slot within that ceiling.
+- [ ] 3.5 Coordinate the disabled Apple profile with host IaC. Test a single 10 GiB then 8 GiB guest plus overhead, trusted images, unsigned builds, simulator runtimes, clone cleanup and safe denial without admission. Retain the 12 GiB baseline for comparison.
 
-## 4. Verify the rollout
+## 4. Prove and roll back
 
-- [ ] 4.1 Run Go vet and race tests across all packages. Add the paired trial and rollback procedure to the testing guide and rehearse it against fixtures.
-- [ ] 4.2 With operator approval, record shadow baselines, calibrate thresholds and verify the design's five-job and AI, render and Casa gates in a private canary. Record overlap, queue times, throughput, memory returned and billed minutes.
-- [ ] 4.3 Rehearse rollback and verify prior variables, pending jobs and single-controller ownership. Keep the third Casa slot disabled unless a separate two-versus-three trial passes and the operator opts in.
+- [ ] 4.1 Run strict OpenSpec validation, Go vet and race tests. Document the paired benchmark, telemetry, operator checkpoints and rollback procedure. Rehearse with fixtures.
+- [ ] 4.2 With operator approval, run shadow then a private canary, one owner and one profile first. Verify hosted billing protection and local fallback before expanding to both hosts and owners.
+- [ ] 4.3 Record five paired bursts of jobs compatible with both hosts, cold-start and warm timings, five-job overlap, successful throughput, p95 queue time, idle VM time and paid minutes. Run 20 paired AI and render trials per workload. Enforce the design's 5% regression limits and stop conditions.
+- [ ] 4.4 Restore previous variables, reconcile outstanding labels, drain guests and verify one writer per scope. Record pass or rollback for each optional profile and the separate third Casa slot trial.

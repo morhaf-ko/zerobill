@@ -1,49 +1,82 @@
 ## Purpose
 
-Distribute compatible jobs across admitted hosts without widening repository access or spending beyond free allowances.
+Distribute eligible private work across free hosted capacity and trusted local hosts while preserving owner boundaries and queued work.
 
 ## ADDED Requirements
 
-### Requirement: Share only compatible capacity
+### Requirement: Scope routes by owner and workload
 
-The controller SHALL offer a distinct shared label only to enrolled private repositories with compatible CI jobs. Each slot SHALL have at most one pending or live listener across repositories and count only where eligible. The controller SHALL preserve other routes, provider pauses and repository restrictions and reject conflicting enrollment.
+ZeroBill SHALL keep one writer per owner, isolate state, access and billing by scope, and enroll only verified private compatible routes. Public repositories SHALL be excluded from managed registration, recovery and writes. Existing defaults, restrictions and pauses SHALL survive enrollment.
+
+#### Scenario: An organization and a personal account share hardware
+
+- **WHEN** both owners request work and a physical slot is free
+- **THEN** only one pending or live registration may own it, with the personal listener scoped to one repository or the organization listener restricted to approved trusted repositories
+- **AND** other scopes cannot inherit the workspace, credentials or writable caches
+
+#### Scenario: A repository changes visibility or owner
+
+- **WHEN** a queued private job loses its verified scope before registration
+- **THEN** the controller withdraws eligibility and refuses new registration or recovery for that scope
+
+#### Scenario: Work requires a particular host
+
+- **WHEN** infrastructure and enrolled unsigned Apple jobs wait with no matching capacity
+- **THEN** infrastructure retains Casa-only routing subject to its existing pause rule and Apple work waits on its dedicated Studio label
+- **AND** neither may spill into general Linux or paid hosted capacity
+
+### Requirement: Prefer verified free capacity for enrolled Linux jobs
+
+Enrolled Linux routes SHALL prefer compatible free hosted providers using existing usage ordering, holds and pauses, followed by the shared local primary. Zero reserve SHALL require confirmed provider spending blocks. The controller SHALL account for in-flight usage and shared billing once. It SHALL preserve verified writes and existing recovery safeguards.
+
+#### Scenario: A provider approaches exhaustion
+
+- **WHEN** one allowance is exhausted after pending claims and another compatible tier has verified included capacity
+- **THEN** the next successful reconciliation selects the available tier for future jobs despite an existing hold on the exhausted provider
+
+#### Scenario: Billing data cannot support a decision
+
+- **WHEN** usage is stale, incomplete, unbounded or lacks spending protection
+- **THEN** no new hosted decision or rerun relies on that provider
+- **AND** failed required reads block writes and surface any stale route
+
+#### Scenario: Studio and Casa offer different memory guarantees
+
+- **WHEN** a job requires at least 4 GiB and either Casa container cannot guarantee it while both run
+- **THEN** the controller rejects shared enrollment for that route even if a Studio guest can serve it
+
 
 #### Scenario: Five jobs queue together
 
-- **WHEN** three Studio and two Casa slots are ready and five independent compatible jobs queue on the shared label
-- **THEN** all five can run concurrently without an intervening variable write
+- **WHEN** hosted allowances are exhausted and three Studio and two Casa listeners are eligible for the same five queued jobs
+- **THEN** all five can run concurrently on one shared label without intervening variable changes
+- **AND** a sixth may wait without cancelling or relabelling existing work
 
-#### Scenario: Infrastructure needs Casa
+#### Scenario: A hosted outage affects queued work
 
-- **WHEN** a fallback-only repository queues CI while Casa has no safe slot
-- **THEN** its route stays on the Casa fallback label even with free hosted minutes or idle Studio guests
-- **AND** a paused fallback selects `zerobill-wait` instead
+- **WHEN** a verified outage changes routing for future jobs
+- **THEN** queued jobs retain their labels and only existing guarded recovery may cancel or rerun an eligible workflow
 
-#### Scenario: Only one host reports fresh data
+### Requirement: Discover demand from zero
 
-- **WHEN** Studio reports expire while Casa has one confirmed eligible idle runner
-- **THEN** only that Casa slot contributes to new shared capacity
+The controller SHALL reconcile verified job attempts through polling even with no listeners. It SHALL deduplicate claims across hosts, respect existing infrastructure demand and serve competing eligible owners fairly.
 
-### Requirement: Bound overflow and recovery
+#### Scenario: An event arrives twice or goes missing
 
-For enrolled CI the controller SHALL prefer admitted idle shared capacity, then verified free hosted capacity under existing reserves, pauses and holds. Without either it SHALL queue on the shared label if permitted or use `zerobill-wait` if paused. It SHALL preserve verified writes and existing recovery guards. Capacity changes alone SHALL never trigger cancellation.
+- **WHEN** a job queues in an unchanged parent run with zero guests and duplicate or missing events
+- **THEN** the next successful poll detects demand and at most one start is reserved for that attempt
+- **AND** cancelled or superseded attempts cannot authorize a new listener
 
-#### Scenario: A sixth job arrives after the next successful check
+#### Scenario: One scope stays busy
 
-- **WHEN** all shared slots are busy and hosted allowances are exhausted, stale or lack confirmed spending protection
-- **THEN** no new hosted route or hosted rerun is authorized
-
-#### Scenario: A job already has a label
-
-- **WHEN** the controller selects free hosted overflow after a job queued on the shared label
-- **THEN** the queued job retains its label and can start on either matching host
-- **AND** a busy or draining host alone does not justify moving the run
+- **WHEN** both owners have compatible waiting jobs and slots become free repeatedly
+- **THEN** after infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
 
 ### Requirement: Trial decisions before activation
 
-Shadow mode SHALL report sample age, constraints, commitments, recommended and actual slots, route and reason without changing live routing, registration, recovery, notifications or guest state. Promotion SHALL require measured improvement, local workload protection, no interrupted jobs and zero paid minutes.
+Shadow mode SHALL report sample age, commitments, reasons, proposed slots, actual slots and routes without mutating routing, notifications, recovery, registrations or guests. Promotion SHALL require measured improvement, local workload protection, zero interrupted jobs and zero paid minutes.
 
-#### Scenario: The trial harms interactive work
+#### Scenario: A trial harms interactive work
 
-- **WHEN** a trial improves jobs per hour but fails the AI or 3D regression limit
-- **THEN** the operator keeps the existing routing policy and disables the trial
+- **WHEN** throughput improves but the AI or 3D regression limit fails
+- **THEN** the operator rolls back, retaining safe service for queued labels through drain
