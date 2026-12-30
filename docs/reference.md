@@ -62,7 +62,11 @@ Rename old `runner` / `ZEROBILL_RUNNER` settings to `self_hosted_label` /
 
 State lives in `~/.local/state/zerobill` (`$XDG_STATE_HOME/zerobill`): a cache of this
 month's jobs, the latest status snapshot, the last applied decision per variable,
-and pauses.
+and pauses. Give each owner its own XDG_STATE_HOME, credential, API quota,
+billing allowance and notification destination. Run one writer per owner.
+The controller rejects a recovery journal or repository list that names another
+owner. On a mismatch, restore the original state directory for each owner.
+Preserve pending recovery records until their original controller reconciles them.
 
 ### Actions Runner Controller
 

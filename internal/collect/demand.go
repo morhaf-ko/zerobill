@@ -13,6 +13,13 @@ type PendingJob struct {
 	Attempt      int
 }
 
+// InOwnerScope checks the repository path before using a scoped credential.
+// Visibility and current ownership must still be verified through inventory.
+func InOwnerScope(owner, repo string) bool {
+	prefix, name, ok := strings.Cut(repo, "/")
+	return owner != "" && ok && strings.EqualFold(prefix, owner) && name != "" && !strings.ContainsAny(name, "/?#%") && name != "." && name != ".."
+}
+
 // PendingJobs shares one observation's queue reads. Recovery candidates omit
 // fresh jobs and include whole runs, so they cannot measure cold-start demand.
 func (c *Collector) PendingJobs(label string) ([]PendingJob, error) {
@@ -23,8 +30,7 @@ func (c *Collector) PendingJobs(label string) ([]PendingJob, error) {
 	seen := map[PendingJob]bool{}
 	for _, repo := range c.Repositories {
 		for _, status := range []string{"queued", "in_progress"} {
-			owner, name, ok := strings.Cut(repo, "/")
-			if !ok || !strings.EqualFold(owner, c.Owner) || name == "" || strings.ContainsAny(name, "/?#%") || name == "." || name == ".." {
+			if !InOwnerScope(c.Owner, repo) {
 				return nil, errors.New("repository outside queue scope")
 			}
 			runs, err := c.queueRuns(repo, status)

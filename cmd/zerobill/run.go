@@ -144,6 +144,13 @@ func newController(a *app, write bool) (*controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, journal := range []map[string]apply.Moved{st.Cancelled, st.Rerun} {
+		for _, move := range journal {
+			if !collect.InOwnerScope(a.cfg.Owner, move.Repo) {
+				return nil, errors.New("recovery journal outside configured owner; check XDG_STATE_HOME")
+			}
+		}
+	}
 	c := &controller{a: a, apply: write, state: st}
 	if write {
 		c.writer = &apply.Writer{GH: a.gh}
@@ -285,6 +292,11 @@ type observed struct {
 }
 
 func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) error {
+	for _, repo := range c.repos {
+		if !collect.InOwnerScope(c.a.cfg.Owner, repo.Name) {
+			return errors.New("repository outside configured owner")
+		}
+	}
 	l := line{Time: now, Apply: c.apply, Observed: map[string]observed{}, Repositories: len(c.repos), Errors: map[string]string{}}
 	if c.coverage.State != "" {
 		l.Discovery = &c.coverage
