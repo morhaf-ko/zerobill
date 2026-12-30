@@ -60,6 +60,21 @@ The supervisor SHALL use trusted whole-attempt measurements including services, 
 - **AND** it immediately withdraws affected idle and pending listeners, reconciles racing assignments and lets accepted jobs finish
 - **AND** it never retries the failed job and withholds admission with an alert if no safe profile fits
 
+### Requirement: Preserve safety independently of learning history
+
+The controller SHALL keep durable per-owner exclusions outside disposable history, with at most 2,000 bounded workload records and reserved capacity to block the owner. Cleanup, a new profile version or a restart SHALL NOT clear exclusions.
+
+#### Scenario: A restored safety record cannot be verified
+
+- **WHEN** safety state is missing after initialization, stale, corrupt, full or cannot persist a new exclusion
+- **THEN** block new affected local starts, including after restart, and alert until verified reconciliation
+- **AND** block the whole owner's local starts when scope is uncertain, preserve accepted jobs and keep eligible hosted routes available
+
+#### Scenario: Learning history is discarded
+
+- **WHEN** a profile with a confirmed memory failure expires or is evicted
+- **THEN** its excluded sizes remain unavailable until reviewed requalification
+
 ### Requirement: Reclaim guests safely
 
 The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.

@@ -93,6 +93,37 @@ ZeroBill SHALL isolate history by verified workload and environment, evaluate al
 - **WHEN** paired trials reduce committed memory but increase p95 completion time
 - **THEN** automatic sizing remains disabled or rolls back to safe fixed sizing for future demand
 
+### Requirement: Route without sufficient learning history
+
+Enrolled general Linux jobs SHALL retain hosted-first eligibility and require a verified compatible local baseline until 20 fresh comparable successes support downsizing. Unknown or invalid history SHALL never imply that the smallest guest fits.
+
+#### Scenario: A new workflow has no samples
+
+- **WHEN** hosted allowances are unavailable and Studio's approved 5 GiB baseline fits the workload and host budget
+- **THEN** the first job may use that baseline and never requires a learned recommendation to start
+- **AND** if no safe baseline fits, the job waits with a reported reason
+
+#### Scenario: A rare job runs on a replacement host
+
+- **WHEN** old samples no longer match the hardware or dependencies and hosted runs lack equivalent measurements
+- **THEN** no such sample contributes to the 20 successes and prior safety exclusions still apply
+
+### Requirement: Bound disposable learning history
+
+The controller SHALL retain at most 20 observations per profile, 2,000 profiles and 32 MiB of main learning database per owner. It SHALL bound auxiliary disk use and in-memory reads separately and clean daily and before limits are exceeded.
+
+#### Scenario: A profile expires or the store fills
+
+- **WHEN** samples reach 90 days or an incoming observation would exceed a limit
+- **THEN** expired evidence cannot influence sizing, inactive profiles expire after 90 days and least recently observed profiles are evicted as needed
+- **AND** a duplicate attempt neither extends retention nor consumes a second slot
+
+#### Scenario: An interrupted write leaves history unavailable
+
+- **WHEN** storage cannot recover a complete valid history or lacks space for safe writes
+- **THEN** the controller reports degraded learning and uses only verified safe routes without clearing existing exclusions or interrupting accepted jobs
+- **AND** a concurrent memory failure still requires an independent exclusion write or an immediate block on affected local starts if the write fails
+
 ### Requirement: Trial decisions before activation
 
 Shadow mode SHALL report sample age, commitments, reasons, proposed slots, actual slots and routes without mutating routing, notifications, recovery, registrations or guests. Promotion SHALL require measured improvement, local workload protection, zero interrupted jobs and zero paid minutes.

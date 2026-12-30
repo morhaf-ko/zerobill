@@ -24,6 +24,11 @@
 - [ ] 3.6 Collect bounded whole-attempt peaks and outcomes. Test service overlap, partial reads, duplicate attempts, workflow and matrix changes, owner isolation, stale evidence and untrusted inputs.
 - [ ] 3.7 Replay 20-attempt windows with the 25% trial margin. Test rounding, outliers, CPU constraints, mixed labels, pressure, persistent exhaustion floors, withdrawal racing assignment after exhaustion, shadow isolation, incompatible baselines and no automatic retries.
 
+- [ ] 3.8 Test first runs, 19 versus 20 successes, hosted attempts without telemetry, stale or changed inputs, hardware replacement and no safe baseline.
+- [ ] 3.9 Compare SQLite and atomic files at both owner limits before adopting a driver. Measure disk peaks, memory, latency and binary size. Verify CGO_ENABLED=0 release archives on all four targets and the nonroot static container.
+- [ ] 3.10 Test transactional deduplication, delayed events, 90-day expiry, daily cleanup, least-recent eviction, verified deletion and transfer, bounded reads, auxiliary quotas and two-owner isolation.
+- [ ] 3.11 Rehearse interrupted writes, full disks, missing or saturated safety records, stale restores, schema upgrades and rollback. Combine a full learning database with workload memory exhaustion and verify independent exclusion writes or blocked starts on failure. Verify restart cannot bypass exclusions, shadow mode stays isolated and accepted jobs finish.
+
 ## 4. Prove and roll back
 
 - [ ] 4.1 Run strict OpenSpec validation, Go vet and race tests. Document the paired benchmark, telemetry, operator checkpoints and rollback procedure. Rehearse with fixtures.

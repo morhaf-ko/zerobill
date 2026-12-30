@@ -11,6 +11,8 @@ An online runner can be busy, and a quiet Linux guest can hide growing AI or ren
 - Start Studio guests only for verified queued work. Use one physical budget for both owners, Linux and macOS. Give AI and 3D work priority and return idle guests to zero.
 - Learn Studio Linux memory needs from comparable job attempts. Report recommendations first. Enable automatic sizing for future jobs only after a controlled trial beats fixed sizing without harming completion times, reliability or local work.
 - Keep Casa's shared limit and the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
+- Prefer one embedded SQLite database per owner on the controller's persistent VPS volume for disposable learning history. Verify bounded storage, performance and static release builds before adopting a driver. Preserve existing controller state and store safety exclusions independently.
+- Use a verified baseline for new or infrequent jobs. Reclaim stale measurements automatically without weakening memory protections or interrupting accepted jobs.
 - Roll out in stages. Measure completion time, jobs per hour, hosted usage, idle VM time and interference before enabling additional capacity.
 
 ## Capabilities
