@@ -641,3 +641,73 @@ func TestRunWithoutReadableJobsDoesNotBlockTheOthers(t *testing.T) {
 		t.Fatalf("read the queued run's jobs %d times", got)
 	}
 }
+
+func TestColdDemandWithoutEvents(t *testing.T) {
+	f := newFake(t)
+	const runs = "/repos/acme/app/actions/runs"
+	const jobs = runs + "/7/jobs"
+	f.routes[runs] = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"parent"`)
+		if r.Header.Get("If-None-Match") == `"parent"` {
+			w.WriteHeader(304)
+			return
+		}
+		fmt.Fprint(w, `{"workflow_runs":[{"id":7,"status":"in_progress","run_attempt":2}]}`)
+	}
+	c := f.collector("acme", "acme/app")
+	c.GH.EnableConditionalReads()
+	for i, status := range []string{"waiting", "queued", "queued", "completed"} {
+		f.json(jobs, fmt.Sprintf(`{"jobs":[
+ {"id":5,"status":"queued","labels":["pool"],"run_attempt":1},
+ {"id":6,"status":"queued","labels":["pool"],"run_attempt":2,"runner_id":9},
+ {"id":8,"status":"%s","labels":["pool"],"run_attempt":2,"conclusion":%s}]}`, status, []string{"null", "null", "null", `"cancelled"`}[i]))
+		c.Reads = NewQueueReads()
+		for _, label := range []string{"pool", "other"} {
+			got, err := c.PendingJobs(label)
+			var want []PendingJob
+			if status == "queued" && label == "pool" {
+				want = []PendingJob{{Repo: "acme/app", RunID: 7, JobID: 8, Attempt: 2}}
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("tick %d label %s: %v %v", i, label, got, err)
+			}
+		}
+	}
+	if f.hits[runs] != 8 || f.hits[jobs] != 4 {
+		t.Fatalf("unexpected reads %v", f.hits)
+	}
+}
+
+func TestShadowOwnerBoundary(t *testing.T) {
+	f := newFake(t)
+	c := f.collector("acme", "other/app")
+	c.Reads = NewQueueReads()
+	if _, err := c.PendingJobs("pool"); err == nil || len(f.hits) != 0 {
+		t.Fatal("cross-owner query")
+	}
+}
+
+func TestShadowFromQueue(t *testing.T) {
+	f := newFake(t)
+	f.json("/repos/acme/app/actions/runs", `{"workflow_runs":[{"id":7,"status":"queued","run_attempt":1}]}`)
+	f.json("/repos/acme/app/actions/runs/7/jobs", `{"jobs":[{"id":12,"run_attempt":1,"status":"queued","labels":["pool"]}]}`)
+	c := f.collector("acme", "acme/app")
+	c.Reads = NewQueueReads()
+	pending, err := c.PendingJobs("pool")
+	if err != nil || len(pending) != 1 {
+		t.Fatal(pending, err)
+	}
+	j := pending[0]
+	key := fmt.Sprintf("%s/%d/%d/%d", j.Repo, j.RunID, j.Attempt, j.JobID)
+	jobs := []policy.ShadowJob{{Owner: c.Owner, Key: key, Studio: true}}
+	sample := policy.HostSample{At: now, FreeMiB: 10240, CPUs: 4, ServiceLatency: time.Millisecond, ServiceLimit: time.Second}
+	for _, exclusive := range []bool{false, true} {
+		sample.Exclusive = exclusive
+		n, reason := policy.ShadowLimit(now, sample, 5120, 2, 3)
+		result := policy.ProjectBurst(jobs, nil, n, 0, "")
+		t.Logf("shadow eligible=%d reason=%s proposed=%d", n, reason, len(result))
+		if (!exclusive && len(result) != 1) || (exclusive && len(result) != 0) {
+			t.Fatal(result)
+		}
+	}
+}
