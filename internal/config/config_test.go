@@ -329,3 +329,39 @@ func TestSelfHostedOnDemandConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackOnlyRepositoryConfiguration(t *testing.T) {
+	t.Setenv("ZEROBILL_OWNER", "acme")
+	t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL", "spare-ci")
+	t.Setenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES", "example-app")
+	t.Setenv("ZEROBILL_FALLBACK_ONLY_REPOSITORIES", "Example-Infra, another-repo")
+	cfg, ok, err := FromEnv()
+	want := []string{"Example-Infra", "another-repo"}
+	if err != nil || !ok || !reflect.DeepEqual(cfg.FallbackOnlyRepositories, want) {
+		t.Fatalf("environment %+v (%v)", cfg, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Create(path, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Load(path)
+	if err != nil || !reflect.DeepEqual(file.FallbackOnlyRepositories, want) {
+		t.Fatalf("file %+v (%v)", file, err)
+	}
+
+	for _, tt := range []struct {
+		list, label, want string
+	}{
+		{"acme/example-infra", "spare-ci", "unique repository names"},
+		{"example-infra,EXAMPLE-INFRA", "spare-ci", "unique repository names"},
+		{"example-infra,", "spare-ci", "unique repository names"},
+		{"EXAMPLE-APP", "spare-ci", "cannot appear in both"},
+		{"example-infra", "", "needs self_hosted_fallback_label"},
+	} {
+		t.Setenv("ZEROBILL_FALLBACK_ONLY_REPOSITORIES", tt.list)
+		t.Setenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL", tt.label)
+		if _, _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("list %q with label %q returned %v, want %q", tt.list, tt.label, err, tt.want)
+		}
+	}
+}

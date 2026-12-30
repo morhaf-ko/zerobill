@@ -91,9 +91,11 @@ self_hosted_fallback_name_prefix: spare-ci-runner-
 
 Give the machine only the fallback label, or GitHub can also assign it jobs meant for the
 main runner. Jobs also wait on this label while the machine is off, and start when it
-returns. Pause it with `zerobill pause fallback`. Repositories in
-`hosted_only_repositories` never use it. Check that your jobs work on its CPU
-architecture, and set `platforms:` on image builds.
+returns. Pause it with `zerobill pause fallback`. To use the fallback label for
+all jobs that read `vars.CI_RUNNER` in one repository, add its name to
+`fallback_only_repositories`, for example `[example-infra]`. Repositories in
+`hosted_only_repositories` use hosted VMs for that variable. Check that your jobs
+work on the fallback runner’s CPU architecture, and set `platforms:` on image builds.
 
 ## Runners created per job, such as GARM
 

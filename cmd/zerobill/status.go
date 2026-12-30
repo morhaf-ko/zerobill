@@ -57,12 +57,13 @@ type statusSnapshot struct {
 	States               map[string]policy.State   `json:"states"`
 	Applied              map[string]policy.Applied `json:"applied,omitempty"`
 	RoutingWarnings      []string                  `json:"routing_warnings,omitempty"`
-	HostedOnlyCI         []string                  `json:"hosted_only_ci,omitempty"`
-	UsesCI               bool                      `json:"uses_ci,omitempty"`
-	UsesHostedVM         bool                      `json:"uses_hosted_vm,omitempty"`
-	UsesBot              bool                      `json:"uses_bot,omitempty"`
-	DiscoveryFailed      bool                      `json:"discovery_failed,omitempty"`
-	Incomplete           bool                      `json:"incomplete,omitempty"`
+	// Keep the original JSON key so older hosted-only snapshots still load.
+	ScopedCI        []string `json:"hosted_only_ci,omitempty"`
+	UsesCI          bool     `json:"uses_ci,omitempty"`
+	UsesHostedVM    bool     `json:"uses_hosted_vm,omitempty"`
+	UsesBot         bool     `json:"uses_bot,omitempty"`
+	DiscoveryFailed bool     `json:"discovery_failed,omitempty"`
+	Incomplete      bool     `json:"incomplete,omitempty"`
 }
 
 func (a *app) statusPath() string  { return filepath.Join(a.stateDir, "status.json") }
@@ -80,7 +81,7 @@ func (a *app) snapshot(checked time.Time, repos []discover.Repo, states map[stri
 			s.UsesCI = true
 			for _, route := range a.routes {
 				if route.Repository != "" && a.routeApplies(route, repo) {
-					s.HostedOnlyCI = append(s.HostedOnlyCI, route.Repository)
+					s.ScopedCI = append(s.ScopedCI, route.Repository)
 				}
 			}
 		}
@@ -196,7 +197,7 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "VARIABLE\tLAST APPLIED\tRECOMMENDED\tREASON")
 		for _, rt := range routes {
-			if rt.Repository != "" && !slices.Contains(s.HostedOnlyCI, rt.Repository) ||
+			if rt.Repository != "" && !slices.Contains(s.ScopedCI, rt.Repository) ||
 				rt.Repository == "" && rt.Variable == "CI_RUNNER" && !s.UsesCI ||
 				rt.Variable == "BOT_RUNNER" && !s.UsesBot ||
 				rt.Variable == discover.HostedVMRunner && !s.UsesHostedVM {

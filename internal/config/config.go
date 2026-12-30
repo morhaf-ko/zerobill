@@ -29,12 +29,13 @@ const (
 
 // Config selects available capacity and the controller's checking and warning thresholds.
 type Config struct {
-	Owner                  string   `yaml:"owner"`
-	HostedOnlyRepositories []string `yaml:"hosted_only_repositories,omitempty"`
-	SelfHostedLabel        string   `yaml:"self_hosted_label,omitempty"`
-	SelfHostedNamePrefix   string   `yaml:"self_hosted_name_prefix,omitempty"`
-	SelfHostedOnDemand     bool     `yaml:"self_hosted_on_demand,omitempty"`
-	// The fallback pool is used only when nothing else has free capacity.
+	Owner                    string   `yaml:"owner"`
+	HostedOnlyRepositories   []string `yaml:"hosted_only_repositories,omitempty"`
+	FallbackOnlyRepositories []string `yaml:"fallback_only_repositories,omitempty"`
+	SelfHostedLabel          string   `yaml:"self_hosted_label,omitempty"`
+	SelfHostedNamePrefix     string   `yaml:"self_hosted_name_prefix,omitempty"`
+	SelfHostedOnDemand       bool     `yaml:"self_hosted_on_demand,omitempty"`
+	// The fallback pool serves pinned CI routes and shared routes with no other free capacity.
 	SelfHostedFallbackLabel      string        `yaml:"self_hosted_fallback_label,omitempty"`
 	SelfHostedFallbackNamePrefix string        `yaml:"self_hosted_fallback_name_prefix,omitempty"`
 	Blacksmith                   bool          `yaml:"blacksmith,omitempty"`
@@ -88,6 +89,7 @@ func Load(path string) (*Config, error) {
 	var file struct {
 		Owner                    string        `yaml:"owner"`
 		HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories"`
+		FallbackOnlyRepositories []string      `yaml:"fallback_only_repositories"`
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
 		SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix"`
 		SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand"`
@@ -114,6 +116,7 @@ func Load(path string) (*Config, error) {
 	c.Owner, c.SelfHostedLabel, c.Blacksmith, c.Notify = file.Owner, file.SelfHostedLabel, file.Blacksmith, file.Notify
 	c.CheckInterval, c.QueueTimeout = file.CheckInterval, file.QueueTimeout
 	c.HostedOnlyRepositories = file.HostedOnlyRepositories
+	c.FallbackOnlyRepositories = file.FallbackOnlyRepositories
 	c.SelfHostedNamePrefix = file.SelfHostedNamePrefix
 	c.SelfHostedOnDemand = file.SelfHostedOnDemand
 	c.SelfHostedFallbackLabel, c.SelfHostedFallbackNamePrefix = file.FallbackLabel, file.FallbackNamePrefix
@@ -156,11 +159,8 @@ func FromEnv() (*Config, bool, error) {
 	c.SelfHostedNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_NAME_PREFIX")
 	c.SelfHostedFallbackLabel = os.Getenv("ZEROBILL_SELF_HOSTED_FALLBACK_LABEL")
 	c.SelfHostedFallbackNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX")
-	if raw := os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"); raw != "" {
-		for _, name := range strings.Split(raw, ",") {
-			c.HostedOnlyRepositories = append(c.HostedOnlyRepositories, strings.TrimSpace(name))
-		}
-	}
+	c.HostedOnlyRepositories = repositoryList(os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"))
+	c.FallbackOnlyRepositories = repositoryList(os.Getenv("ZEROBILL_FALLBACK_ONLY_REPOSITORIES"))
 	if os.Getenv("ZEROBILL_RUNNER") != "" {
 		return nil, true, errors.New("rename ZEROBILL_RUNNER to ZEROBILL_SELF_HOSTED_LABEL")
 	}
@@ -215,19 +215,45 @@ func FromEnv() (*Config, bool, error) {
 	return &c, true, nil
 }
 
+func repositoryList(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	names := strings.Split(raw, ",")
+	for i, name := range names {
+		names[i] = strings.TrimSpace(name)
+	}
+	return names
+}
+
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
 func (c *Config) check() error {
 	if c.Owner == "" {
 		return errors.New("owner is required")
 	}
-	seen := map[string]bool{}
-	for _, name := range c.HostedOnlyRepositories {
-		lower := strings.ToLower(name)
-		if !repositoryName.MatchString(name) || name == "." || name == ".." || seen[lower] {
-			return fmt.Errorf("hosted_only_repositories must contain unique repository names under the configured owner: %q", name)
+	if len(c.FallbackOnlyRepositories) != 0 && c.SelfHostedFallbackLabel == "" {
+		return errors.New("fallback_only_repositories needs self_hosted_fallback_label")
+	}
+	seen := map[string]string{}
+	for _, list := range []struct {
+		setting string
+		names   []string
+	}{
+		{"hosted_only_repositories", c.HostedOnlyRepositories},
+		{"fallback_only_repositories", c.FallbackOnlyRepositories},
+	} {
+		for _, name := range list.names {
+			lower := strings.ToLower(name)
+			previous := seen[lower]
+			if !repositoryName.MatchString(name) || name == "." || name == ".." || previous == list.setting {
+				return fmt.Errorf("%s must contain unique repository names under the configured owner: %q", list.setting, name)
+			}
+			if previous != "" {
+				return fmt.Errorf("%q cannot appear in both %s and %s", name, previous, list.setting)
+			}
+			seen[lower] = list.setting
 		}
-		seen[lower] = true
 	}
 	if !validPercent(c.GitHubReservePercent) {
 		return errors.New("github_reserve_percent must be an integer between 0 and 99")
@@ -293,10 +319,11 @@ func Create(path string, c Config) error {
 		{"self_hosted_label", defaultExample(c.SelfHostedLabel, "home-ci"), c.SelfHostedLabel == "", "Optional self-hosted GitHub Actions label. Find it in Settings > Actions > Runners.\nOnly include machines you want used automatically. Omit without your own runners."},
 		{"self_hosted_name_prefix", defaultExample(c.SelfHostedNamePrefix, "home-ci-runner-"), c.SelfHostedNamePrefix == "", "Optional runner name prefix for the self-hosted label, such as an ARC scale set."},
 		{"self_hosted_on_demand", c.SelfHostedOnDemand, !c.SelfHostedOnDemand, "Allow an empty pool that provisions runners per job."},
-		{"self_hosted_fallback_label", defaultExample(c.SelfHostedFallbackLabel, "spare-ci"), c.SelfHostedFallbackLabel == "", "Optional second self-hosted label, used only when nothing above has free capacity."},
+		{"self_hosted_fallback_label", defaultExample(c.SelfHostedFallbackLabel, "spare-ci"), c.SelfHostedFallbackLabel == "", "Optional second self-hosted label, used by fallback-only repositories or when the shared route has no other free capacity."},
 		{"self_hosted_fallback_name_prefix", defaultExample(c.SelfHostedFallbackNamePrefix, "spare-ci-runner-"), c.SelfHostedFallbackNamePrefix == "", "Optional runner name prefix for the fallback label."},
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
-		{"hosted_only_repositories", hostedOnlyExample(c.HostedOnlyRepositories), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
+		{"hosted_only_repositories", repositoryExample(c.HostedOnlyRepositories, "example-app"), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
+		{"fallback_only_repositories", repositoryExample(c.FallbackOnlyRepositories, "example-infra"), len(c.FallbackOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to the fallback label. Use names without the owner."},
 		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.\nKeep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5."},
 		{"blacksmith_reserve_percent", c.BlacksmithReservePercent, c.BlacksmithReservePercent == DefaultBlacksmithReservePercent, "Percentage of the Blacksmith allowance to keep in reserve. Zero uses the full allowance."},
 		{"alert_remaining_percent", c.AlertRemainingPercent, c.AlertRemainingPercent == DefaultAlertRemainingPercent, "Warn at this percentage of the full allowance remaining. Zero disables warnings.\nChoose a value above the reserves of enabled providers for advance notice."},
@@ -326,9 +353,9 @@ func defaultExample(value, example string) string {
 	return value
 }
 
-func hostedOnlyExample(names []string) []string {
+func repositoryExample(names []string, example string) []string {
 	if len(names) == 0 {
-		return []string{"example-app"}
+		return []string{example}
 	}
 	return names
 }

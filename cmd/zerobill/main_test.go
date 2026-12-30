@@ -124,17 +124,28 @@ func TestRecoveryAlertRetriesFailedDeliveryAndSurvivesRestart(t *testing.T) {
 }
 
 func TestRecoveryJourneyWritesTargetsBeforeCancelAndVerifiesRerun(t *testing.T) {
-	t.Run("stalled self-hosted", func(t *testing.T) { testRecoveryJourney(t, "home-ci") })
-	t.Run("scoped waiting", func(t *testing.T) { testRecoveryJourney(t, config.WaitingLabel) })
+	t.Run("stalled self-hosted", func(t *testing.T) { testRecoveryJourney(t, "home-ci", blacksmithLabel) })
+	t.Run("scoped waiting", func(t *testing.T) { testRecoveryJourney(t, config.WaitingLabel, blacksmithLabel) })
+	t.Run("fallback-only waiting", func(t *testing.T) { testRecoveryJourney(t, config.WaitingLabel, "spare-ci") })
 }
 
-func testRecoveryJourney(t *testing.T, source string) {
+func testRecoveryJourney(t *testing.T, source, target string) {
 	c, vars := newTestController(t, true)
-	if source == config.WaitingLabel {
-		c.a.cfg.HostedOnlyRepositories = []string{"app"}
-		c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	switch target {
+	case "spare-ci":
+		c.a.cfg.FallbackOnlyRepositories = []string{"App"}
+		c.a.cfg.SelfHostedFallbackLabel = target
+	case blacksmithLabel:
+		if source == config.WaitingLabel {
+			c.a.cfg.HostedOnlyRepositories = []string{"app"}
+		}
 	}
-	c.repos = c.repos[:1]
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	c, err := newController(c.a, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.repos = []discover.Repo{{Name: "acme/app", Vars: []string{"CI_RUNNER"}}}
 	attempt, status, conclusion := 1, "queued", ""
 	var posts []string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +164,7 @@ func testRecoveryJourney(t *testing.T, source string) {
 		if r.Method == http.MethodPost {
 			action := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 			posts = append(posts, action)
-			if vars.values["acme/app/CI_RUNNER"] != blacksmithLabel {
+			if vars.values["acme/app/CI_RUNNER"] != target {
 				t.Error("cancelled before updating the route")
 			}
 			switch action {
@@ -172,7 +183,7 @@ func testRecoveryJourney(t *testing.T, source string) {
 		if strings.HasSuffix(r.URL.Path, "/jobs") {
 			label := source
 			if attempt == 2 {
-				label = blacksmithLabel
+				label = target
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []any{map[string]any{
 				"id": attempt, "name": "build", "status": status, "conclusion": conclusion, "labels": []string{label}, "runner_id": 0, "steps": []any{},
@@ -191,6 +202,17 @@ func testRecoveryJourney(t *testing.T, source string) {
 		scanWaiting = func([]string) ([]collect.Run, error) { return []collect.Run{run}, nil }
 	} else {
 		r.Candidates = map[string][]collect.Run{"runner": {run}}
+	}
+	if target == "spare-ci" {
+		r.States["fallback"] = policy.State{Registered: true}
+		l := stepWithWaiting(t, c, -time.Minute, r, func([]string) ([]collect.Run, error) {
+			t.Error("scanned waiting jobs without a startable route")
+			return []collect.Run{run}, nil
+		})
+		if len(l.Cancelled) != 0 || vars.values["acme/app/CI_RUNNER"] != target {
+			t.Fatalf("offline fallback: %+v, variables %v", l, vars.values)
+		}
+		r.States["fallback"] = policy.State{Online: true, Registered: true}
 	}
 	l := stepWithWaiting(t, c, 0, r, scanWaiting)
 	if len(l.Cancelled) != 1 {
@@ -987,5 +1009,95 @@ func TestLocalStatusRecognizesHostedVMOnlyWorkflows(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, discover.HostedVMRunner) ||
 		strings.Contains(got, "No connected workflows") || strings.Contains(got, "status --refresh") {
 		t.Fatalf("unexpected status:\n%s", got)
+	}
+}
+
+func TestFallbackOnlyRepositoryFromDiscoveryToStatus(t *testing.T) {
+	c, vars := newTestController(t, true)
+	c.a.cfg.SelfHostedFallbackLabel = "spare-ci"
+	c.a.cfg.FallbackOnlyRepositories = []string{"example-infra", "example-missing"}
+	c.a.cfg.HostedOnlyRepositories = []string{"example-app"}
+	c.a.providers, c.a.routes = build(c.a.cfg, 2000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/contents/.github/workflows"):
+			fmt.Fprint(w, `[{"name":"ci.yml","path":".github/workflows/ci.yml","type":"file","sha":"workflow"}]`)
+		case strings.HasSuffix(r.URL.Path, "/contents/.github/workflows/ci.yml"):
+			workflow := "jobs:\n  build:\n    runs-on: ${{ vars.CI_RUNNER }}\n"
+			if strings.Contains(r.URL.Path, "/Example-Infra/") {
+				workflow += "  bot:\n    runs-on: ${{ vars.BOT_RUNNER }}\n  vm:\n    runs-on: ${{ vars.HOSTED_VM_RUNNER }}\n"
+			}
+			fmt.Fprintf(w, `{"encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(workflow)))
+		case strings.Contains(r.URL.Path, "/actions/variables"):
+			vars.ServeHTTP(w, r)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c.a.gh.BaseURL = srv.URL
+	c, err := newController(c.a, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := c.scanner.Scan(c.a.gh, []github.Repo{
+		{Name: "acme/Example-Infra", Private: true},
+		{Name: "acme/example-app", Private: true},
+		{Name: "acme/example-shared", Private: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.updateDiscovery(now, found, nil)
+
+	r := result(policy.State{Online: true, Registered: true})
+	r.States["fallback"] = policy.State{Online: true, Registered: true}
+	var live bytes.Buffer
+	if err := render(&live, now, c.a, nil, r.States, found, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveStatus(c.a.refreshPath(), c.a.snapshot(now, found.Repos, r.States)); err != nil {
+		t.Fatal(err)
+	}
+	var cached bytes.Buffer
+	if err := localStatus(&cached, c.a, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{live.String(), cached.String()} {
+		row := slices.IndexFunc(strings.Split(out, "\n"), func(line string) bool {
+			return strings.HasPrefix(line, "acme/example-infra/CI_RUNNER") && strings.Contains(line, "spare-ci")
+		})
+		if row < 0 || strings.Contains(out, "\nacme/example-missing/CI_RUNNER  ") {
+			t.Fatalf("unexpected status:\n%s", out)
+		}
+	}
+
+	l := step(t, c, 0, r)
+	want := map[string]string{
+		"acme/Example-Infra/CI_RUNNER":        "spare-ci",
+		"acme/Example-Infra/BOT_RUNNER":       blacksmithLabel,
+		"acme/Example-Infra/HOSTED_VM_RUNNER": blacksmithLabel,
+		"acme/example-app/CI_RUNNER":          blacksmithLabel,
+		"acme/example-shared/CI_RUNNER":       "home-ci",
+	}
+	if len(l.Errors) != 0 || !slices.Equal(l.Routes[0].Written, []string{"acme/example-shared"}) ||
+		fmt.Sprint(vars.values) != fmt.Sprint(want) ||
+		!slices.Contains(l.Warnings, "acme/example-missing/CI_RUNNER has no discovered workflow caller") {
+		t.Fatalf("routes %+v, warnings %v, errors %v, variables %v", l.Routes, l.Warnings, l.Errors, vars.values)
+	}
+
+	r.States["fallback"] = policy.State{Registered: true}
+	step(t, c, 15*time.Minute, r)
+	if got := vars.values["acme/Example-Infra/CI_RUNNER"]; got != "spare-ci" {
+		t.Fatalf("offline route = %q, want spare-ci", got)
+	}
+	if err := (pauses.Set{"fallback": {}}).Save(c.a.pausePath()); err != nil {
+		t.Fatal(err)
+	}
+	step(t, c, 16*time.Minute, r)
+	want["acme/Example-Infra/CI_RUNNER"] = config.WaitingLabel
+	if fmt.Sprint(vars.values) != fmt.Sprint(want) {
+		t.Fatalf("paused fallback: variables %v, want %v", vars.values, want)
 	}
 }

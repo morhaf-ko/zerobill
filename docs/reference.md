@@ -7,7 +7,9 @@
 ```yaml
 owner: your-org
 self_hosted_label: home-ci
+self_hosted_fallback_label: spare-ci
 hosted_only_repositories: [example-app]
+fallback_only_repositories: [example-infra]
 github_reserve_percent: 0
 blacksmith_reserve_percent: 0
 ```
@@ -22,9 +24,10 @@ comments out optional defaults and leaves existing configs untouched. It does no
 | `self_hosted_label` | Optional. The GitHub Actions label or ARC scale-set name zerobill writes to route jobs to self-hosted capacity. |
 | `self_hosted_name_prefix` | Optional. Also match registered runners whose names start with this exact, case-sensitive prefix. Set alongside `self_hosted_label`. |
 | `self_hosted_on_demand` | Defaults to `false`. Set `true` only if your pool provisions runners per job and may have no registrations between jobs. |
-| `self_hosted_fallback_label` | Optional. A second self-hosted label, used only when no other provider has free capacity. It must differ from `self_hosted_label`. |
+| `self_hosted_fallback_label` | Optional. A second self-hosted label, used by fallback-only repositories and by shared routes when no other provider has free capacity. It must differ from `self_hosted_label`. |
 | `self_hosted_fallback_name_prefix` | Optional. Like `self_hosted_name_prefix`, for the fallback label. The two prefixes must not overlap. |
-| `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. Leave empty to use the default route everywhere. |
+| `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. |
+| `fallback_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` uses only the fallback pool. Requires `self_hosted_fallback_label`. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
 | `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. `zerobill init` writes 0, which uses the full allowance; when unset, it is 5. Keep 5 unless a GitHub budget blocks paid usage, because usage reports can lag. See [blocked jobs near the limit](../README.md#routing-and-spending-protection). |
 | `blacksmith_reserve_percent` | Percentage kept back from the Blacksmith allowance. Integer from 0 to 99. Defaults to 0, which uses the full allowance. |
@@ -33,10 +36,14 @@ comments out optional defaults and leaves existing configs untouched. It does no
 | `alert_remaining_percent` | Warn at this percentage of each full hosted allowance remaining. Default 20; integer 0–99; 0 disables warnings. Choose a value above the reserves of enabled providers for advance notice. |
 | `notify` | An [ntfy](https://ntfy.sh/) topic, Discord or Slack webhook, or other URL that accepts a plain-text POST. Routing changes trigger messages even in preview, where they end in `[log only]`. Zerobill logs failed deliveries of routing messages without retrying them. It sends low-capacity warnings only with `--apply` and complete reads. Zerobill records each successful warning once per provider, owner and UTC month and retries failed warnings on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
+Use unqualified repository names in both lists. Names are case-insensitive, and
+a repository can appear in only one list.
+
 Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`,
 `ZEROBILL_SELF_HOSTED_NAME_PREFIX`, `ZEROBILL_BLACKSMITH` (`true`),
 `ZEROBILL_SELF_HOSTED_ON_DEMAND` (`true`), `ZEROBILL_SELF_HOSTED_FALLBACK_LABEL`,
-`ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX`, `ZEROBILL_HOSTED_ONLY_REPOSITORIES` (comma-separated names),
+`ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX`, `ZEROBILL_HOSTED_ONLY_REPOSITORIES` and
+`ZEROBILL_FALLBACK_ONLY_REPOSITORIES` (both comma-separated lists),
 `ZEROBILL_GITHUB_RESERVE_PERCENT`, `ZEROBILL_BLACKSMITH_RESERVE_PERCENT`, `ZEROBILL_ALERT_REMAINING_PERCENT`,
 `ZEROBILL_CHECK_INTERVAL`, `ZEROBILL_QUEUE_TIMEOUT` and `ZEROBILL_NOTIFY` instead; when `ZEROBILL_OWNER` is set
 the file is not read. Reserve defaults and ranges are the same in both forms.
@@ -176,6 +183,13 @@ capacity. The only fallback is `zerobill-wait`. The optional
 repository's `CI_RUNNER`. A job waiting on the reserved label can recover
 when capacity returns and the run meets the conditions below. Exhaustion
 protects subsequent routing decisions and does not pause existing executions.
+
+For a repository in `fallback_only_repositories`, `CI_RUNNER` uses the fallback
+label even when another provider is available. If the pool is offline, jobs
+wait on that label. While the fallback is paused, new jobs queue on
+`zerobill-wait`. Recovery uses the same scoped route and requires an online
+fallback runner before moving a queued run. `BOT_RUNNER` and
+`HOSTED_VM_RUNNER` keep their own provider order.
 
 The free-capacity and outage limits are explained in the
 [README](../README.md#routing-and-spending-protection).
