@@ -1107,6 +1107,13 @@ func TestOwnerIsolationOnFailureAndRestart(t *testing.T) {
 	healthy, hv := newTestController(t, true)
 	failed, fv := newTestController(t, true)
 	failed.a.cfg.Owner = "second"
+	var deliveries []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deliveries = append(deliveries, r.URL.Path)
+	}))
+	defer hook.Close()
+	healthy.a.cfg.Notify = hook.URL + "/healthy"
+	failed.a.cfg.Notify = hook.URL + "/failed"
 	failed.repos = []discover.Repo{{Name: "second/app", Vars: []string{"CI_RUNNER"}}}
 	bad := result(policy.State{Registered: true})
 	bad.Errors = map[string]string{"github": "403"}
@@ -1120,6 +1127,9 @@ func TestOwnerIsolationOnFailureAndRestart(t *testing.T) {
 	failed.repos = healthy.repos
 	if err := failed.step(io.Discard, now, good, nil); err == nil || len(fv.values) != 0 {
 		t.Fatal("accepted foreign inventory")
+	}
+	if !slices.Equal(deliveries, []string{"/healthy"}) {
+		t.Fatalf("unexpected owner notifications %v", deliveries)
 	}
 	for _, rerun := range []bool{false, true} {
 		moves := map[string]apply.Moved{"acme/app#1": {Run: collect.Run{Repo: "acme/app", ID: 1, Attempt: 1}}}
