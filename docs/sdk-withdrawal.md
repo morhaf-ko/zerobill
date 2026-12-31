@@ -2,7 +2,7 @@
 
 An opt-in way to take an idle runner away from a running Linux guest, without a [`linuxhost.Fence`](withdrawal.md). It removes the registration with `RemoveRunner` from `github.com/actions/scaleset` v0.5.0, which answers `JobStillRunningError` while a job holds the runner.
 
-It is off by default, and no command opens the registrar or the adapter. Nothing here runs against GitHub.
+It is off by default. The [host agent's](host-agent.md) guest driver, `hostagent.OpenGuests`, turns it on, and no command sets that driver. Nothing here runs against GitHub.
 
 ## What it rests on
 
@@ -12,7 +12,7 @@ The operator approved code and offline tests only. The tests use the pinned SDK 
 
 ## Turn it on
 
-Both halves are needed, and every slot must be empty.
+Both halves are needed, and every slot must be empty. `OpenGuests` sets both for every owner and uses the token in the owner's `token_file` to register and to remove.
 
 - `registration.Config.Withdrawal` maps each opted-in owner ID to a token with Administration write on its enrolled repositories. The SDK client is built per removal and scoped to one repository.
 - `linuxhost.Config.Withdrawal` is `true`, `Open` gets a `nil` fence and the registrar as its `Authority`.
@@ -62,4 +62,4 @@ Each needs operator approval and a disposable scope:
 - A job queued around a successful removal stays queued and runs on the next runner.
 - A guest whose registration was removed, with the answer dropped, exits by itself.
 - The [live checks](testing.md#before-activation) for stop behaviour and memory return on each real host.
-- A reviewed change in which a `cmd/zerobill` command opens the registrar and the adapter with both settings. None does.
+- A reviewed change that sets `hostagent.OpenGuests` in `cmd/zerobill`.

@@ -7,7 +7,8 @@ import (
 	"github.com/morhaf-ko/zerobill/internal/supervisor"
 )
 
-// attest makes the fake meter vouch for the running slot without reading it.
+// attest makes the meter vouch for the running slot without reading it, which
+// no shipped meter can.
 func attest(s *Sample) {
 	s.ResidentMiB = map[string]int{unit: 0}
 	s.VMsAccounted, s.Unmeasured = true, map[string]bool{lane: true}

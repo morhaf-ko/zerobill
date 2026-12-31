@@ -9,8 +9,9 @@
 // answers closed, however idle the unit looks, as a start whose answer was lost
 // may still arrive.
 //
-// No command opens it and a zero Config is disabled. Package registration is the
-// Authority. No Meter or Fence ships. Neither a controller nor a guest can name a
+// Only hostagent.OpenGuests opens it, no command sets that driver and a zero
+// Config is disabled. Package registration is the Authority and package
+// hostmeter a Meter. No Fence ships. Neither a controller nor a guest can name a
 // unit, an instance or a command: a lease only picks among configured profiles
 // and repositories.
 //
@@ -162,7 +163,8 @@ type Sample struct {
 	VMsAccounted bool
 	// Unmeasured names running slots left out of ResidentMiB only because their
 	// memory cannot be read, and only while VMsAccounted. It releases nothing.
-	// It takes evidence of which VM is which slot's, never a count.
+	// It takes evidence of which VM is which slot's, never a count. Package
+	// hostmeter sets it only on macOS with ConservativeAccounting.
 	Unmeasured map[string]bool
 }
 

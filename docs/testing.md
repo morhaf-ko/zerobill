@@ -120,8 +120,8 @@ outside this release's periodic-routing scope.
 `internal/dispatch` offers each queued attempt to one supervisor, Studio or Casa,
 and `internal/control` carries status reads and signed leases to them over mutual
 TLS. The opt-in [controller](controller.md) command runs the dispatcher and the
-server end. No command runs a host's end. The tests run real supervisors over fake
-guests and loopback connections.
+server end. [`zerobill host`](host-agent.md) is a host's end, but its `run` refuses.
+The tests run real supervisors over fake guests and loopback connections.
 
 An attempt leaves a host only after that host accepts a later lease and holds no
 guest for it. A host that cannot be read, or that refuses new leases, keeps its
@@ -159,9 +159,11 @@ synchronization and a frozen rollback.
 ## Linux guest gates
 
 `internal/linuxhost` drives Lima instances and systemd container units for the
-supervisor, and `internal/registration` is its GitHub registrar. No command opens
-either, and no measurement probe or listener fence ships, so no guest starts. The
-adapter's config is disabled unless set. [SDK withdrawal](sdk-withdrawal.md), also
+supervisor, `internal/registration` is its GitHub registrar and
+[`internal/hostmeter`](hostmeter.md) takes its measurements.
+`hostagent.OpenGuests` connects them, and no command sets that driver, so
+[`zerobill host run`](host-agent.md) refuses. The adapter's config is disabled
+unless set and no listener fence ships. [SDK withdrawal](sdk-withdrawal.md), also
 off by default, replaces the fence. The `linuxhost` tests replace
 `systemctl`, `limactl`, GitHub, the measurements and the fence with fakes. They
 show which commands run and when a slot is kept. They cannot show that a guest
@@ -208,12 +210,16 @@ Missing evidence keeps the slot and its charge.
   Metadata, Actions and Contents read and Administration write. Runner
   endpoints need repository admin access, which reaches far beyond runners.
 - **Registrar record:** a local file owned by the operator, written once by
-  `registration.Init`. Keep it across restarts. Without it no listed runner can
-  be proved ours or removed.
-- **Probe and watchdog** (`Meter`): none ships. The host must supply one with a
-  service latency probe, calibrated values and a separate watchdog process. A
-  slot the meter leaves out stops further starts and keeps a stopped guest's
-  charge.
+  `zerobill host init`. Keep it across restarts. Without it no listed
+  runner can be proved ours or removed.
+- **Probe and watchdog** (`Meter`): `internal/hostmeter` implements it. The host
+  supplies the service latency probe, calibrated values and a separate watchdog
+  process, `zerobill host watchdog`. A slot the meter leaves out stops further
+  starts and keeps a stopped guest's charge. On macOS it never reports a running
+  VM's memory. [Conservative accounting](studio-attribution.md#what-the-option-does)
+  lends around identified guests and releases none of them early. See
+  [host measurements](hostmeter.md) and
+  [Studio memory attribution](studio-attribution.md).
 - **Listener fence** (`Fence`): a host-side control outside every guest. It
   excludes one runner's listener from new jobs only while no worker is active,
   never stops a process, keeps the exclusion across its own restarts and reports
@@ -245,12 +251,11 @@ Missing evidence keeps the slot and its charge.
   host and the LAN. The Lima settings above do not filter the guest's outbound
   traffic, the adapter cannot check for a filter and none ships.
 - **Configuration and records:** local configuration owned by the operator, and
-  `supervisor.Init`, `linuxhost.Init` and `registration.Init` each run once with
-  every slot empty. No command calls them.
+  `zerobill host init` run once with every slot empty.
 
 ### Memory limits
 
-A slot's memory is the profile's `RAMMiB`, which the supervisor guarantees
+A slot's memory is the profile's `memory_mib`, which the supervisor guarantees
 to a job. Overhead is charged on top and is not part of it. A Lima clone must
 have exactly that size, read after it is cloned, after it boots and before it
 gets its registration. A unit is refused unless all of this holds, read before
@@ -264,7 +269,7 @@ registration and again before the start:
 - for user units, the same holds for the system manager's `user@<uid>.service`
   and its slices, which the user manager cannot see.
 
-On Casa, a 2432 MiB profile with 128 MiB of overhead fits `SharedMiB: 2560`
+On Casa, a 2432 MiB profile with 128 MiB of overhead fits `shared_mib: 2560`
 with `MemoryMax=2432M`. A slice of 2560 MiB, or of 5 GiB shared with the
 infrastructure runner, leaves it room.
 

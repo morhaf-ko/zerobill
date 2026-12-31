@@ -1,8 +1,9 @@
 // Package registration is the GitHub-backed linuxhost.Authority. It registers
 // one-job runners scoped to a single repository, with each owner's own client.
 //
-// No command opens it, so nothing here registers a runner. Its answers are only
-// as good as GitHub's run, job and runner lists, which are not one snapshot: the
+// Only the host agent's driver, hostagent.OpenGuests, opens it, and no command
+// sets that driver, so nothing here registers a runner. Its answers are only as
+// good as GitHub's run, job and runner lists, which are not one snapshot: the
 // host still has to exclude a listener before trusting Idle.
 //
 // A runner is ours only if the ID GitHub returned for our request is in the

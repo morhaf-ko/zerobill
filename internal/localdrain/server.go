@@ -7,8 +7,7 @@
 // why the launcher can believe the answers. Nothing here stops, cancels or
 // signals a job.
 //
-// zerobill drain is the launcher's end on the command line. No command serves the
-// socket yet.
+// zerobill drain is the launcher's end on the command line.
 package localdrain
 
 import (

@@ -11,7 +11,8 @@ import (
 	"github.com/morhaf-ko/zerobill/internal/github"
 )
 
-// Enrollment is one owner's GitHub credential and reviewed repositories.
+// Enrollment is one owner's GitHub credential and reviewed repositories, spelled
+// the same in the controller's and a host's config.
 type Enrollment struct {
 	Login               string       `yaml:"login"`
 	ID                  int64        `yaml:"id"`

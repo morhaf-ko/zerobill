@@ -276,6 +276,11 @@ func trustedOwner(info os.FileInfo) bool {
 	return ok && (stat.Uid == 0 || int(stat.Uid) == os.Geteuid())
 }
 
+// The host agent reads its own config files with ReadFile, OnePEM,
+// ReadCertificate, StatePath and PrivateAddress, and its owners with
+// Enrollments, under the same rules. The drain command reads the launcher's key
+// with ReadSigningKey.
+
 // ReadFile reads a small regular file that belongs to this user or root and has
 // none of the forbidden permission bits. It follows symlinks, as mounted secrets
 // use them, and checks the file it opened.
@@ -350,8 +355,7 @@ func ReadCertificate(path string, now time.Time) ([]byte, *x509.Certificate, err
 	return raw, cert, nil
 }
 
-// ReadSigningKey reads an Ed25519 private key that only its owner can read. The
-// drain command reads the launcher's key with it, under the same rules.
+// ReadSigningKey reads an Ed25519 private key that only its owner can read.
 func ReadSigningKey(path string) (ed25519.PrivateKey, error) {
 	raw, err := ReadFile(path, 0o077)
 	if err != nil {

@@ -45,7 +45,7 @@ A network cut could be built for one fixed unit layout. It still could not make 
 
 ## Let the one-job guest end itself
 
-This works with the current adapter and supervisor. Like the rest of the adapter it needs an `Authority`, which `internal/registration` implements, and a `Meter`, which nothing here implements. No command wires them, and the host and image setup is not in this repository.
+This works with the current adapter and supervisor. Like the rest of the adapter it needs an `Authority` and a `Meter`, which `internal/registration` and [`internal/hostmeter`](hostmeter.md) implement. No command wires them, and the host and image setup is not in this repository.
 
 1. Register one just-in-time runner for verified queued work, as today.
 2. Make the guest end when its runner exits. A systemd slot's container already should. A Lima base image needs [`SuccessAction=poweroff` and `FailureAction=poweroff`](https://github.com/systemd/systemd/blob/v258/man/systemd.unit.xml) on `zerobill-runner.service`. The [host requirements](testing.md#what-private-host-iac-must-provide) already ask for that power-off.

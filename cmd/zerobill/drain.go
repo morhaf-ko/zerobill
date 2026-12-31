@@ -15,11 +15,10 @@ import (
 
 const drainUsage = "usage: zerobill drain acquire studio|casa SOCKET KEY HOLDER [TIMEOUT] | zerobill drain resume studio|casa SOCKET KEY HOLDER; see docs/local-drain.md"
 
-// drainCommand is a launcher's or operator's end of the drain socket that
-// package localdrain serves; no command serves one. The host is never inferred:
-// each request is signed for the one named. Only drain resume gives the host
-// back, so a failed, timed-out or interrupted acquire leaves whatever drain the
-// host recorded.
+// drainCommand is a launcher's or operator's end of a host agent's drain socket.
+// The host is never inferred: each request is signed for the one named. Only
+// drain resume gives the host back, so a failed, timed-out or interrupted
+// acquire leaves whatever drain the host recorded.
 func drainCommand(ctx context.Context, args []string, out io.Writer) error {
 	acquire := (len(args) == 5 || len(args) == 6) && args[0] == "acquire"
 	if !acquire && (len(args) != 5 || args[0] != "resume") {

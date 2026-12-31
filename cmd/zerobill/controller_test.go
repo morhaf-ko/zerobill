@@ -45,6 +45,7 @@ func TestMain(m *testing.M) {
 		main() // the command line as given
 		os.Exit(0)
 	}
+	runHostMain()
 	os.Exit(m.Run())
 }
 

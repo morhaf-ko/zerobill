@@ -48,11 +48,13 @@ usage:
   zerobill resume runner|blacksmith|github
   zerobill controller init|run CONFIG   separate, disabled by default; offers verified
                                         queued jobs to your own hosts
+  zerobill host init|run|watchdog CONFIG
+                                        separate, disabled by default; run refuses
+                                        because no guest driver is wired yet
   zerobill drain acquire studio|casa SOCKET KEY HOLDER [TIMEOUT]
   zerobill drain resume studio|casa SOCKET KEY HOLDER
                                         for a local launcher or operator: take that
-                                        host from CI and give it back; no command
-                                        serves the socket yet
+                                        host from CI and give it back
   zerobill version
 
 Config: ~/.config/zerobill/config.yaml; run zerobill init for commented options.
@@ -74,12 +76,15 @@ func main() {
 		err = status(args)
 	case "run":
 		err = run(args)
-	case "controller", "drain":
+	case "controller", "host", "drain":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		// A second signal ends the process at once.
 		context.AfterFunc(ctx, stop)
 		command := controllerCommand
-		if cmd == "drain" {
+		switch cmd {
+		case "host":
+			command = hostCommand
+		case "drain":
 			command = drainCommand
 		}
 		err = command(ctx, args, os.Stdout)
