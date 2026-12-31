@@ -167,7 +167,7 @@ func (s *Supervisor) Accept(now time.Time, raw, sig []byte) error {
 	switch {
 	case seen && l.Seq <= prev.Seq:
 		return errors.New("lease: replayed")
-	case seen && prev.Name != l.Writer && now.Before(prev.Expires):
+	case seen && prev.Name != l.Writer && s.held(now, l.Owner, prev):
 		return errors.New("lease: competing writer")
 	}
 	s.state.Writers[l.Owner] = writer{Name: l.Writer, Seq: l.Seq, Expires: l.Expires}
@@ -182,6 +182,22 @@ func (s *Supervisor) Accept(now time.Time, raw, sig []byte) error {
 	l.until = s.clock().Add(l.Expires.Sub(now))
 	s.leases[l.Owner] = l
 	return nil
+}
+
+// held reports that prev, another writer's record, may still carry authority. A
+// record expiring further off than any lease can is from before the clock was
+// set back, so only the supervisor's own clock can tell. A lease this process
+// accepted runs out at its until. One accepted earlier had at most the longest
+// lifetime left when this process opened the ledger.
+func (s *Supervisor) held(now time.Time, owner int64, prev writer) bool {
+	if left := prev.Expires.Sub(now); left <= MaxLease+ClockSkew {
+		return left > 0
+	}
+	until := s.opened.Add(MaxLease + ClockSkew)
+	if l, ok := s.leases[owner]; ok {
+		until = l.until
+	}
+	return s.clock().Before(until)
 }
 
 // Drain applies a launcher's request. A drain closes admission at once; Released

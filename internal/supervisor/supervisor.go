@@ -236,6 +236,7 @@ type Supervisor struct {
 	// ledger, and when by clock it was sampled, zero unless it was complete.
 	// unsaved is a ledger write that failed during this Tick's host calls.
 	clock       func() time.Time
+	opened      time.Time // by clock, when this process took the ledger
 	strays      int
 	inventoried time.Time
 	unsaved     error
@@ -277,7 +278,7 @@ func Open(cfg Config, path string, host Host) (*Supervisor, error) {
 		lock.Close()
 		return nil, err
 	}
-	return &Supervisor{cfg: cfg, host: host, path: path, lock: lock, state: state, leases: map[int64]Lease{}, clock: time.Now}, nil
+	return &Supervisor{cfg: cfg, host: host, path: path, lock: lock, state: state, leases: map[int64]Lease{}, clock: time.Now, opened: time.Now()}, nil
 }
 
 // Retry is the operator's recovery once the cause of failed starts is fixed: it

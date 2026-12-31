@@ -91,3 +91,54 @@ func TestAnOldCallerTimeDoesNotRestartAGuestsTimers(t *testing.T) {
 		t.Fatalf("idle since %v: %+v", since, h.s.state)
 	}
 }
+
+// A writer record dated further off than any lease can be is from before the
+// clock was set back. Another writer may replace it only once the supervisor's
+// own clock shows that the earlier lease has run out: its lifetime in the
+// process that accepted it, or the longest lifetime there is after a restart.
+func TestANewWriterTakesOverAfterTheClockIsSetBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		restarted bool
+		wait      time.Duration
+	}{
+		"same process": {wait: MaxLease},
+		"restarted":    {restarted: true, wait: MaxLease + ClockSkew},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			clock := time.Unix(5_000_000, 0)
+			own := func() time.Time { return clock }
+			h.s.clock = own
+			if err := h.accept(h.lease(1)); err != nil {
+				t.Fatal(err)
+			}
+			if c.restarted {
+				h.restart()
+			}
+			h.now = h.now.Add(-time.Hour)
+			h.ticks(1) // ends the earlier lease, if this process holds it
+			second := func() error {
+				l := h.lease(1)
+				l.Writer = "second"
+				return h.accept(l)
+			}
+			held := func() {
+				t.Helper()
+				if err := second(); err == nil || !strings.Contains(err.Error(), "competing writer") {
+					t.Fatalf("superseded while its lease could still run: %v", err)
+				}
+			}
+			if c.restarted {
+				held() // on the real clock, which Open read
+				clock = h.s.opened
+				h.s.clock = own
+			}
+			clock = clock.Add(c.wait - time.Second)
+			held()
+			clock = clock.Add(time.Second)
+			if err := second(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
