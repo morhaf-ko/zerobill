@@ -461,6 +461,10 @@ drain returned with no cgroup and no charged guest. A late release for
 with a stand-in process and simulated host load. It did not run a GitHub
 job or measure production drain latency.
 
+On a fresh VM the example socket and service passed `systemd-analyze verify`.
+After a change of boot ID the socket returned with mode `0660`, the job
+stayed inactive and the host account received `closed` for `release zb-1`.
+
 - **Registration:** confirm GitHub accepts runner group 1 for each owner,
   returns the three requested labels on the new runner and matches the shared
   job to it. Measure check latency and request use.
