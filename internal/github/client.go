@@ -43,6 +43,17 @@ func (c *Client) WithContext(ctx context.Context) *Client {
 	return &scoped
 }
 
+// WithoutRedirects returns a private copy that fails on a redirect instead of
+// following it, so a request never reaches a path it did not name. The copy has
+// no page cache or backoff until they are enabled on it; c is left as it was.
+func (c *Client) WithoutRedirects() *Client {
+	private := *c
+	client := *c.HTTP
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	private.HTTP, private.pages, private.backoff = &client, nil, nil
+	return &private
+}
+
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
 // Get decodes the JSON response of path, relative to BaseURL, into out.
@@ -159,6 +170,17 @@ func (c *Client) Send(method, path string, body any) error {
 	return err
 }
 
+// Post sends a JSON body to path and decodes the response into out. The response
+// may carry a one-time secret, so it is never cached and its bytes are wiped.
+func (c *Client) Post(path string, body, out any) error {
+	u := c.BaseURL + path
+	if c.pages != nil {
+		c.pages.invalidate(u)
+	}
+	_, err := c.do(http.MethodPost, u, body, out, "", "")
+	return err
+}
+
 func (c *Client) do(method, u string, in, out any, endpoint, root string) (string, error) {
 	if c.backoff != nil && time.Now().Before(c.backoff.until) {
 		return "", &StatusError{Method: method, Path: redact(u), Status: "rate limited",
@@ -258,6 +280,9 @@ func (c *Client) do(method, u string, in, out any, endpoint, root string) (strin
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w", method, redact(u), err)
+	}
+	if method == http.MethodPost {
+		defer clear(body)
 	}
 	if len(body) > maxResponse {
 		return "", fmt.Errorf("%s %s: response exceeds %d bytes", method, redact(u), maxResponse)

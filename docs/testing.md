@@ -156,6 +156,276 @@ Still unrun on real hosts, and needed before activation: delivery over the
 private network, a host outage and reboot, a controller restart, clock
 synchronization and a frozen rollback.
 
+## Linux guest gates
+
+`internal/linuxhost` drives Lima instances and systemd container units for the
+supervisor, and `internal/registration` is its GitHub registrar. No command opens
+either, and no measurement probe or listener fence ships, so no guest starts. The
+adapter's config is disabled unless set. [SDK withdrawal](sdk-withdrawal.md), also
+off by default, replaces the fence. The `linuxhost` tests replace
+`systemctl`, `limactl`, GitHub, the measurements and the fence with fakes. They
+show which commands run and when a slot is kept. They cannot show that a guest
+is isolated or that a command behaves as assumed on a real host.
+
+### Driver contract
+
+Missing evidence keeps the slot and its charge.
+
+- A guest ends by itself when its unit or VM exits. A registration that
+  disappears ends nothing.
+- A running guest is stopped only after the fence reports, for that slot and
+  runner, that the listener is excluded and no worker runs, and GitHub read
+  after that shows no unfinished job. This is checked again before each stop.
+  With [SDK withdrawal](sdk-withdrawal.md) a confirmed removal takes the fence's
+  place, and the exclusion rules below do not apply.
+- An exited guest still needs GitHub to show no unfinished job. Its slot then
+  empties only on a measurement taken after the exit that reports exactly zero
+  for that slot.
+- After an unclear outcome the listener stays excluded, so a draining guest
+  takes no new work. It is given back only when GitHub or the host shows a job.
+  A job GitHub assigned but the runner had not accepted waits until GitHub can
+  be read again.
+- Once a stop was asked for, the listener is never given back. A job GitHub
+  shows after that is alerted for the operator, and the slot is kept while the
+  guest runs.
+- systemd is asked only to show, start and stop units. A unit that failed and
+  left no process or job frees its slot and stays `failed`, from where it can
+  start again. `reset-failed` is never run: it also clears the unit's start rate
+  limit.
+- A unit that hits `StartLimitBurst` in `StartLimitIntervalSec` does not start.
+  That start ends like a guest that exited at once and counts against its job.
+  Wait out the interval, or have someone with the right run
+  `systemctl reset-failed <unit>` after finding the cause, then rerun a job that
+  was blocked.
+- While a launch or shutdown is simply under way, the adapter reports
+  `supervisor.ErrPending`. The supervisor alerts after 5 minutes of it, and at
+  once on any other error.
+
+### What private host IaC must provide
+
+- **Registrar credential:** one GitHub client per owner, used by nothing else,
+  in a trusted process outside every guest. Its repository permissions are
+  Metadata, Actions and Contents read and Administration write. Runner
+  endpoints need repository admin access, which reaches far beyond runners.
+- **Registrar record:** a local file owned by the operator, written once by
+  `registration.Init`. Keep it across restarts. Without it no listed runner can
+  be proved ours or removed.
+- **Probe and watchdog** (`Meter`): none ships. The host must supply one with a
+  service latency probe, calibrated values and a separate watchdog process. A
+  slot the meter leaves out stops further starts and keeps a stopped guest's
+  charge.
+- **Listener fence** (`Fence`): a host-side control outside every guest. It
+  excludes one runner's listener from new jobs only while no worker is active,
+  never stops a process, keeps the exclusion across its own restarts and reports
+  `NoWorker` or `Working` only from what the host can trust. A guest's own report
+  is not evidence. systemd and Lima provide no such control, and a host cannot
+  see the processes inside a VM natively. Without a fence or
+  [SDK withdrawal](sdk-withdrawal.md), no running guest is stopped.
+  [Withdrawing an idle runner](withdrawal.md) gives the evidence and the
+  alternative.
+- **Units:** one installed service per slot that runs one fresh container,
+  keeps its processes in the unit's control group, reads
+  `<CredentialDir>/<unit>.jit`, and has no persistent volume, host socket or
+  path to the LAN or host. Set `Restart=no`, `SendSIGKILL=no`, `MemoryMax` to
+  exactly the slot's memory and `CPUQuota` within its CPUs, with no `[Install]`
+  section, timer or socket. [Memory limits](#memory-limits) says what else must
+  leave room. Put `CredentialDir` on memory-backed storage.
+- **Lima base:** one stopped instance with
+  `plain: true`, with
+  `networkOpts.hostLoopback`, `hostResolver.enabled`, `ssh.forwardAgent`,
+  `ssh.forwardX11`, `ssh.loadDotSSHPubKeys` and `propagateProxyEnv` all set to
+  `false`. It has no mounts, added networks or disks, block devices,
+  `portForwards` (static ones included) or `copyToHost`. The adapter checks the
+  base and each clone as `limactl list` shows them and starts neither on a
+  missing or different value. Its `zerobill-runner.service` reads
+  `/run/zerobill/jitconfig`, runs that one registration, powers the guest off
+  when it ends and does not start at boot. Without the power-off, a finished VM
+  keeps its slot.
+- **Egress control:** a filter outside every guest that keeps a job off the
+  host and the LAN. The Lima settings above do not filter the guest's outbound
+  traffic, the adapter cannot check for a filter and none ships.
+- **Configuration and records:** local configuration owned by the operator, and
+  `supervisor.Init`, `linuxhost.Init` and `registration.Init` each run once with
+  every slot empty. No command calls them.
+
+### Memory limits
+
+A slot's memory is the profile's `RAMMiB`, which the supervisor guarantees
+to a job. Overhead is charged on top and is not part of it. A Lima clone must
+have exactly that size, read after it is cloned, after it boots and before it
+gets its registration. A unit is refused unless all of this holds, read before
+registration and again before the start:
+
+- its `MemoryMax` is exactly that size, and so is any finite `StartupMemoryMax`;
+- its `MemoryHigh` and `StartupMemoryHigh` are unset or no lower;
+- every slice above it is loaded as installed, and its `MemoryMax`,
+  `MemoryHigh`, `StartupMemoryMax` and `StartupMemoryHigh` are unset or at least
+  the sum of the configured slots below it;
+- for user units, the same holds for the system manager's `user@<uid>.service`
+  and its slices, which the user manager cannot see.
+
+On Casa, a 2432 MiB profile with 128 MiB of overhead fits `SharedMiB: 2560`
+with `MemoryMax=2432M`. A slice of 2560 MiB, or of 5 GiB shared with the
+infrastructure runner, leaves it room.
+
+The adapter walks `Slice=` itself. systemd's
+[`EffectiveMemoryMax`](https://github.com/systemd/systemd/blob/v258/man/systemd.resource-control.xml)
+needs version 256, ignores startup limits and does not say how many slots share
+a slice. These stay with the operator, because the adapter cannot check them:
+
+- A limit is no reservation. The supervisor's admission keeps the memory free.
+- Everything in the unit's control group shares `MemoryMax`, so a runtime helper
+  there leaves the job less than the profile's memory. A container's own limit,
+  such as `--memory`, is not read either.
+- Only configured slots are counted in a slice. Give it room for the caps and
+  overhead of every other unit there, the infrastructure runner included.
+- Limits can change after the last read. Running units are not checked again.
+- An explicit `StartupMemoryMax=infinity` reads like an unset one and lifts the
+  cap while systemd boots or shuts down.
+- Limits set outside systemd, such as around a virtualized host, are not seen.
+- A guest started before a size change keeps its old size. Drain the host before
+  changing a profile's memory.
+- A Lima size is the instance's configuration. The guest kernel uses part of it.
+
+### Registrar limits
+
+`internal/registration` registers one repository-scoped just-in-time runner with
+the labels `self-hosted`, `linux` and the shared label, in runner group 1. It
+keeps the returned runner ID and never the configuration. These limits come from
+GitHub's REST API and apply on real hosts:
+
+- Run, job and runner lists are separate reads, not one snapshot, and no read is
+  atomic with an assignment. `Idle` is safe to act on only after the fence.
+- A listener takes any queued job in its repository whose labels it has. The
+  registrar checks the queue before registering. A job queued afterwards can
+  reach the listener before the next check, and is then only
+  [checked after assignment](#check-after-assignment). Trust covers reviewed
+  workflow files and events, not who can push.
+- GitHub documents the ordinary REST `DELETE` on a runner as a forced removal, so
+  it is not a busy guard, even if a busy runner happens to draw an error. The
+  registrar reads jobs first, which is not atomic with assignment. The adapter
+  removes a running guest's registration this way only after the fence, and
+  never for an owner opted into [SDK withdrawal](sdk-withdrawal.md). See
+  [native lifecycle](native-lifecycle.md#which-removal-can-serve-as-the-fence).
+- A registration whose answer was lost cannot be fetched again. The name stays
+  unproven, and its slot held, until GitHub drops the unused runner (documented
+  as about a day for an ephemeral runner that never connected) or the operator
+  removes it. The registrar deletes nothing it cannot prove by ID.
+- A renamed, transferred or deleted repository, a revoked credential or a lost
+  record also holds the slot until the operator resolves it. The registrar
+  follows no redirect, so a rename cannot move a registration or a removal to
+  another path.
+- A finished job is named only if its run is still unfinished or among the 100
+  newest completed runs. Otherwise the slot is freed without it, and the
+  supervisor's count of unused starts for that attempt stays until `Retry`.
+- Each check reads the repository, four run lists and the jobs of every
+  unfinished run, plus workflow files for trust or the runner list for a runner. Answers must be under 15 seconds old.
+  Unchanged `304` answers to conditional reads do not use the primary rate
+  limit. Secondary limits still apply. A busy repository can make checks stale,
+  which starts and stops nothing.
+- A run list past GitHub's 1,000-result cap, or any count that does not add up,
+  is treated as unknown.
+
+### Check after assignment
+
+GitHub can give a runner another job than the one it was started for. When the
+registrar first sees the job GitHub put on a runner, it applies the queue's
+repository, label and workflow checks to that job. It takes the run from the
+read that found the job and adds only the repository and workflow file reads. A
+reviewed job passes, whichever job demand asked for.
+
+This runs after assignment, so **it prevents no execution**. Nothing cancels the
+job, and `Runner` answers as before, so the host keeps the guest and frees it on
+the same proof as always. What changes is that `Scope` and `Register` refuse the
+repository. The host then starts nothing for it and withdraws its unused
+listeners, and the registrar logs a warning. The repository is held when:
+
+- the job's workflow, event, head repository or labels do not pass,
+- the repository is no longer private, or is the wrong one,
+- the workflow file cannot be read,
+- a job names the runner's ID or name but not both,
+- the runner is busy and GitHub shows no job for it, or
+- the runner left without the registrar removing it and GitHub shows no job it
+  ran, for example because the run was deleted.
+
+The hold is in the registrar record, so it survives a restart and a deleted run.
+It clears by itself in two cases. The job can be checked and passes: an
+unreadable file is read again at the next `Scope`, and a job GitHub named late
+is checked when `Runner` next sees it. Or no job was on record, and `Runner`
+finds the runner still listed under its ID and idle. To accept a workflow revision, add its blob SHA to
+the reviewed list and restart. Nothing else clears a hold, including a
+`pull_request` run, a fork or a job GitHub never shows. After looking at the
+runs, drain the host, delete the supervisor's ledger, the slot record and the
+registrar record, and create all three again with their `Init` functions. An older
+build rejects a record that holds these fields.
+
+A busy flag can arrive before the job record names the runner. The repository is
+then held, and its unused listeners withdrawn, until a later read shows the job.
+
+### Before activation
+
+Run these on each real host with a private test repository. Record each as
+passed, failed or unrun. None has a recorded result. Activation needs separate
+approval.
+
+A [removal drill](native-lifecycle.md#live-drill-results) ran on 2026-12-31 UTC
+with operator approval, on temporary branches in an existing private repository.
+It registered every runner, replacements included, through the repository REST
+`generate-jitconfig` endpoint in runner group 1, then called the scale set SDK's
+`RemoveRunner` against runners in disposable ARM64 Linux containers. No job
+failed in its nine cases, six of them races. It used neither zerobill's fence nor
+its registrar, so it passes none of the gates below, including registration and
+the withdrawal race. It cannot prove removal atomic and did not test production
+wiring, listener exit or VM memory return. The operator approved implementing
+that removal with offline tests behind a disabled opt-in. Activation and
+deployment are not approved.
+
+On 2026-12-31 a local Mac ran one plain 2 GiB ARM64 guest without a runner.
+With Lima 2.3.2 and VZ, `limactl stop` reported a stopped VM about one second
+later. The process holding the guest disk exited and `lsof` found no remaining
+handle. Swapouts held steady. Three `vm_stat` samples, counting free pages plus
+the larger of speculative and file-backed minus active pages plus purgeable
+pages, gave 1,145, 1,205 and 1,131 MiB available before shutdown and 1,761,
+1,680 and 1,696 MiB after. The median rose 551 MiB. Other processes shared the
+host, so this cannot establish the guest's footprint. Do not credit its
+configured size on exit. The [VZ driver](https://github.com/lima-vm/lima/blob/v2.3.2/pkg/driver/vz/vz_driver_darwin.go#L535-L576)
+waits 30 seconds for a graceful stop. A timeout and a Studio job still need
+separate tests.
+
+On the same Mac, a temporary Go test called the Linux adapter against
+`limactl list --format=json`. For a two-CPU, 4 GiB slot it accepted the
+stopped 4 GiB clone and rejected its 2 GiB base. The adapter discarded just
+the clone and verified its absence. Neither instance booted in this check.
+
+- **Registration:** confirm GitHub accepts runner group 1 for each owner,
+  returns the three requested labels on the new runner and matches the shared
+  job to it. Measure check latency and request use.
+- **Commands:** confirm the installed `systemctl` and `limactl` report the
+  properties and JSON fields the adapter reads, and that `limactl shell` passes
+  the registration on standard input.
+- **One job:** one queued job starts from zero, runs once and leaves no runner,
+  instance, container or registration file. A second job finds none of the
+  first one's files.
+- **Withdrawal race:** withdraw while GitHub assigns a job. The fence or the
+  registrar must report the job, its listener must be given back and the job
+  must finish. Also record whether GitHub refuses to remove a busy runner. A
+  refusal does not make the REST `DELETE` a guard.
+- **Unclear outcome:** cut the registrar off from GitHub right after the fence
+  excludes a listener. The guest takes no job, keeps its slot, and resolves once
+  GitHub is readable again.
+- **Memory return:** after shutdown the host's available memory recovers and the
+  probe reports zero for the slot, including on Apple's virtualization service.
+- **Stop behaviour:** record whether `limactl stop` or the unit's stop falls
+  back to a forced kill inside Lima or the container runtime.
+- **Failure:** stop the watchdog, enable autostart, change the repository to
+  public and interrupt a launch and a shutdown. Nothing new starts, no job is
+  stopped and no process or VM is forced to exit.
+- **Isolation:** from inside a job, host files, credentials, management sockets,
+  the LAN and the host are unreachable, by name and by address, over IPv4 and
+  IPv6, including services the host binds to its LAN or wildcard address. Only
+  the egress control can pass this, not the Lima settings, so a Lima slot stays
+  inactive until it does.
+
 ## Apple guest gates
 
 No Apple host driver ships, and no command starts an Apple guest. The tests in

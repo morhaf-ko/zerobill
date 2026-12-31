@@ -1,0 +1,1 @@
+{"name":"zerobill-base","status":"Stopped","cpus":2,"memory":4294967296,"config":{"vmType":"vz","os":"Linux","arch":"aarch64","ssh":{"localPort":0,"loadDotSSHPubKeys":false,"forwardAgent":false,"forwardX11":false,"forwardX11Trusted":false},"networkOpts":{"hostLoopback":false},"hostResolver":{"enabled":false,"ipv6":false},"propagateProxyEnv":false,"plain":true}}
