@@ -180,6 +180,9 @@ SocketUser=root
 SocketGroup=zerobill-host
 SocketMode=0660
 
+[Install]
+WantedBy=sockets.target
+
 # zerobill-control-slot1@.service
 [Unit]
 CollectMode=inactive-or-failed
@@ -191,8 +194,16 @@ ExecStart=/usr/local/bin/zerobill host control serve zerobill-slot1.service /var
 install -d -m 0700 /var/lib/zerobill-control/slot1
 zerobill host control init zerobill-slot1.service /var/lib/zerobill-control/slot1/state.json
 systemctl daemon-reload
-systemctl start zerobill-control-slot1.socket
+systemctl enable --now zerobill-control-slot1.socket
 ```
+
+Enable only the socket at boot. Keep the job unit disabled. Preserve the host
+ledger and control state together across restarts. A fresh ledger starts at
+`zb-1`, which old control state can refuse. For a replacement, drain every
+slot, stop the old host and sockets, wait for all service instances and
+queued requests to finish and verify the units are idle. Retire the old
+writers and keep their state for rollback. Use a new socket path and fresh
+control state with the new ledger so delayed requests cannot reach it.
 
 These parts are native to systemd:
 
