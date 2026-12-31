@@ -72,6 +72,10 @@ func (m *Meter) darwin(ctx context.Context) (reading, error) {
 		return got, err
 	}
 	got.boot = v[0]
+	if m.cfg.Background != nil {
+		// A failed census lists no process, so nothing is verified against it.
+		got.census, _ = vzProcesses(ctx, m.r)
+	}
 	memory, err := strconv.ParseUint(v[1], 10, 64)
 	if err != nil || memory < 1<<20 {
 		return got, errors.New("sysctl hw.memsize is invalid")
@@ -218,6 +222,8 @@ func (m *Meter) disk(ctx context.Context) (float64, error) {
 type instance struct {
 	Name                  string `json:"name"`
 	Status                string `json:"status"`
+	CPUs                  int    `json:"cpus"`
+	Memory                int64  `json:"memory"` // bytes
 	HostAgentPID          int    `json:"hostAgentPID"`
 	DriverPID             int    `json:"driverPID"`
 	AutoStartedIdentifier string `json:"autoStartedIdentifier"`
@@ -259,22 +265,31 @@ func (m *Meter) list(ctx context.Context) (map[string]instance, error) {
 	}
 }
 
-// identify ties every VM on the host to a healthy running slot instance, or
-// none. The base must be stopped, every other instance stopped or such a slot,
-// and a second list must show the same instances as all.
+// identify ties every VM on the host to a healthy running slot instance or the
+// declared background VM, which must be among them, or none. The base must be
+// stopped, every other instance stopped, such a slot or that VM, and a second
+// list must show the same instances as all.
 func (m *Meter) identify(ctx context.Context, all map[string]instance) (map[string]int, error) {
 	base, listed := all[m.cfg.LimaBase]
 	if !listed || !base.stopped() {
 		return nil, errors.New("the base instance is not listed as stopped")
 	}
 	var guests []VZGuest
+	b := m.cfg.Background
+	if b != nil {
+		g, err := b.guest(all[b.Name])
+		if err != nil {
+			return nil, err
+		}
+		guests = append(guests, g)
+	}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		i := all[name]
 		slot := slices.ContainsFunc(m.cfg.Slots, func(s linuxhost.Slot) bool { return s.Instance == name })
 		switch {
 		case i.LimaHome != base.LimaHome:
 			return nil, errors.New("limactl list names more than one Lima home")
-		case i.stopped():
+		case i.stopped() || b != nil && name == b.Name:
 		case !slot || i.Status != "Running" || i.HostAgentPID <= 0 || i.DriverPID <= 0:
 			return nil, fmt.Errorf("instance %q is not a healthy running slot", name)
 		default:
@@ -305,6 +320,10 @@ func (m *Meter) identify(ctx context.Context, all map[string]instance) (map[stri
 // Matching counts cannot tie a process to an instance: an unrelated VM can take
 // the place of a slot's crashed one. An identified slot is reported Unmeasured.
 // Its memory stays unread and identify plays no part in a release.
+//
+// With Config.Background, VMsAccounted needs identify even when nothing runs, and
+// no stopped slot reads zero, whatever the counts: nothing yet ties an exit, or
+// memory returned, to one run of a guest. Its release therefore waits.
 func (m *Meter) instances(ctx context.Context, got *reading) error {
 	all, err := m.list(ctx)
 	if err != nil {
@@ -324,7 +343,7 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 		}
 	}
 	for _, i := range all {
-		got.autostart = got.autostart || i.AutoStartedIdentifier != ""
+		got.autostart = got.autostart || i.AutoStartedIdentifier != "" && !m.cfg.Background.autostarts(i)
 		switch {
 		case i.Status == "Running":
 			running++
@@ -337,8 +356,15 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 	got.vmsAccounted = based && base.stopped() && settled && running == 0 && vms == 0
 	var identified map[string]int
 	var unidentified error
-	if m.cfg.ConservativeAccounting && running > 0 {
+	if m.cfg.ConservativeAccounting && (running > 0 || m.cfg.Background != nil) {
 		identified, unidentified = m.identify(ctx, all)
+		if b := m.cfg.Background; b != nil && unidentified == nil {
+			if pid := identified[b.Name]; slices.Contains(got.census, pid) {
+				got.background = pid
+			} else {
+				identified, unidentified = nil, errors.New("the background VM's process was not running before the readings")
+			}
+		}
 		got.vmsAccounted = unidentified == nil
 	}
 	for _, s := range m.cfg.Slots {
@@ -351,6 +377,11 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 			if _, ok := identified[s.Instance]; ok {
 				got.unmeasured[s.Instance] = true
 			} else if unidentified != nil {
+				got.gaps[s.Instance] += "; " + unidentified.Error()
+			}
+		case m.cfg.Background != nil:
+			got.gaps[s.Instance] = "no slot is released while a background VM is declared"
+			if unidentified != nil {
 				got.gaps[s.Instance] += "; " + unidentified.Error()
 			}
 		case !settled || vms != running:
