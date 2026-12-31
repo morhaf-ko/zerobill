@@ -303,7 +303,7 @@ None of this is activated in production, and none of it changes periodic routing
 | --- | --- | --- |
 | Controller | `zerobill controller` is opt-in: it needs its own config with `enabled: true`. It only reads GitHub. | [Controller](controller.md) |
 | Local drain | `zerobill drain` signs a launcher's or operator's request for `studio` or `casa`. No command serves the socket, so it fails on a real machine. | [Local drain](local-drain.md) |
-| Linux host | No command runs a host supervisor and no guest driver ships, so no guest starts. | [Before a live canary](controller.md#before-a-live-canary) |
+| Linux host | No command runs the supervisor or opens the Linux guest driver and registrar, so no guest starts. | [Before a live canary](controller.md#before-a-live-canary) |
 | Apple host | No driver ships. | [Apple guest gates](testing.md#apple-guest-gates) |
 
 Tests use fakes and local fixtures. This repository records no passed live check
