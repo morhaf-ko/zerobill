@@ -170,6 +170,8 @@ type repoQueue struct {
 
 // liveQueue reads a repository's unfinished runs and their jobs. Anything that
 // could hide a job or its labels leaves a gap, which nothing read later clears.
+// Jobs are read only after every run list: a run can have none when it is first
+// listed and get them as it moves to a later status.
 func (c *Collector) liveQueue(repo string) (repoQueue, error) {
 	var q repoQueue
 	gap := func(format string, args ...any) {
@@ -177,7 +179,8 @@ func (c *Collector) liveQueue(repo string) (repoQueue, error) {
 			q.gap = fmt.Sprintf(format, args...)
 		}
 	}
-	attempts := map[int64]int{}
+	var found []workflowRun
+	first := map[int64]workflowRun{}
 	for _, status := range liveStatuses {
 		var runs []workflowRun
 		listed := map[int64]bool{}
@@ -198,56 +201,62 @@ func (c *Collector) liveQueue(repo string) (repoQueue, error) {
 			gap("the %s run list is truncated or uncounted", status)
 		}
 		for _, run := range runs {
-			if attempt, ok := attempts[run.ID]; ok {
-				if attempt != run.RunAttempt {
-					gap("run %d changed attempt during the read", run.ID)
-				}
-				continue
+			seen, ok := first[run.ID]
+			switch {
+			case !ok:
+				first[run.ID] = run
+				found = append(found, run)
+			case seen.RunAttempt != run.RunAttempt:
+				gap("run %d changed attempt during the read", run.ID)
+			case seen.Event != run.Event || seen.Path != run.Path || seen.HeadSHA != run.HeadSHA ||
+				seen.HeadRepository != run.HeadRepository || len(seen.Referenced) != len(run.Referenced):
+				gap("run %d changed its commit or workflow during the read", run.ID)
 			}
-			attempts[run.ID] = run.RunAttempt
-			if run.Status == "completed" {
-				continue
-			}
-			if run.ID <= 0 || run.RunAttempt <= 0 {
-				gap("a run has no ID or attempt")
-				continue
-			}
-			var jobs []job
-			seen := map[int64]bool{}
-			complete, err := c.counted(fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100", repo, run.ID), func(p countedPage) (n int) {
-				for _, j := range p.Jobs {
-					if !seen[j.ID] {
-						seen[j.ID] = true
-						jobs = append(jobs, j)
-						n++
-					}
-				}
-				return n
-			})
-			if github.IsNotFound(err) {
-				gap("GitHub cannot list run %d's jobs", run.ID)
-				continue
-			}
-			if err != nil {
-				return q, err
-			}
-			if !complete {
-				gap("run %d's job list is truncated or uncounted", run.ID)
-			}
-			for _, j := range jobs {
-				switch {
-				case j.ID <= 0:
-					gap("run %d has a job without an ID", run.ID)
-				case j.RunAttempt != run.RunAttempt:
-					gap("run %d job %d is from another attempt or has none", run.ID, j.ID)
-				case !slices.Contains(jobStatuses, j.Status):
-					gap("run %d job %d has no known status", run.ID, j.ID)
-				case j.Status != "completed" && len(j.Labels) == 0:
-					gap("run %d job %d has no labels", run.ID, j.ID)
-				}
-			}
-			q.runs = append(q.runs, liveRun{run, jobs})
 		}
+	}
+	for _, run := range found {
+		if run.Status == "completed" {
+			continue
+		}
+		if run.ID <= 0 || run.RunAttempt <= 0 {
+			gap("a run has no ID or attempt")
+			continue
+		}
+		var jobs []job
+		seen := map[int64]bool{}
+		complete, err := c.counted(fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?filter=latest&per_page=100", repo, run.ID), func(p countedPage) (n int) {
+			for _, j := range p.Jobs {
+				if !seen[j.ID] {
+					seen[j.ID] = true
+					jobs = append(jobs, j)
+					n++
+				}
+			}
+			return n
+		})
+		if github.IsNotFound(err) {
+			gap("GitHub cannot list run %d's jobs", run.ID)
+			continue
+		}
+		if err != nil {
+			return q, err
+		}
+		if !complete {
+			gap("run %d's job list is truncated or uncounted", run.ID)
+		}
+		for _, j := range jobs {
+			switch {
+			case j.ID <= 0:
+				gap("run %d has a job without an ID", run.ID)
+			case j.RunAttempt != run.RunAttempt:
+				gap("run %d job %d is from another attempt or has none", run.ID, j.ID)
+			case !slices.Contains(jobStatuses, j.Status):
+				gap("run %d job %d has no known status", run.ID, j.ID)
+			case j.Status != "completed" && len(j.Labels) == 0:
+				gap("run %d job %d has no labels", run.ID, j.ID)
+			}
+		}
+		q.runs = append(q.runs, liveRun{run, jobs})
 	}
 	return q, nil
 }

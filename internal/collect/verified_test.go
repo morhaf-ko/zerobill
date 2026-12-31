@@ -448,6 +448,79 @@ func TestAMissingWorkflowNeverMatchesAnEmptyReviewedSHA(t *testing.T) {
 	}
 }
 
+// A requested run can have no jobs when it is first listed and get them as it
+// becomes queued, so no job list is read before every run list.
+func TestARunQueuedDuringTheListsIsCheckedWithItsJobs(t *testing.T) {
+	const runs = "/repos/acme/app/actions/runs"
+	e, f := infraQueue(t)
+	e.blobs["def"] = "edited"
+	run := func(status string) m {
+		return m{"id": 6, "run_attempt": 1, "status": status, "event": "push", "path": ciPath, "head_sha": "def",
+			"head_repository": m{"id": 10}}
+	}
+	queued := false
+	f.routes[runs] = func(w http.ResponseWriter, r *http.Request) {
+		page := verifiedListing[m]("workflow_runs")
+		switch r.URL.Query().Get("status") {
+		case "requested":
+			page = verifiedListing("workflow_runs", run("requested"))
+		case "queued":
+			queued = true
+			page = verifiedListing("workflow_runs", run("queued"), e.run)
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	}
+	f.routes[runs+"/6/jobs"] = func(w http.ResponseWriter, _ *http.Request) {
+		jobs := []m{}
+		if queued {
+			for id, label := range []string{"shared", "casa"} {
+				jobs = append(jobs, m{"id": 30 + id, "run_attempt": 1, "status": "queued", "labels": []string{label}, "created_at": ts(0)})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(verifiedListing("jobs", jobs...))
+	}
+	q, err := f.collector("acme").VerifiedQueue(infraScope())
+	if err != nil || len(q.Jobs) != 0 || !strings.Contains(q.Withheld[10], "reviewed revisions") || q.Infrastructure != 4 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if f.hits[runs] != len(liveStatuses) || f.hits[runs+"/6/jobs"] != 1 || f.hits[runs+"/7/jobs"] != 1 {
+		t.Fatal("extra requests", f.hits)
+	}
+}
+
+// Only the status of a run can differ between two lists of one attempt.
+func TestARunListedTwiceMustAgree(t *testing.T) {
+	const runs = "/repos/acme/app/actions/runs"
+	for field, value := range map[string]any{
+		"event":                "workflow_dispatch",
+		"path":                 ".github/workflows/other.yml",
+		"head_sha":             "def",
+		"head_repository":      m{"id": 11},
+		"referenced_workflows": []m{{"sha": "x"}},
+	} {
+		e, f := infraQueue(t)
+		changed := m{}
+		for k, v := range e.run {
+			changed[k] = v
+		}
+		changed["status"], changed[field] = "in_progress", value
+		f.routes[runs] = func(w http.ResponseWriter, r *http.Request) {
+			page := verifiedListing[m]("workflow_runs")
+			switch r.URL.Query().Get("status") {
+			case "queued":
+				page = verifiedListing("workflow_runs", e.run)
+			case "in_progress":
+				page = verifiedListing("workflow_runs", changed)
+			}
+			_ = json.NewEncoder(w).Encode(page)
+		}
+		q, err := f.collector("acme").VerifiedQueue(infraScope())
+		if err != nil || len(q.Jobs) != 0 || !strings.Contains(q.Withheld[10], "changed its commit or workflow") || q.Infrastructure != -1 {
+			t.Errorf("%s: %+v %v", field, q, err)
+		}
+	}
+}
+
 // The run list can answer 304 while the jobs under it change.
 func TestUnchangedRunListsStillShowAGapAndItsRecovery(t *testing.T) {
 	const runs = "/repos/acme/app/actions/runs"
