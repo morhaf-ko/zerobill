@@ -461,7 +461,9 @@ func TestServeWithoutStartGuestsTouchesNothing(t *testing.T) {
 	}
 	before, _ := os.ReadDir(d.state)
 	var out lines
-	if err := c.Serve(context.Background(), &out, d.platform); !errors.Is(err, ErrUnavailable) || out.String() != "" {
+	bounded, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Serve(bounded, &out, d.platform); !errors.Is(err, ErrUnavailable) || out.String() != "" {
 		t.Fatalf("error %v, output %q", err, out.String())
 	}
 	after, _ := os.ReadDir(d.state)

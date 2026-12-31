@@ -150,9 +150,8 @@ func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) {
 
 	g.set(func(g *gitHub) { g.job = "queued" })
 	d.wait("a listener", func() bool { return d.m.is(func() bool { return d.m.active }) && g.count("register") == 1 })
-	if !strings.Contains(offers.String(), `"offers":{"`+job+`":"casa"}`) {
-		t.Fatalf("offers: %s", offers)
-	}
+	// The controller reports an offer after sending it, so the listener can be first.
+	d.wait("the offer to Casa", func() bool { return strings.Contains(offers.String(), `"offers":{"`+job+`":"casa"}`) })
 	// GitHub gives the listener the job. The host must learn it from GitHub.
 	g.set(func(g *gitHub) { g.job, g.worker = "in_progress", g.runner })
 	d.wait("the job on Casa", func() bool {
