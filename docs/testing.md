@@ -553,8 +553,9 @@ than 6400 MiB available: 4096 MiB for the guest, 256 MiB assumed overhead and a
 go test -tags tarttrial -count=1 -run '^TestTartPreflight$' -v ./internal/linuxhost
 ```
 
-The trial runs the same check before it starts, before each clone and before it
-resumes from the first job's drain.
+The trial runs the same check before it starts, before each clone, again after
+the clone right before `tart run`, and before it resumes from the first job's
+drain. A denial after the clone leaves it stopped in the home.
 
 #### Trial
 
@@ -592,8 +593,9 @@ TART_HOME=/absolute/path/to/trial-home ZEROBILL_TART_TRIAL=dummy \
 For each of two jobs on the same slot, the trial:
 
 1. accepts a signed lease, and the supervisor clones and boots the guest
-2. sends the dummy input once the guest listens, which stands in for GitHub's
-   assignment
+2. once the guest listens, checks again that the home holds only `proof` and
+   the running clone, and that its state, disk and VM process match, then sends
+   the dummy input, which stands in for GitHub's assignment
 3. drains while the job runs, and offers the next job, which must not start
 4. waits for the release receipt, which must not come while the clone exists
 5. resumes, after the preflight, and runs the next job

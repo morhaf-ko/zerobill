@@ -266,8 +266,18 @@ func (h *trialSlot) probe(ctx context.Context) {
 	h.vm.ready = true
 }
 
-// assign stands in for GitHub giving the listening guest its job.
+// assign stands in for GitHub giving the listening guest its job. Readiness may
+// be old by now, so the home and the running clone are verified again first.
 func (h *trialSlot) assign(ctx context.Context) error {
+	if h.vm.reaped() {
+		return fmt.Errorf("clone %s has stopped", h.vm.name)
+	}
+	if err := errors.Join(h.check(ctx, h.vm.name, true), h.original(), h.identify(ctx, true)); err != nil {
+		return err
+	}
+	if !h.inventory() {
+		return errors.New("the Tart home holds more than the base and the clone")
+	}
 	_, err := linuxhost.Exec(ctx, []byte("dummy"), h.tart, "exec", "-i", h.vm.name, "/usr/local/libexec/zerobill-handoff")
 	h.vm.assigned = err == nil
 	return err
@@ -281,7 +291,7 @@ func (h *trialSlot) Verify(_ context.Context, owner, repo int64) error {
 	return nil
 }
 
-// Start clones the base and boots it, after a fresh preflight.
+// Start clones the base and boots it, with a fresh preflight before each.
 func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
 	if h.vm != nil {
 		return errors.New("the slot is taken")
@@ -309,6 +319,10 @@ func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
 		"--net-softnet-block=@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0",
 		"--net-softnet-allow=out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53")
 	cmd.Stderr = os.Stderr
+	// The host may have changed while cloning. A denial keeps the stopped clone.
+	if _, err := preflight(ctx); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
