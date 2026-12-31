@@ -1,0 +1,223 @@
+# Local AI drain
+
+A local AI or render launcher uses `zerobill drain` to close CI admission on the
+Studio before it loads a model, and to wait until no CI guest is left. An
+operator drains `casa` or `studio` with the same commands. The other end is a
+host supervisor that serves a Unix socket through `internal/localdrain`.
+
+**Nothing listens on a real machine yet.** No command runs a host supervisor or
+serves the socket, so every `drain` command fails. A launcher that follows this
+page then starts no work, so do not put it in front of real work before
+[activation](#before-activation).
+
+## Commands
+
+```sh
+zerobill drain acquire studio|casa SOCKET KEY HOLDER [TIMEOUT]
+zerobill drain resume studio|casa SOCKET KEY HOLDER
+```
+
+| Command | Effect |
+| --- | --- |
+| `acquire` | Closes admission for `HOLDER` and waits until no CI guest is left. Exit status 0 is the receipt, printed as `HOLDER: released`. On any other status, do not load the model. `TIMEOUT` is a duration such as `2h`; without it the command waits until `SIGINT` or `SIGTERM`. |
+| `resume` | Ends the drain for `HOLDER`, waiting at most one minute. Admission reopens when no holder is left. A failure leaves the resume unconfirmed: the host may have applied it and the answer was lost. Run it again, which is safe for a holder that only this invocation used. |
+
+The first argument names the host, `studio` or `casa`. It has no default and is
+not inferred from the machine or the socket. The command signs it into the
+request, and a supervisor refuses a request signed for another host. `SOCKET` is
+the path of that host's drain socket, and `KEY` the absolute path of the private
+key that matches the launcher public key in its supervisor config. Neither
+command takes or prints a key, and neither runs another program.
+
+Only `resume` gives the host back. An `acquire` that fails, times out or is
+interrupted can leave the drain in place.
+
+## Launcher script
+
+For AI and render work on the Studio, save this as `with-studio`, set
+`DRAIN_SOCKET` and `DRAIN_KEY`, and run each job as
+`with-studio COMMAND [ARG...]`:
+
+```bash
+#!/bin/bash
+# with-studio COMMAND [ARG...]: run one local AI or render job with CI drained.
+socket=${DRAIN_SOCKET:?} key=${DRAIN_KEY:?}
+holder="local-$(date +%s)-$$" # new for every invocation
+
+resume() {
+	zerobill drain resume studio "$socket" "$key" "$holder" >&2 ||
+		echo "Resume unconfirmed. Once this job holds no memory, run resume again for holder $holder" >&2
+}
+trap resume EXIT # set before acquire, which can fail after closing admission
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "drain holder: $holder" >&2
+zerobill drain acquire studio "$socket" "$key" "$holder" 2h >&2 || exit
+"$@"
+```
+
+- **Keep a holder for each invocation.** Resuming a name ends it for everyone who
+  used that name.
+- **Keep all the signal traps.** With only the `EXIT` trap, the bash 3.2 that
+  macOS ships resumes CI on `SIGTERM` or `SIGHUP` while the job still runs. With
+  them, bash waits for the running command first. A signal sent only to the
+  script therefore acts after `acquire` or the job returns. To stop sooner, signal
+  the process group, as Ctrl-C in a terminal does.
+- **Keep the holder line in your logs.** `SIGKILL` or a crash of the script skips
+  `resume`. CI then stays drained until you run `resume` with that holder, or the
+  host reboots. The `Holders` list in the supervisor's ledger file names the
+  drains that are left.
+
+The script resumes as soon as `COMMAND` exits, whatever its status. `COMMAND`
+must therefore hold the memory itself and stay in the foreground until the memory
+is free:
+
+- **Renders:** run the renderer's command line. `open -a` returns at once, so CI
+  would resume during the render.
+- **Local AI:** a client of a model server can exit while the server keeps the
+  model loaded. Run the process that holds the model as `COMMAND`. If your
+  runtime cannot do that, unload the model before `COMMAND` exits, and do not use
+  this script where an unload can fail.
+- **Background work:** do not let `COMMAND` leave a child behind.
+
+## What a receipt means
+
+`acquire` succeeds when all of these hold:
+
+- the ledger on disk records the holder,
+- the supervisor has read a third distinct sample since the latest drain, or
+  since it restarted, and
+- a complete inventory, sampled after the latest drain and less than 15 seconds
+  old, lists no guest and the ledger commits none.
+
+It does not say how much memory is free. Check that the model fits.
+
+An empty host therefore gives the receipt only after it has sampled again. A host
+may answer a read with a sample it finished before the drain, and after the clock
+is set back that sample can be stamped later than the drain. Timestamps therefore
+cannot order the two, but counting can: the first sample read may have been
+finished before the drain and the second begun before it. This needs a host driver that takes one sample at a
+time and answers with the latest one it finished. No driver ships.
+
+Counting shows that a sample is newer than the drain, not how old it is. Ages
+still come from timestamps, so a clock set back between a sample and the
+supervisor reading it makes that sample look younger than it is. Releasing a
+guest's charge also still compares timestamps.
+
+The supervisor answers these requests while it waits on the host. A drain that
+arrives then stops every start the ledger does not yet record. A start already
+recorded goes ahead with its full charge, and the guest is withdrawn on a later
+check, unless a job got to it first. `acquire` waits for both.
+
+## What a drain costs a queued job
+
+The supervisor starts at most three guests for one job attempt, then blocks it
+until GitHub reruns the job or the operator calls `Retry`. A drain gives the
+start back, so repeated drains do not block a job, in two cases:
+
+- the guest was already listening, or
+- the guest was still booting, its `Start` had returned without error, and the
+  Tick that withdraws it read a fresh sample that lists it, not exited, less than
+  5 minutes after it was started.
+
+The start still counts when `Start` failed or its return was never recorded, when
+the guest exited, vanished or passed the boot limit, and when that Tick had no
+valid sample. It also counts when something other than a drain withdraws a
+booting guest, such as pressure, a lower lease limit, a withheld repository or a
+supervisor restart with no drain held. A guest that would have failed later is
+indistinguishable from a healthy one, so a drain that arrives first gives its
+start back. The supervisor never cancels or reruns a GitHub job.
+
+## What happens when something goes wrong
+
+| Situation | Result |
+| --- | --- |
+| A job is running | `acquire` waits. The job finishes and is never stopped or cancelled. |
+| `acquire` times out or gets `SIGINT` or `SIGTERM` | Exit status 1. The drain stays until `resume`, and jobs keep running. |
+| The sample is stale or invalid, the inventory is incomplete, a guest is unknown or still listed, or autostart is on | No receipt. `acquire` keeps waiting. |
+| The ledger cannot be written | Error or no receipt. The running supervisor still keeps admission closed. |
+| The supervisor is down or restarts | Error. A recorded drain survives the restart, so run `acquire` again or `resume`. |
+| The host reboots | The supervisor drops all drains, and a waiting `acquire` fails. |
+| Two launchers send at once | The command resends the request that lost the sequence number. |
+| `resume` names a holder that holds nothing | It succeeds. A mistyped holder leaves the real drain in place. |
+
+The supervisor takes at most 16 holders with names of up to 64 bytes. Each
+request is signed for one host, one boot session and one sequence number, and
+lives at most 35 seconds. The ledger keeps the sequence, so a restart does not
+accept an old request.
+
+## Use it from Go
+
+`zerobill drain` calls `internal/localdrain`. A launcher inside this module can
+call it directly:
+
+```go
+client := &localdrain.Client{Socket: socket, Host: "studio", Key: launcherKey}
+defer func() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := client.Resume(ctx, holder); err != nil {
+		log.Printf("resume unconfirmed: %v", err)
+	}
+}()
+wait, cancel := context.WithTimeout(ctx, 2*time.Hour)
+defer cancel()
+if err := client.Drain(wait, holder); err != nil {
+	return err // do not load the model
+}
+// load, use and unload the model before returning
+```
+
+A signal that ends the process skips the deferred `Resume`, so handle it with
+`signal.NotifyContext` and let the function return.
+
+## Permissions and keys
+
+- The supervisor listens on a Unix socket only, with no TCP port.
+- Create the socket's directory with mode `0700`, owned by the user who runs the
+  supervisor, before `Listen`. Both ends refuse any other directory. The socket
+  gets mode `0600`. macOS limits the socket path to about 100 bytes.
+- Run the launcher as the same user.
+- The launcher holds its own Ed25519 private key, in a PKCS#8 PEM file. The
+  supervisor configuration holds only the public key, and an owner's controller
+  key cannot drain. To make the pair, use OpenSSL 3 or later: the LibreSSL 3.3.6
+  that macOS ships has no Ed25519.
+
+  ```sh
+  umask 077
+  openssl genpkey -algorithm ed25519 -out launcher.key
+  openssl pkey -in launcher.key -pubout -out launcher.pub
+  ```
+
+- Keep the key file at mode `0600`, outside the repository and outside every
+  directory a guest can mount. Any process of that user can read it, so the
+  signature does not separate that user's processes from each other.
+- A request or reply is at most 4 KiB, and each request times out after 5
+  seconds. The number of connections is not capped.
+
+## Before activation
+
+The tests run the `drain` commands and the launcher script above against a real
+supervisor, ledger and socket over an in-memory host. They do not start a guest or
+load a model. Activation needs separate approval and these steps.
+
+Still to do:
+
+- Add a command that runs a host supervisor with a guest driver and serves the
+  drain socket, which needs a reviewed code change.
+- Create the launcher key, and put its public half in that supervisor's config.
+
+Checks on the real host, each recorded as passed, failed or unrun:
+
+- The socket and key permissions hold under the user the service runs as.
+- A job inside a guest cannot reach the socket or the key.
+- A drain during a real job waits for it, and the job finishes.
+- Host memory has returned when the receipt arrives. Measure it before and after.
+- A drain survives a supervisor restart, and a reboot drops it.
+- After sleep and wake, no receipt comes from a sample taken before sleep.
+- After the clock is set back, no receipt comes from a sample taken before the
+  drain.
+- The launcher script runs a real AI job and a real render, and resumes only after
+  each has freed its memory, also when interrupted.

@@ -20,9 +20,9 @@
 // requirement, so a host that shrank after its status was read refuses it.
 //
 // A Link must authenticate each host and fetch its status afresh; package
-// control does so over mutual TLS. No command uses either package yet. Demand
-// must already be verified against GitHub, including the infrastructure jobs
-// that hold Casa slots outside this package.
+// control does so over mutual TLS. Package controller, run only by the opt-in
+// controller command, uses both. Demand must already be verified against GitHub,
+// including the infrastructure jobs that hold Casa slots outside this package.
 package dispatch
 
 import (
@@ -596,8 +596,8 @@ func (d *Dispatcher) unproven(r *Report) (unproven bool) {
 // now, within half the ceiling. The other half is then taken to belong to the
 // infrastructure runner outside the supervisor, so the first infrastructure job
 // costs the managed slot nothing. The status cannot show that this runner
-// exists, is capped or takes only infrastructure jobs; providing it is
-// the operator's job.
+// exists, is capped or takes only infrastructure jobs; docs/controller.md makes
+// that the operator's to provide.
 func besideInfrastructure(st supervisor.Status) bool {
 	return st.ConfiguredSlots == 1 && st.Slots == 1 && st.SharedMiB > 0 && st.SharedMiB <= casaMiB/casaSlots
 }
