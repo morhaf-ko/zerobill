@@ -538,13 +538,30 @@ separate approval after all of them pass.
 
 ### Studio Linux handoff trial
 
-This operator-only test exercises two fresh Linux clones without connecting
-to GitHub Actions. It leaves the Studio driver disabled. It cannot prove job
-assignment, safe withdrawal, AI priority or the release of a memory charge.
+This operator-only test runs a real supervisor with one Linux slot, held by a
+fresh Tart clone, without connecting to GitHub Actions. It is built only with
+the `tarttrial` tag and leaves the Studio driver disabled.
 
-Use a dedicated temporary Tart home containing only a stopped local Debian 13
-arm64 base named `proof` with two CPUs and 4096 MiB RAM. Prepare it with the
-Studio guest recipe and a fake runner. The unprivileged guest agent runs as
+#### Preflight
+
+The preflight starts nothing and needs no Tart. It reads `sysctl` and
+`vm_stat`, and fails on any error, on memory pressure above normal or with less
+than 6400 MiB available: 4096 MiB for the guest, 256 MiB assumed overhead and a
+2048 MiB assumed margin.
+
+```sh
+go test -tags tarttrial -count=1 -run '^TestTartPreflight$' -v ./internal/linuxhost
+```
+
+The trial runs the same check before it starts, before each clone, again after
+the clone right before `tart run`, and before it resumes from the first job's
+drain. A denial after the clone leaves it stopped in the home.
+
+#### Trial
+
+Use a dedicated temporary Tart home whose `vms` directory contains only a
+stopped local Debian 13 arm64 base named `proof` with two CPUs and 4096 MiB
+RAM. Prepare it with the Studio guest recipe and a fake runner. The unprivileged guest agent runs as
 `admin`. The helper at `/usr/local/libexec/zerobill-handoff` accepts
 `dummy` on standard input. The fake runner checks its input and that it cannot
 read the original, writes exactly `passed` and a newline as `runner` to
@@ -573,6 +590,27 @@ TART_HOME=/absolute/path/to/trial-home ZEROBILL_TART_TRIAL=dummy \
   go test -tags tarttrial -count=1 -run '^TestTartHandoff$' -v ./internal/linuxhost
 ```
 
+For each of two jobs on the same slot, the trial:
+
+1. accepts a signed lease, and the supervisor clones and boots the guest
+2. once the guest listens, checks again that the home holds only `proof` and
+   the running clone, and that its state, disk and VM process match, then sends
+   the dummy input, which stands in for GitHub's assignment
+3. drains while the job runs, and offers the next job, which must not start
+4. waits for the release receipt, which must not come while the clone exists
+5. resumes, after the preflight, and runs the next job
+
+It ends drained, with no guest in the ledger and only `proof` in the home.
+
+Demand, the repository and the assignment are synthetic. So are the CPU count,
+the service latency and the watchdog heartbeat, and no autostart or disk
+throughput is read. Memory, swap, pressure and the boot session are read for
+every sample. The clone's memory is never read or added back. A receipt here
+says that the supervisor's inventory shows no guest, not that the Mac's memory
+returned. The trial does not test registration, withdrawal of a listener or an
+AI workload. Swap that grows between two samples closes admission for longer than
+the trial waits, so it fails.
+
 The test [identifies the VM processes](studio-vm-identity.md) before each clone,
 while the clone runs and before deleting it. The named Lima guests must keep the
 same PIDs and the running clone's disk must be open in exactly one more VM
@@ -584,7 +622,8 @@ clone running without it, and one after shutdown leaves it stopped.
 
 The test checks the result before shutdown because both success and failure
 power off the guest. It deletes each successful clone after Tart reports it
-stopped. On failure, inspect the logged clone and its processes before
-cleanup. Never send a second input to that clone. Remove temporary privileges
+stopped. It never forces a guest off, and its ledger is removed when it exits. A
+clone left in the home stops the next run. On failure, inspect the clone and
+its processes before cleanup. Never send a second input to that clone. Remove temporary privileges
 and restore the recorded DHCP settings even on failure. Keep the existing
 runner pool in service until the separate admission and isolation checks pass.

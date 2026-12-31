@@ -76,29 +76,13 @@ func (m *Meter) darwin(ctx context.Context) (reading, error) {
 		// A failed census lists no process, so nothing is verified against it.
 		got.census, _ = vzProcesses(ctx, m.r)
 	}
-	memory, err := strconv.ParseUint(v[1], 10, 64)
-	if err != nil || memory < 1<<20 {
-		return got, errors.New("sysctl hw.memsize is invalid")
-	}
-	got.totalMiB = int(memory >> 20)
-	if got.cores, err = strconv.Atoi(v[2]); err != nil || got.cores <= 0 {
-		return got, errors.New("sysctl hw.logicalcpu is invalid")
-	}
-	level, ok := memoryLevels[v[3]]
-	if !ok {
-		return got, fmt.Errorf("unknown memory pressure level %q", v[3])
-	}
-	swap := swapUsed.FindStringSubmatch(v[4])
-	if swap == nil {
-		return got, fmt.Errorf("unreadable vm.swapusage %q", v[4])
-	}
-	used, err := strconv.ParseFloat(swap[1], 64)
+	memory, level, swap, err := memoryState(v[1], v[3], v[4])
 	if err != nil {
 		return got, err
 	}
-	got.swapMiB = int(used)
-	if used > float64(got.swapMiB) {
-		got.swapMiB++
+	got.totalMiB, got.swapMiB = int(memory>>20), swap
+	if got.cores, err = strconv.Atoi(v[2]); err != nil || got.cores <= 0 {
+		return got, errors.New("sysctl hw.logicalcpu is invalid")
 	}
 	if got.availableMiB, err = m.available(ctx, memory); err != nil {
 		return got, err
@@ -112,6 +96,59 @@ func (m *Meter) darwin(ctx context.Context) (reading, error) {
 	}
 	got.pressure = max(level, m.cfg.DiskMBps.level(disk))
 	return got, m.instances(ctx, &got)
+}
+
+// memoryState reads hw.memsize as bytes, the kernel's memory pressure level and
+// vm.swapusage as used MiB, rounded up.
+func memoryState(memsize, pressure, swapusage string) (memory uint64, level, swapMiB int, err error) {
+	memory, err = strconv.ParseUint(memsize, 10, 64)
+	if err != nil || memory < 1<<20 {
+		return 0, 0, 0, errors.New("sysctl hw.memsize is invalid")
+	}
+	level, ok := memoryLevels[pressure]
+	if !ok {
+		return 0, 0, 0, fmt.Errorf("unknown memory pressure level %q", pressure)
+	}
+	swap := swapUsed.FindStringSubmatch(swapusage)
+	if swap == nil {
+		return 0, 0, 0, fmt.Errorf("unreadable vm.swapusage %q", swapusage)
+	}
+	used, err := strconv.ParseFloat(swap[1], 64)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	swapMiB = int(used)
+	if used > float64(swapMiB) {
+		swapMiB++
+	}
+	return memory, level, swapMiB, nil
+}
+
+// Memory is one reading of a Mac's memory, without history.
+type Memory struct {
+	Boot string
+	// AvailableMiB and SwapMiB are as in linuxhost.Sample. Pressure is the
+	// kernel's level alone: no disk throughput is read.
+	AvailableMiB, SwapMiB, Pressure int
+}
+
+// ReadMemory takes one reading with sysctl and vm_stat through r.Run. It changes
+// nothing, and the caller's context bounds the commands.
+func ReadMemory(ctx context.Context, r Readers) (Memory, error) {
+	m := &Meter{r: r}
+	v, err := sysctls(ctx, r, bootSession, "hw.memsize", "kern.memorystatus_vm_pressure_level", "vm.swapusage")
+	if err != nil {
+		return Memory{}, fmt.Errorf("hostmeter: %w", err)
+	}
+	memory, level, swap, err := memoryState(v[1], v[2], v[3])
+	if err != nil {
+		return Memory{}, fmt.Errorf("hostmeter: %w", err)
+	}
+	available, err := m.available(ctx, memory)
+	if err != nil {
+		return Memory{}, fmt.Errorf("hostmeter: %w", err)
+	}
+	return Memory{Boot: v[0], AvailableMiB: available, SwapMiB: swap, Pressure: level}, nil
 }
 
 // available is a lower bound on the memory a new use could take, from a host
