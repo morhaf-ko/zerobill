@@ -14,6 +14,11 @@
 // guest whose memory cannot be read: nothing is added back to the available
 // memory and its charge stays whole. It releases nothing.
 //
+// Any fresh sample may show a guest. A guest's absence releases nothing, and an
+// empty host gives no drain receipt, unless the sample was taken after the last
+// start, shutdown and drain. With ConservativeAccounting the sample must also
+// account for every VM.
+//
 // Each job attempt gets three guests. One counts from before the host is asked to
 // start it, so neither new leases nor restarts reset the count. It is given back
 // when a job takes the guest, when the host's own policy withdraws a guest it has
@@ -109,12 +114,15 @@ type Config struct {
 	// guest the host reports as Unmeasured runs. It also holds starts unless the
 	// host accounts for every VM and no commitment is on its way out. Off by
 	// default. It takes Observation.AvailableMiB to be a lower bound that
-	// already excludes whatever such a guest holds.
+	// already excludes whatever such a guest holds. While a VM is unaccounted it
+	// releases no charge and gives no drain receipt either.
 	ConservativeAccounting bool
 }
 
 // Observation is one sample of the host.
 type Observation struct {
+	// At is when sampling began, on the clock Tick's time is read from. It may be
+	// before the Tick.
 	At           time.Time
 	Boot         string
 	AvailableMiB int // free for new use, before the OS margin
@@ -221,7 +229,6 @@ type Supervisor struct {
 
 	boot, closed                  string // closed is why the last Tick shut admission
 	prevAt, healthySince, emptyAt time.Time
-	drainedAt                     time.Time // latest drain taken by this process
 	prevSwap                      int
 
 	// clock only measures how long something has taken. strays and inventoried
@@ -314,9 +321,10 @@ func (s *Supervisor) dropped(now time.Time, owner int64, key string) bool {
 }
 
 // withdraw takes an unused listener back for the host's own reasons. One that
-// was listening had started properly, so it does not count against its job.
-func (s *Supervisor) withdraw(g *Guest) {
-	if g.Phase == idle {
+// was listening had started properly, so it does not count against its job. Nor
+// does one a drain takes while this Tick's sample shows it booting.
+func (s *Supervisor) withdraw(g *Guest, booting bool) {
+	if g.Phase == idle || booting && len(s.state.Holders) > 0 {
 		s.refund(g)
 	}
 	g.Phase = draining
@@ -348,7 +356,8 @@ func (s *Supervisor) Close() error {
 
 // Tick reconciles the ledger with one observation, withdraws what may no longer
 // listen and starts at most one guest. The error reports a failed ledger write,
-// after which nothing new is started.
+// after which nothing new is started. now is the current time, read right before
+// the call: an older one has samples taken during the call refused.
 //
 // Drains, leases and status reads are served while a host call runs, and each
 // decision after it reads them again.
@@ -364,6 +373,12 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	// current is the caller's time moved on by however long this Tick has run.
 	current := func() time.Time { return now.Add(s.since(began)) }
 	s.unsaved = nil
+	if s.state.Calling {
+		// The process ended during a start or shutdown, so when that call ended is
+		// unknown.
+		s.state.Calling = false
+		s.mark(now)
+	}
 	var r Report
 	var o Observation
 	var err error
@@ -371,7 +386,11 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	// Evidence is judged as it arrives: the sample and the watchdog's beat may
 	// have aged out while the host was being read.
 	arrived := current()
-	valid := err == nil && usable(now, arrived, o)
+	valid := err == nil && usable(arrived, o)
+	// Only a sample taken after the last start, shutdown and drain proves that
+	// something is gone.
+	recent := o.At.After(s.state.Cutoff)
+	proven := recent && (!s.cfg.ConservativeAccounting || o.VMsAccounted)
 	// An inventory that lists a name twice contradicts itself, so it is not one
 	// to admit, release or give a receipt on.
 	o.Complete = o.Complete && distinct(o.Guests)
@@ -379,11 +398,12 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	// hold blocks new starts; shut also withdraws every unused listener.
 	hold, resident, attributed, lendable := "", 0, false, false
 	s.inventoried = time.Time{}
+	booting := map[*Guest]bool{}
 	if valid {
 		if s.sample(o) {
 			hold = "baseline"
 		}
-		resident, attributed, lendable, s.strays = s.reconcile(now, o, &r)
+		resident, attributed, lendable, s.strays = s.reconcile(now, o, proven, booting, &r)
 		switch {
 		case !o.Complete:
 			hold = "inventory"
@@ -394,7 +414,10 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 		case !attributed && !lendable:
 			hold = "attribution"
 		}
-		if o.Complete {
+		if hold == "" && !recent {
+			hold = "outdated"
+		}
+		if o.Complete && recent {
 			s.inventoried = s.clock().Add(o.At.Sub(current()))
 		}
 	} else {
@@ -402,17 +425,17 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	}
 	// A receipt rests on this, so it follows the observation at once.
 	s.emptyAt = time.Time{}
-	if valid && o.Complete && !o.Autostart && len(o.Guests) == 0 && len(s.state.Guests) == 0 {
+	if valid && proven && o.Complete && !o.Autostart && len(o.Guests) == 0 && len(s.state.Guests) == 0 {
 		s.emptyAt = o.At
 	}
 	sample := policy.HostSample{
 		At: o.At, FreeMiB: max(0, o.AvailableMiB+resident-s.cfg.OSMarginMiB), GrowthMiB: o.GrowthMiB, CPUs: o.CPUs,
 		ServiceLatency: o.ServiceLatency, ServiceLimit: s.cfg.ServiceLimit,
 	}
-	s.shed(ctx, arrived, current, o, valid, attributed, sample, &r)
+	s.shed(ctx, arrived, current, o, valid, attributed, sample, booting, &r)
 	// A failed write must not stop withdrawal, only admission.
 	saveErr := s.save()
-	s.retire(ctx, now, &r)
+	s.retire(ctx, now, current, &r)
 	switch closed := s.shut(arrived, o, valid); {
 	case closed != "":
 		r.Reason = closed
@@ -442,6 +465,22 @@ func (s *Supervisor) away(call func()) {
 	call()
 }
 
+// mutate makes a host call that adds or removes a guest. The ledger says so
+// before the call and dates it afterwards.
+func (s *Supervisor) mutate(current func() time.Time, call func()) {
+	s.state.Calling = true
+	s.away(call)
+	s.state.Calling = false
+	s.mark(current())
+}
+
+// mark moves Cutoff up to t, as wall time: a reloaded ledger has no other.
+func (s *Supervisor) mark(t time.Time) {
+	if t = t.Round(0); t.After(s.state.Cutoff) {
+		s.state.Cutoff = t
+	}
+}
+
 // since is how long ago clock gave t. The wall clock runs on through a suspend
 // and the monotonic one may not, so it takes the longer.
 func (s *Supervisor) since(t time.Time) time.Duration {
@@ -460,10 +499,10 @@ func distinct(guests []GuestState) bool {
 	return true
 }
 
-// usable reports that the sample is well formed, dated no later than the Tick's
-// time and still fresh at at.
-func usable(now, at time.Time, o Observation) bool {
-	return o.Boot != "" && !o.At.IsZero() && !now.Before(o.At) && at.Sub(o.At) < sampleFresh &&
+// usable reports that the sample is well formed, taken no later than at and
+// still fresh then.
+func usable(at time.Time, o Observation) bool {
+	return o.Boot != "" && !o.At.IsZero() && !at.Before(o.At) && at.Sub(o.At) < sampleFresh &&
 		o.AvailableMiB >= 0 && o.GrowthMiB >= 0 && o.CPUs >= 0 && o.SwapMiB >= 0 && o.Pressure >= 0 && o.ServiceLatency > 0
 }
 
@@ -520,8 +559,10 @@ func (s *Supervisor) sample(o Observation) (baseline bool) {
 // reconcile moves each commitment to what the host actually shows. It returns
 // the resident memory provably used by committed guests, whether that covers
 // every one of them, whether conservative accounting may start a guest all the
-// same, and how many listed guests the ledger does not hold.
-func (s *Supervisor) reconcile(now time.Time, o Observation, r *Report) (resident int, attributed, lendable bool, strays int) {
+// same, and how many listed guests the ledger does not hold. proven says that a
+// guest missing from a complete list is gone. It adds to booting the started
+// guests that the sample shows still booting.
+func (s *Supervisor) reconcile(now time.Time, o Observation, proven bool, booting map[*Guest]bool, r *Report) (resident int, attributed, lendable bool, strays int) {
 	listed := map[string]GuestState{}
 	for _, g := range o.Guests {
 		listed[g.Name] = g
@@ -530,12 +571,16 @@ func (s *Supervisor) reconcile(now time.Time, o Observation, r *Report) (residen
 	s.state.Guests = slices.DeleteFunc(s.state.Guests, func(g *Guest) bool {
 		state, ok := listed[g.Name]
 		delete(listed, g.Name)
-		gone := !ok && o.Complete
+		gone := !ok && o.Complete && proven
 		if g.Phase == destroyed {
-			if gone {
+			switch {
+			case gone:
 				return true
+			case ok:
+				r.alert("guest %s is still listed after shutdown", g.Name)
+			default:
+				r.alert("guest %s is not proven gone after shutdown", g.Name)
 			}
-			r.alert("guest %s is still listed after shutdown", g.Name)
 		}
 		if ok {
 			if state.ResidentMiB < 0 || state.ResidentMiB > g.RAMMiB {
@@ -586,10 +631,8 @@ func (s *Supervisor) reconcile(now time.Time, o Observation, r *Report) (residen
 			g.Phase = draining
 		case g.Phase == starting && state.Ready:
 			g.Phase, g.Since = idle, now
-		case g.Phase == starting && g.Started && ok && len(s.state.Holders) > 0:
-			// Local work takes the host while this guest is booting normally.
-			s.refund(g)
-			g.Phase = draining
+		case g.Phase == starting && g.Started && ok:
+			booting[g] = true
 		}
 		return false
 	})
@@ -625,7 +668,7 @@ func (s *Supervisor) used(count func(*Guest) bool) (u usage) {
 // never touched. Each pass applies every gate as it then stands, then asks the
 // host about one repository and starts over, so a drain or lease that arrives
 // meanwhile counts for every listener.
-func (s *Supervisor) shed(ctx context.Context, arrived time.Time, current func() time.Time, o Observation, valid, attributed bool, h policy.HostSample, r *Report) {
+func (s *Supervisor) shed(ctx context.Context, arrived time.Time, current func() time.Time, o Observation, valid, attributed bool, h policy.HostSample, booting map[*Guest]bool, r *Report) {
 	eligible := map[*Guest]bool{}
 	for {
 		s.closed = s.shut(arrived, o, valid)
@@ -646,7 +689,7 @@ func (s *Supervisor) shed(ctx context.Context, arrived time.Time, current func()
 				!s.guarantees(g.Profile, lease.JobMemoryMiB),
 				len(s.owned(g.Owner, (*Guest).live)) > lease.Limit,
 				checked && !passed:
-				s.withdraw(g)
+				s.withdraw(g, booting[g])
 			case !checked && unchecked == nil:
 				unchecked = g
 			}
@@ -688,7 +731,7 @@ func underway(now time.Time, g *Guest, err error) bool {
 
 // retire withdraws and destroys. Anything it cannot confirm keeps its charge and
 // is tried again, never forced.
-func (s *Supervisor) retire(ctx context.Context, now time.Time, r *Report) {
+func (s *Supervisor) retire(ctx context.Context, now time.Time, current func() time.Time, r *Report) {
 	for _, g := range s.state.Guests {
 		if g.Phase == draining {
 			var busy bool
@@ -710,7 +753,7 @@ func (s *Supervisor) retire(ctx context.Context, now time.Time, r *Report) {
 		}
 		if g.Phase == withdrawn {
 			var err error
-			s.away(func() { err = s.host.Destroy(ctx, g.Name) })
+			s.mutate(current, func() { err = s.host.Destroy(ctx, g.Name) })
 			if err != nil {
 				if !underway(now, g, err) {
 					r.alert("guest %s quarantined, shutdown failed: %v", g.Name, err)
@@ -768,7 +811,7 @@ func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Obse
 	verified, ineligible := map[string]bool{}, map[string]bool{}
 	for {
 		now := current()
-		if closed := s.shut(now, o, usable(now, now, o)); closed != "" {
+		if closed := s.shut(now, o, usable(now, o)); closed != "" {
 			return closed, nil
 		}
 		if s.unsaved != nil {
@@ -800,7 +843,9 @@ func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Obse
 		s.state.Guests = append(s.state.Guests, &charged)
 		s.state.Tries[key]++
 		s.emptyAt = time.Time{}
+		s.state.Calling = true // on disk together with the charge
 		if err := s.save(); err != nil {
+			s.state.Calling = false
 			s.state.Guests = s.state.Guests[:len(s.state.Guests)-1]
 			if s.state.Tries[key]--; s.state.Tries[key] == 0 {
 				delete(s.state.Tries, key)
@@ -808,7 +853,7 @@ func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Obse
 			return "ledger", err
 		}
 		var err error
-		s.away(func() { err = s.host.Start(ctx, g) })
+		s.mutate(current, func() { err = s.host.Start(ctx, g) })
 		if err != nil {
 			// The guest may exist, so it stays charged until proven gone.
 			r.alert("guest %s failed to start: %v", g.Name, err)

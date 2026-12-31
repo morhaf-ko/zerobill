@@ -517,3 +517,90 @@ func TestAHeartbeatThatAgesOutDuringTheReadClosesTheHost(t *testing.T) {
 	}
 	h.want()
 }
+
+// A driver may stamp its sample while Observe runs, after the time Tick was
+// given. A sample dated after Observe returned is not evidence.
+func TestASampleTakenDuringObserveIsUsable(t *testing.T) {
+	for _, c := range []struct {
+		ahead  time.Duration
+		reason string
+	}{{time.Millisecond, ""}, {time.Minute, "stale"}} {
+		h := newHarness(t)
+		h.demand[1] = []Job{linux(10, 1)}
+		h.host.entering = func(call string) {
+			if call == "observe" {
+				h.host.set(func(f *fakeHost) { f.obs.At = h.now.Add(c.ahead) })
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if r := h.tick(); r.Reason != c.reason {
+			t.Errorf("stamped %v after the Tick's time: %+v", c.ahead, r)
+		}
+	}
+}
+
+// Both ways a host may stamp a sample, on the real clock: before Tick, as a
+// periodic meter does, and inside Observe. Each start, release and receipt must
+// follow from the next sample, with no wait.
+func TestTheRealClockProvesStartsReleasesAndReceipts(t *testing.T) {
+	for name, inside := range map[string]bool{"before Tick": false, "inside Observe": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			stamp := func() {
+				h.host.set(func(f *fakeHost) {
+					f.obs.At = time.Now()
+					f.obs.Watchdog = f.obs.At
+				})
+			}
+			if inside {
+				h.host.entering = func(call string) {
+					if call == "observe" {
+						stamp()
+						time.Sleep(5 * time.Millisecond) // the rest of the measurement
+					}
+				}
+			}
+			tick := func() Report {
+				t.Helper()
+				if !inside {
+					stamp()
+				}
+				h.now = time.Now()
+				for owner := range h.demand {
+					if err := h.accept(h.lease(owner)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r, err := h.s.Tick(context.Background(), time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			h.demand[1] = []Job{linux(10, 1)}
+			if r := tick(); r.Reason != "baseline" { // the clock jumped
+				t.Fatalf("%+v", r)
+			}
+			if r := tick(); r.Started != "zb-1" {
+				t.Fatalf("%+v", r)
+			}
+			h.assign("zb-1", h.demand[1][0])
+			tick()
+			h.finish("zb-1")
+			tick() // shut down
+			h.demand[1] = nil
+			tick()
+			if len(h.s.state.Guests) != 0 {
+				t.Fatalf("still charged: %+v", h.s.state.Guests)
+			}
+			h.now = time.Now()
+			if err := h.drain("ai", false); err != nil {
+				t.Fatal(err)
+			}
+			tick()
+			if !h.s.Released(time.Now(), "ai") {
+				t.Fatal("no receipt")
+			}
+		})
+	}
+}

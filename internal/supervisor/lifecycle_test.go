@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -547,5 +549,157 @@ func TestHoldersAreBounded(t *testing.T) {
 	}
 	if err := h.drain(strings.Repeat("a", maxHolder+1), false); err == nil {
 		t.Fatal("accepted a long holder name")
+	}
+}
+
+// A sample from before a start or shutdown ended does not list what that call
+// left behind, so it releases nothing. The ledger dates each such call, and says
+// while it runs that it has not returned.
+func TestASampleFromDuringAStartOrShutdownReleasesNothing(t *testing.T) {
+	for _, call := range []string{"start", "destroy"} {
+		t.Run(call, func(t *testing.T) {
+			h := newHarness(t)
+			h.host.lingering = true // shutdown accepted, the VM still there
+			var during Observation
+			h.host.entering = func(got string) {
+				if got != call {
+					return
+				}
+				if l, err := loadLedger(h.path); err != nil || !l.Calling {
+					t.Errorf("ledger during %s: calling %v, %v", call, l.Calling, err)
+				}
+				h.host.set(func(f *fakeHost) {
+					during = f.obs // lists no guest
+					during.At = during.At.Add(time.Nanosecond)
+				})
+			}
+			h.demand[1] = []Job{linux(10, 1)}
+			h.tick()
+			if call == "destroy" {
+				h.assign("zb-1", h.demand[1][0])
+				h.tick()
+				h.finish("zb-1")
+				h.tick()
+			}
+			l, err := loadLedger(h.path)
+			if err != nil || l.Calling || l.Cutoff.Before(h.now) {
+				t.Fatalf("ledger after %s: %+v %v", call, l, err)
+			}
+			withdrew, destroyed := len(h.host.withdrew), len(h.host.destroyed)
+			h.host.cached = &during
+			h.demand[1] = append(h.demand[1], linux(10, 2))
+			for i := range 2 {
+				r := h.tick()
+				// The repeat is also a new baseline, which holds on its own.
+				if want := []string{"outdated", "baseline"}[i]; r.Reason != want || r.Started != "" {
+					t.Fatalf("tick %d: %+v", i, r)
+				}
+				st, err := h.s.Status()
+				if err != nil || !st.Unverified {
+					t.Fatalf("%+v %v", st, err)
+				}
+			}
+			if len(h.s.state.Guests) != 1 || len(h.host.withdrew) != withdrew || len(h.host.destroyed) != destroyed {
+				t.Fatalf("%+v %v %v", h.s.state.Guests, h.host.withdrew, h.host.destroyed)
+			}
+			h.want("zb-1")
+		})
+	}
+}
+
+// The process may end inside a call. The restarted one cannot know when the call
+// ended, so only samples taken after its first Tick began count.
+func TestACallThatNeverReturnedIsDatedAtTheNextTick(t *testing.T) {
+	h := newHarness(t)
+	var mid []byte
+	h.host.entering = func(call string) {
+		if call == "start" {
+			var err error
+			if mid, err = os.ReadFile(h.path); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	h.demand[1] = []Job{linux(10, 1)}
+	h.tick()
+	h.host.entering = nil
+	during := h.host.obs // lists no guest
+	during.At = h.now.Add(2 * time.Second)
+	if err := h.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path, mid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.open()
+	h.host.cached = &during
+	// Without a lease the restarted process shuts the unused guest down. The
+	// sample does not show that it is gone, so the charge stays.
+	for range 2 {
+		h.tick()
+		if len(h.s.state.Guests) != 1 {
+			t.Fatalf("released: %+v", h.s.state)
+		}
+	}
+	h.host.cached, h.demand[1] = nil, nil
+	h.tick()
+	if len(h.s.state.Guests) != 0 {
+		t.Fatalf("still charged: %+v", h.s.state.Guests)
+	}
+}
+
+// A receipt after a restart needs a sample taken after the drain. That sample
+// may be older than the Tick that reads it.
+func TestARestartKeepsTheDrainsCutoff(t *testing.T) {
+	h := newHarness(t)
+	h.advance()
+	drained := h.now
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	h.restart()
+	sample := h.host.obs
+	h.host.cached = &sample
+	for _, c := range []struct {
+		taken   time.Time
+		receipt bool
+	}{{drained.Add(-time.Second), false}, {drained, false}, {drained.Add(time.Second), true}} {
+		sample.At = c.taken
+		h.tick()
+		if got := h.s.Released(h.now, "ai"); got != c.receipt {
+			t.Errorf("sample %v after the drain: receipt %v", c.taken.Sub(drained), got)
+		}
+	}
+}
+
+// The directory sync fails after the rename has put the resume on disk. The
+// resume is refused, so the disk has to say held again.
+func TestAResumeThatFailsAfterTheRenameLeavesTheDrainOnDisk(t *testing.T) {
+	h := newHarness(t)
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	dir := filepath.Dir(h.path)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	// Write and search only: files can be renamed, the directory cannot be opened.
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	err := h.drain("ai", true)
+	if e := os.Chmod(dir, 0o700); e != nil {
+		t.Fatal(e)
+	}
+	if err == nil {
+		t.Skip("permissions are not enforced for this user")
+	}
+	// Read before any Tick, as a process that stopped here would leave it.
+	l, err := loadLedger(h.path)
+	if err != nil || !slices.Equal(l.Holders, []string{"ai"}) {
+		t.Fatalf("on disk: %v %v", l.Holders, err)
+	}
+	h.tick()
+	if !h.s.Released(h.now, "ai") {
+		t.Fatal("no receipt for a drain that still holds")
 	}
 }

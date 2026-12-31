@@ -211,14 +211,13 @@ func (s *Supervisor) Drain(now time.Time, raw, sig []byte) error {
 	if !d.Resume {
 		s.state.Holders = append(s.state.Holders, d.Holder)
 		// Only an inventory sampled after this can prove the host is free.
-		if now.After(s.drainedAt) {
-			s.drainedAt = now
-		}
+		s.mark(now)
 	}
 	err := s.save()
 	// An unsaved drain still applies; an unsaved resume must not.
 	if err != nil && d.Resume {
 		s.state.Holders, s.state.DrainSeq = before, seq
+		_ = s.save() // the resume may be on disk, so write the drain back now
 	}
 	return err
 }
@@ -233,7 +232,7 @@ func (s *Supervisor) Released(now time.Time, holder string) bool {
 		return false
 	}
 	return slices.Contains(s.state.Holders, holder) && len(s.state.Guests) == 0 &&
-		s.emptyAt.After(s.drainedAt) && now.Sub(s.emptyAt) >= 0 && now.Sub(s.emptyAt) < sampleFresh &&
+		s.emptyAt.After(s.state.Cutoff) && now.Sub(s.emptyAt) >= 0 && now.Sub(s.emptyAt) < sampleFresh &&
 		s.save() == nil // writes only if an earlier write failed
 }
 

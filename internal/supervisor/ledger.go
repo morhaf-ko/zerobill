@@ -30,6 +30,11 @@ type ledger struct {
 	// Tries counts, per attempt, the guests started that no job has used. It
 	// holds at most maxTracked attempts for each owner.
 	Tries map[string]int
+	// Cutoff is when the last start, shutdown or drain was. Only a sample taken
+	// after it proves a guest gone or the host empty. Calling marks a start or
+	// shutdown not yet seen to return.
+	Cutoff  time.Time `json:",omitzero"`
+	Calling bool      `json:",omitzero"`
 }
 
 type writer struct {
@@ -78,6 +83,7 @@ func (s *Supervisor) save() error {
 		return err
 	}
 	if err := atomicfile.Write(s.path, raw); err != nil {
+		s.saved = nil // the rename may have landed, so the file could hold either
 		return err
 	}
 	s.saved = raw

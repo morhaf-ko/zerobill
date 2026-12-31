@@ -309,3 +309,39 @@ func TestConservativeAccountingIsOnlyForStudio(t *testing.T) {
 		}
 	}
 }
+
+// An unrelated VM may stand where a managed one did, so an empty managed list
+// releases no charge and earns no receipt until every VM is accounted for.
+func TestConservativeAccountingReleasesNothingWhileAVMIsUnaccounted(t *testing.T) {
+	const free = 3 * charge
+	h := newStudio(t, free)
+	h.demand[1] = queued(1)
+	h.tick()
+	h.assign("zb-1", h.demand[1][0])
+	h.studio(free)
+	h.tick()
+	h.finish("zb-1")
+	h.demand[1] = nil
+	h.host.set(func(f *fakeHost) { f.obs.VMsAccounted = false })
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		h.tick()
+		if len(h.s.state.Guests) != 1 || h.s.Released(h.now, "ai") {
+			t.Fatalf("%+v", h.s.state.Guests)
+		}
+	}
+	h.want() // the guest itself was shut down
+	h.host.set(func(f *fakeHost) { f.obs.VMsAccounted = true })
+	h.tick()
+	if len(h.s.state.Guests) != 0 || !h.s.Released(h.now, "ai") {
+		t.Fatalf("%+v", h.s.state.Guests)
+	}
+	// With the ledger empty, an unrelated VM still withholds the receipt.
+	h.host.set(func(f *fakeHost) { f.obs.VMsAccounted = false })
+	h.tick()
+	if h.s.Released(h.now, "ai") {
+		t.Fatal("receipt beside an unaccounted VM")
+	}
+}

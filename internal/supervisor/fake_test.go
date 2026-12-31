@@ -16,6 +16,7 @@ import (
 type fakeHost struct {
 	mu      sync.Mutex
 	obs     Observation
+	cached  *Observation // if set, Observe repeats it instead of looking
 	guests  map[string]*GuestState
 	started []Guest
 	// Names of guests that were asked to withdraw or were destroyed.
@@ -44,6 +45,9 @@ func (f *fakeHost) Observe(context.Context) (Observation, error) {
 	f.enter("observe")
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.cached != nil {
+		return *f.cached, f.observeErr
+	}
 	o := f.obs
 	for _, name := range slices.Sorted(maps.Keys(f.guests)) {
 		o.Guests = append(o.Guests, *f.guests[name])

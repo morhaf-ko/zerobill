@@ -23,8 +23,9 @@ type Status struct {
 	Served     []string         // recent attempts a guest here was given
 	Seq        map[int64]uint64 // newest lease accepted from each owner
 	// Strays counts guests the last inventory listed that the ledger does not
-	// hold. Unverified means no complete, recent inventory stands behind this
-	// status, so the host may hold more than Guests and Strays show.
+	// hold. Unverified means no complete, recent inventory taken after the last
+	// start, shutdown and drain stands behind this status, so the host may hold
+	// more than Guests and Strays show.
 	Strays     int
 	Unverified bool
 }

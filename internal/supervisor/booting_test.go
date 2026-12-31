@@ -167,3 +167,30 @@ func TestDrainDoesNotGiveBackAStartThatNeverReturned(t *testing.T) {
 		t.Fatalf("%d starts on record, want 1", got)
 	}
 }
+
+// The drain arrives while a Tick rechecks the booting guest's repository, after
+// the Tick has reconciled. Losing that guest spends no start.
+func TestADrainDuringARecheckDoesNotSpendABootingGuestsStart(t *testing.T) {
+	h := newHarness(t)
+	h.host.neverReady = true
+	h.demand[1] = []Job{linux(10, 1)}
+	for i := range maxTries + 1 {
+		h.host.entering = nil
+		if r := h.tick(); r.Started == "" {
+			t.Fatalf("start %d: %q %v", i, r.Reason, r.Alerts)
+		}
+		h.host.entering = func(call string) {
+			if call == "verify" {
+				h.host.entering = nil
+				if err := h.drain("ai", false); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		h.ticks(3)
+		if len(h.s.state.Guests)+len(h.s.state.Tries) != 0 {
+			t.Fatalf("drain %d: %+v %v", i, h.s.state.Guests, h.s.state.Tries)
+		}
+		h.resume()
+	}
+}
