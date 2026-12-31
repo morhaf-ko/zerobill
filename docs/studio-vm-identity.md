@@ -93,11 +93,14 @@ Any failure identifies no guest.
   processes, so a VM swapped after the collection is seen by the next one.
 - A Lima instance whose disk has another name, such as `diffdisk`, fails.
 - The Tart layout follows [Tart 2.43.0's
-  source](https://github.com/cirruslabs/tart/blob/2.43.0/Sources/tart/VMDirectory.swift)
-  and ran only against fixtures. No trial has shown that a Tart VM's XPC process
-  holds `disk.img` on one numbered descriptor. No command passes a Tart clone to
-  the check. The operator-only [dummy trial](testing.md#studio-linux-handoff-trial)
-  does, and has not run with it.
+  source](https://github.com/cirruslabs/tart/blob/2.43.0/Sources/tart/VMDirectory.swift).
+  The operator-only [dummy trial](testing.md#studio-linux-handoff-trial) ran on
+  Apple silicon with Tart 2.43.0 and Softnet 0.26.0, on two consecutive
+  disposable Debian 13 Linux clones with dummy input. Each running clone had
+  exactly one additional Apple VM process holding its `disk.img`, and that
+  process was gone before the clone was deleted. The PIDs of four existing Lima
+  VZ guests stayed the same throughout. The trial is no production use, as no
+  command passes a Tart clone to the check, and it attributed no memory.
 - Nothing reads a Tart clone's `config.json`, so the caller must pass only Linux
   clones.
 
