@@ -2,8 +2,8 @@
 // supervises, answers the controller and takes a local launcher's drain. The
 // supervisor decides every guest action.
 //
-// OpenGuests is the guest driver. The opt-in host command does not set it, so
-// that command starts no guest. See docs/host-agent.md.
+// OpenGuests is the guest driver. The opt-in host command uses it only if the
+// config also sets start_guests. See docs/host-agent.md.
 package hostagent
 
 import (

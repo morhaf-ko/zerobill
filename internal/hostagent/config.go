@@ -46,6 +46,7 @@ const (
 
 type file struct {
 	Enabled               bool               `yaml:"enabled"`
+	StartGuests           bool               `yaml:"start_guests"`
 	Host                  string             `yaml:"host"`
 	Controller            string             `yaml:"controller"`
 	ControllerCertificate string             `yaml:"controller_certificate"`
@@ -293,7 +294,14 @@ func (c *Config) load(p Platform, h *host) error {
 	if err := opened.Validate(); err != nil {
 		return err
 	}
-	return h.supervisor.Validate()
+	if err := h.supervisor.Validate(); err != nil {
+		return err
+	}
+	// Nothing has shown that a Studio guest is kept off the host and the LAN.
+	if f.StartGuests && f.Host != dispatch.Casa {
+		return fmt.Errorf("start_guests is only for %s", dispatch.Casa)
+	}
+	return nil
 }
 
 // identities loads this host's TLS identity, the controller's pinned

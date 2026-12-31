@@ -1,9 +1,10 @@
 # Host agent
 
 `zerobill host` is the host's end of the [controller](controller.md). It is
-disabled by default, and **`host run` starts no guest**: it checks the config
-and then fails, because it sets no guest driver. The driver exists as
-`hostagent.OpenGuests`, and only tests set it. No
+disabled by default. **`host run` starts no guest unless the config also sets
+`start_guests: true`**: without it, it checks the config and then fails. No run
+with it has a recorded result on a real host, and setting it needs operator
+approval and [these results](#before-activation) first. No
 [listener fence](withdrawal.md) ships. Do not install `host run` as a service
 yet. [`host control serve`](#control-sockets) does start and stop its one unit
 when its socket asks.
@@ -20,7 +21,7 @@ zerobill host run      /etc/zerobill-host/host.yaml
 | --- | --- |
 | `init` | Checks the config and every file it names, then writes an empty `ledger.json`, `slots.json` and `runners.json`. It refuses if any of them exists. |
 | `watchdog` | Writes a heartbeat every five seconds until `SIGINT` or `SIGTERM`. It reads this host's boot identity and no key. It exits on the first failed heartbeat. |
-| `run` | Checks the config and each owner's token file, then exits with status 1. It opens no state, socket or connection and sends nothing to GitHub, so the controller sees the host as not connected. |
+| `run` | Without `start_guests`, checks the config and each owner's token file, then exits with status 1. It opens no state, socket or connection and sends nothing to GitHub, so the controller sees the host as not connected. |
 
 Run `watchdog` in a process of its own, as the same user as `run`. Its service
 manager should restart it.
@@ -41,6 +42,7 @@ absolute and nothing that needs calibration has a default.
 
 ```yaml
 enabled: true
+# start_guests: true          # casa only, off by default: lets run register runners and start guests
 host: casa                     # casa or studio
 controller: 10.0.0.2:7443      # literal private IP, named by its certificate
 controller_certificate: /etc/zerobill-host/controller.crt
@@ -230,8 +232,8 @@ Limits:
   the host reboots and the unit is idle.
 - Nothing checks that a slot's `control` is the socket of its own unit. Give
   each slot its own socket, service and state file.
-- No command sets the guest driver, so nothing in ZeroBill connects to the
-  socket yet. No run on a real host with a CI runner has a recorded result.
+- Nothing in ZeroBill connects to the socket unless the host's config sets
+  `start_guests`. No run on a real host with a CI runner has a recorded result.
 
 ## Casa shares its ceiling
 
@@ -261,12 +263,14 @@ therefore overlap, three on Studio and one on Casa, plus one infrastructure job
 outside the supervisor. It cannot run five shared jobs. A job on Casa needs a
 `job_memory_mib` no higher than the profile's `memory_mib`.
 
-## What `run` does with a guest driver
+## What `run` does with `start_guests`
 
 The tests in [`internal/hostagent`](../internal/hostagent) run this path with the
 real supervisor, Linux adapter, meter, watchdog process, controller link and
 drain socket over a fake machine. The `OpenGuests` tests add the real registrar
-and the pinned SDK against a fake GitHub. No command takes this path.
+and the pinned SDK against a fake GitHub. The command takes this path only with
+`start_guests: true`, which `init` and `run` reject for `studio`: nothing has
+shown that a guest there is kept off the host and the LAN.
 
 `OpenGuests` connects the config to the
 [registrar](testing.md#registrar-limits) and the Linux adapter:
@@ -309,7 +313,7 @@ and the pinned SDK against a fake GitHub. No command takes this path.
 
 | Missing | What it has to supply |
 | --- | --- |
-| Driver in the command | `cmd/zerobill` sets no `hostagent.Platform.Guests`. Setting it to `hostagent.OpenGuests` is the activation change and needs operator approval. |
+| Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio cannot run yet. So `start_guests` on Casa alone gets no job. |
 | Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. `OpenGuests` uses [SDK withdrawal](sdk-withdrawal.md) instead, whose live checks are open. |
 | Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
 | Apple guests | No driver exists, so the macOS cap is zero. |
@@ -319,7 +323,7 @@ and the pinned SDK against a fake GitHub. No command takes this path.
 Operator approval is required, and none of these has a recorded result:
 
 - the [SDK withdrawal checks](sdk-withdrawal.md#before-activation),
-- the change that sets the driver in `cmd/zerobill`,
+- proof that a Casa guest is kept off the host and the LAN,
 - the [guest gates](testing.md#linux-guest-gates),
 - the [measurement checks](hostmeter.md#before-activation) and calibration on
   each host,

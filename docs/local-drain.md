@@ -6,8 +6,8 @@ operator drains `casa` or `studio` with the same commands. Each
 [host agent](host-agent.md) answers on `drain.sock` in its state directory when
 its config names `launcher_public_key`.
 
-**Nothing listens on a real machine yet.** No command sets the host agent's guest
-driver, so `zerobill host run` refuses and every `drain` command fails. A launcher
+**Nothing listens on a real machine yet.** `zerobill host run` refuses
+unless its config sets `start_guests`, and until then every `drain` command fails. A launcher
 that follows this page then starts no work, so do not put it in front of real work
 before [activation](#before-activation).
 
@@ -207,8 +207,8 @@ load a model. Activation needs separate approval and these steps.
 
 Still to do:
 
-- Set the guest driver in the host agent's command, as
-  [the host agent](host-agent.md#before-activation) describes.
+- Set `start_guests` in the host's config, as
+  [the host agent](host-agent.md#before-activation) describes. Studio rejects it.
 - Create the launcher key, and name its public half in `launcher_public_key`.
 
 Checks on the real host, each recorded as passed, failed or unrun:

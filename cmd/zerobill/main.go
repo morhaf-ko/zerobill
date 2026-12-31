@@ -50,7 +50,7 @@ usage:
                                         queued jobs to your own hosts
   zerobill host init|run|watchdog CONFIG
                                         separate, disabled by default; run refuses
-                                        because no guest driver is wired yet
+                                        unless the config sets start_guests
   zerobill host control init|serve UNIT STATE
                                         privileged end of one system unit; serve
                                         answers one connection passed by systemd

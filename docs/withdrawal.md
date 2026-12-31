@@ -2,7 +2,7 @@
 
 ZeroBill ships no `linuxhost.Fence`, and this review found no way to write an honest one for Lima or systemd. A host cannot prove from outside a guest that an idle runner holds no job, and GitHub documents no way to pause one. The [smaller option](#let-the-one-job-guest-end-itself) below never stops a running guest, and gives up idle expiry and reclaim under pressure.
 
-This rests on public documentation and source read on 2026-12-31. Nothing ran against GitHub or a real host. No command [runs the host side](reference.md#dynamic-capacity-status).
+This rests on public documentation and source read on 2026-12-31. Nothing ran against GitHub or a real host. The host side [runs only by opt-in](reference.md#dynamic-capacity-status).
 
 ## What the fence must prove
 
@@ -45,7 +45,7 @@ A network cut could be built for one fixed unit layout. It still could not make 
 
 ## Let the one-job guest end itself
 
-This works with the current adapter and supervisor. Like the rest of the adapter it needs an `Authority` and a `Meter`, which `internal/registration` and [`internal/hostmeter`](hostmeter.md) implement. No command wires them, and the host and image setup is not in this repository.
+This works with the current adapter and supervisor. Like the rest of the adapter it needs an `Authority` and a `Meter`, which `internal/registration` and [`internal/hostmeter`](hostmeter.md) implement. `zerobill host run` wires them only with `start_guests`, and the host and image setup is not in this repository.
 
 1. Register one just-in-time runner for verified queued work, as today.
 2. Make the guest end when its runner exits. A systemd slot's container already should. A Lima base image needs [`SuccessAction=poweroff` and `FailureAction=poweroff`](https://github.com/systemd/systemd/blob/v258/man/systemd.unit.xml) on `zerobill-runner.service`. The [host requirements](testing.md#what-private-host-iac-must-provide) already ask for that power-off.

@@ -9,8 +9,8 @@
 // answers closed, however idle the unit looks, as a start whose answer was lost
 // may still arrive.
 //
-// Only hostagent.OpenGuests opens it, no command sets that driver and a zero
-// Config is disabled. Package registration is the Authority and package
+// Only hostagent.OpenGuests opens it, for a host config that sets start_guests,
+// and a zero Config is disabled. Package registration is the Authority and package
 // hostmeter a Meter. No Fence ships. Neither a controller nor a guest can name a
 // unit, an instance or a command: a lease only picks among configured profiles
 // and repositories.
