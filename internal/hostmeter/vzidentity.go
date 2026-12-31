@@ -19,11 +19,13 @@ const (
 		"com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
 )
 
-// VZGuest is a running slot instance as `limactl list --format=json` shows it.
+// VZGuest is a running slot instance as `limactl list --format=json` shows it,
+// or a running Tart Linux clone.
 type VZGuest struct {
 	Instance string // name
 	Dir      string // dir
 	VMType   string // vmType
+	Tart     bool   // a Tart clone, which has a name only: Dir and VMType are empty
 }
 
 type fileID struct{ device, inode uint64 }
@@ -33,14 +35,17 @@ type fileID struct{ device, inode uint64 }
 // Config.ConservativeAccounting. It says which process runs a guest, never how
 // much memory the guest holds, and it proves no stop or release.
 //
-// guests must be every slot instance that runs, and limaHome the Lima home
-// limactl listed them from, without links. The host's VM processes must match
-// those guests one to one. Anything else is an error that identifies no guest.
-// lstat is os.Lstat on a real host. The caller's context bounds the commands.
+// guests must be every slot instance that runs, limaHome the Lima home limactl
+// listed them from and tartHome the dedicated Tart home of any Tart clone, both
+// without links. A Lima guest's disk is <limaHome>/<name>/disk and a Tart
+// clone's <tartHome>/vms/<name>/disk.img. No other disk path is accepted, and
+// nothing here checks that a Tart clone runs Linux. The host's VM processes must
+// match the guests one to one. Anything else is an error that identifies no
+// guest. lstat is os.Lstat on a real host. The caller's context bounds the commands.
 //
 // The open disk is observed behaviour, not an API.
 // docs/studio-vm-identity.md lists what it cannot prove.
-func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.FileInfo, error), limaHome string, guests []VZGuest) (found map[string]int, err error) {
+func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.FileInfo, error), limaHome, tartHome string, guests []VZGuest) (found map[string]int, err error) {
 	defer func() {
 		if err != nil {
 			found, err = nil, fmt.Errorf("hostmeter: VZ identity: %w", err)
@@ -53,17 +58,15 @@ func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.Fil
 		return nil, errors.New("the Lima home must be a clean absolute path")
 	}
 	began := r.Now().Round(0)
+	named := map[string]bool{}
 	var disks []string
 	var ids []fileID
 	owners := map[fileID]string{}
 	for _, g := range guests {
-		if g.VMType != "vz" {
-			return nil, fmt.Errorf("instance %q has VM type %q, not vz", g.Instance, g.VMType)
+		disk, err := guestDisk(limaHome, tartHome, g)
+		if err != nil {
+			return nil, err
 		}
-		if filepath.Join(limaHome, g.Instance) != g.Dir || filepath.Dir(g.Dir) != limaHome || filepath.Base(g.Dir) != g.Instance {
-			return nil, fmt.Errorf("instance %q is not in the Lima home", g.Instance)
-		}
-		disk := filepath.Join(g.Dir, "disk")
 		id, err := vzDisk(lstat, disk)
 		if err != nil {
 			return nil, err
@@ -71,6 +74,11 @@ func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.Fil
 		if _, twice := owners[id]; twice {
 			return nil, fmt.Errorf("instance %q shares its disk with another", g.Instance)
 		}
+		// The result is keyed by name, so a Lima and a Tart guest cannot share one.
+		if named[g.Instance] {
+			return nil, fmt.Errorf("two guests are named %q", g.Instance)
+		}
+		named[g.Instance] = true
 		owners[id] = g.Instance
 		disks, ids = append(disks, disk), append(ids, id)
 	}
@@ -129,6 +137,31 @@ func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.Fil
 		return nil, fmt.Errorf("the check took %s, so its evidence is stale", age)
 	}
 	return found, nil
+}
+
+// guestDisk is the one path the guest's layout puts its disk at.
+func guestDisk(limaHome, tartHome string, g VZGuest) (string, error) {
+	if !g.Tart {
+		if g.VMType != "vz" {
+			return "", fmt.Errorf("instance %q has VM type %q, not vz", g.Instance, g.VMType)
+		}
+		if filepath.Join(limaHome, g.Instance) != g.Dir || filepath.Dir(g.Dir) != limaHome || filepath.Base(g.Dir) != g.Instance {
+			return "", fmt.Errorf("instance %q is not in the Lima home", g.Instance)
+		}
+		return filepath.Join(g.Dir, "disk"), nil
+	}
+	if !filepath.IsAbs(tartHome) || filepath.Clean(tartHome) != tartHome {
+		return "", errors.New("the Tart home must be a clean absolute path")
+	}
+	if g.Dir != "" || g.VMType != "" {
+		return "", fmt.Errorf("Tart clone %q takes a name only", g.Instance)
+	}
+	vms := filepath.Join(tartHome, "vms")
+	dir := filepath.Join(vms, g.Instance)
+	if filepath.Dir(dir) != vms || filepath.Base(dir) != g.Instance {
+		return "", fmt.Errorf("Tart clone %q is not a name in the Tart home", g.Instance)
+	}
+	return filepath.Join(dir, "disk.img"), nil
 }
 
 // vzDisk identifies a disk that only its own path names: a regular file with one

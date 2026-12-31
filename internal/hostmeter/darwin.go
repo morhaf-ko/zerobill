@@ -281,7 +281,7 @@ func (m *Meter) identify(ctx context.Context, all map[string]instance) (map[stri
 			guests = append(guests, VZGuest{Instance: name, Dir: i.Dir, VMType: i.VMType})
 		}
 	}
-	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, base.LimaHome, guests)
+	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, base.LimaHome, "", guests)
 	if err != nil {
 		return nil, err
 	}

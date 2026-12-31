@@ -1,7 +1,8 @@
 # Studio VM identity
 
 `IdentifyVZGuests` in `internal/hostmeter` says which Apple VM process runs each
-running Lima VZ slot. The macOS meter calls it only with
+running Lima VZ slot, and can check a Tart Linux clone in the same pass. The
+macOS meter passes it Lima slots only, and calls it only with
 [`conservative_accounting`](host-agent.md#config), which is off by default, and
 no command starts a guest. It gives no memory figure, so a running guest still
 adds nothing back and never counts as released.
@@ -63,8 +64,12 @@ upgrade can change.
 
 Any failure identifies no guest.
 
-- Every guest passed in is `vz`, lives at `<Lima home>/<name>`, and has a `disk`
-  that is a regular file with one hard link and no symbolic link in its path.
+- Every guest passed in has a disk at one of two fixed paths: `<Lima
+  home>/<name>/disk` for a Lima guest, which must be `vz`, or `<Tart
+  home>/vms/<name>/disk.img` for a Tart clone, which the caller gives by name
+  only. No name is used twice.
+- Each disk is a regular file with one hard link and no symbolic link in its
+  path.
 - `ps` lists as many VM processes as there are guests, all of them Apple's XPC
   service at its system path. QEMU, krunkit or another path fails.
 - `lsof` reports one numbered descriptor for each VM process, and processes and
@@ -86,7 +91,14 @@ Any failure identifies no guest.
 - The result is one point in time. A VM can start right after it. The adapter
   checks the instance status again before the supervisor decides, not the VM
   processes, so a VM swapped after the collection is seen by the next one.
-- An instance whose disk has another name, such as `diffdisk`, fails.
+- A Lima instance whose disk has another name, such as `diffdisk`, fails.
+- The Tart layout follows [Tart 2.43.0's
+  source](https://github.com/cirruslabs/tart/blob/2.43.0/Sources/tart/VMDirectory.swift)
+  and ran only against fixtures. No trial has shown that a Tart VM's XPC process
+  holds `disk.img` on one numbered descriptor. No command passes a Tart clone to
+  the check.
+- Nothing reads a Tart clone's `config.json`, so the caller must pass only Linux
+  clones.
 
 ## Before activation
 
