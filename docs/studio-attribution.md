@@ -206,7 +206,7 @@ each instance, which a meter could match against `ps`. That adds a dependency an
 new isolation, performance and overhead gates, so it needs a separate decision.
 No QEMU meter is built.
 
-## One measured Tart exit
+## Two measured Tart exits
 
 On an Apple silicon Mac with Tart 2.43.0 and Softnet 0.26.0, two disposable
 Debian 13 Linux clones with 2 CPUs and 4 GiB ran one after the other. Each ran a
@@ -216,10 +216,14 @@ available memory rose by 3173 MiB and 3182 MiB. Swap did not change, pressure
 stayed normal and the four Lima VM processes already running stayed the same.
 
 The estimate covers the whole host, so other work moves it, and it says nothing
-about one VM's memory. It is not a release signal on its own. These were two runs
-on one host, not production use, and no slot's charge was released from them. The
-[dummy trial](testing.md#studio-linux-handoff-trial) has since gained a check that
-the clone's VM process is gone, which has only been compiled.
+about one VM's memory. It is not a release signal on its own.
+
+A later run of the [dummy trial](testing.md#studio-linux-handoff-trial) on the
+same Mac, at commit `34490fa`, used two more disposable clones one after the other,
+with the normal dummy and no forced allocation. For each, `kill(pid, 0)` showed
+the clone's VM process gone and its disk passed the recheck before deletion. The
+four Lima guests already running were kept. Neither run is production proof, and
+no slot's charge was released from them.
 
 ## Validation plan
 
