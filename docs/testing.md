@@ -323,6 +323,14 @@ GitHub's REST API and apply on real hosts:
   Unchanged `304` answers to conditional reads do not use the primary rate
   limit. Secondary limits still apply. A busy repository can make checks stale,
   which starts and stops nothing.
+- While the host is observed, runner reads end before the measurement or the
+  watchdog's beat is 10 seconds old, and within half of what the caller's
+  deadline leaves. Occupied slots share that time equally. A read cut short is no
+  answer: a running guest is kept and not reported ready. With three guests each
+  read gets at most about 3 seconds, or 1.7 under a 10 second deadline. A check
+  that always takes longer never shows its guest ready, and a starting guest is
+  withdrawn after 5 minutes. Other calls in the same pass are not divided this
+  way.
 - A run list past GitHub's 1,000-result cap, or any count that does not add up,
   is treated as unknown.
 
@@ -354,13 +362,35 @@ unreadable file is read again at the next `Scope`, and a job GitHub named late
 is checked when `Runner` next sees it. Or no job was on record, and `Runner`
 finds the runner still listed under its ID and idle. To accept a workflow revision, add its blob SHA to
 the reviewed list and restart. Nothing else clears a hold, including a
-`pull_request` run, a fork or a job GitHub never shows. After looking at the
-runs, drain the host, delete the supervisor's ledger, the slot record and the
-registrar record, and create all three again with their `Init` functions. An older
+`pull_request` run, a fork, a job GitHub never shows or a
+[lost removal reply](#a-lost-removal-reply).
+[No in-place recovery ships](#a-held-repository-stays-held) for these. An older
 build rejects a record that holds these fields.
 
 A busy flag can arrive before the job record names the runner. The repository is
 then held, and its unused listeners withdrawn, until a later read shows the job.
+
+### A lost removal reply
+
+GitHub can remove a runner and the reply can still be lost, with the REST
+`DELETE` or with [SDK withdrawal](sdk-withdrawal.md). A removal the registrar
+could not save ends the same way. The next read finds the runner gone, not
+removed by the registrar, and no job, so the repository is held with `the runner
+left and GitHub shows no job it ran`. This is intended: a job that deleted its
+own run looks the same.
+
+The slot can still be released once the guest has stopped and its memory reads
+zero. With SDK withdrawal the guest has to exit by itself. The hold outlasts the
+slot and every restart. `Scope` and `Register` refuse that repository for its
+owner, so the host starts no guest for it and withdraws its unused listeners.
+Other repositories are not held.
+
+### A held repository stays held
+
+No command clears such a hold or rebuilds a record. Drain the host, then keep the
+supervisor's ledger, the slot record and the registrar record as they are. Do not
+delete or recreate any of them. The repository stays held until an authorized
+reconciliation of those records with GitHub's runners and runs.
 
 ### Before activation
 

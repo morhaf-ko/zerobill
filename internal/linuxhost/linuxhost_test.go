@@ -174,6 +174,86 @@ func (c *controller) released() {
 	}
 }
 
+// GitHub is read after the host was measured. A slow answer must neither age the
+// measurement out, which closes every owner's listeners, nor use up another
+// owner's read or the time its caller has to act.
+func TestASlowReadLeavesTheSampleFresh(t *testing.T) {
+	const second = "zerobill-slot2.service"
+	for name, test := range map[string]struct {
+		slow   []int64
+		spent  time.Duration // age of the watchdog's beat when the host is measured
+		within time.Duration // the caller's deadline, none if zero
+	}{
+		"one owner hangs":     {slow: []int64{1}},
+		"both owners hang":    {slow: []int64{1, 2}},
+		"after an older beat": {slow: []int64{1, 2}, spent: 8 * time.Second},
+		"within a short tick": {slow: []int64{1, 2}, within: 10 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, unitConfig, func(c *Config) {
+				c.Repos[2] = []int64{20}
+				c.Slots = append(c.Slots, Slot{Profile: "linux", MemoryMiB: 4096, CPUs: 2, Unit: second})
+			})
+			r.native.set(func(f *fakeNative) { f.units[second] = idleUnit() })
+			r.auth.set(func(a *fakeAuthority) { a.scopes[20] = Scope{Owner: 2, Private: true, Trusted: true} })
+			r.meter.set(func(s *Sample) {
+				s.ResidentMiB = map[string]int{unit: 0, second: 0}
+				s.Watchdog = s.At.Add(-test.spent)
+			})
+			r.start()
+			other := guest("zb-2")
+			other.Owner, other.Want.Repo = 2, 20
+			if err := r.host.Start(t.Context(), other); err != nil {
+				t.Fatal(err)
+			}
+			r.host.work.Wait()
+
+			// A hung read lasts until its deadline, or a whole GitHub timeout.
+			r.auth.set(func(a *fakeAuthority) {
+				a.reading = func(ctx context.Context, owner int64) error {
+					if !slices.Contains(test.slow, owner) {
+						return ctx.Err()
+					}
+					wait := 30 * time.Second
+					if deadline, ok := ctx.Deadline(); ok {
+						wait = time.Until(deadline)
+					}
+					r.advance(wait)
+					return context.DeadlineExceeded
+				}
+			})
+			ctx := t.Context()
+			if test.within > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.within)
+				defer cancel()
+			}
+			began := r.now()
+			o, err := r.host.Observe(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spent := r.now().Sub(began); test.within > 0 && spent > test.within/2 {
+				t.Fatalf("reads took %s of the caller's %s", spent, test.within)
+			}
+			for what, at := range map[string]time.Time{"sample": o.At, "watchdog": o.Watchdog} {
+				if age := r.now().Sub(at); age >= fresh {
+					t.Fatalf("the %s is %s old", what, age)
+				}
+			}
+			if len(o.Guests) != 2 {
+				t.Fatalf("guests %+v", o.Guests)
+			}
+			for i, g := range o.Guests {
+				// Unread is neither ready nor finished, so the guest is kept.
+				if want := !slices.Contains(test.slow, int64(i+1)); g.Ready != want || g.Done {
+					t.Errorf("owner %d: %+v", i+1, g)
+				}
+			}
+		})
+	}
+}
+
 func TestOpenRejectsUnsafeBindings(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"no host":            func(c *Config) { c.Host = "" },

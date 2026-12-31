@@ -449,13 +449,26 @@ func TestJobRacingRemoval(t *testing.T) {
 }
 
 func TestRefusedRemovalIsNotSuccess(t *testing.T) {
-	f, r, _ := setup(t)
+	f, r, path := setup(t)
 	register(t, r)
 	for _, code := range []int{403, 404, 422, 500} {
 		f.set(func(f *fake) { f.onDelete = func() int { return code } })
 		if err := r.Remove(t.Context(), 1, 10, name); err == nil || errors.Is(err, linuxhost.ErrBusy) {
 			t.Fatalf("status %d: %v", code, err)
 		}
+	}
+	// GitHub removes the runner and the reply is lost. The next call finds it
+	// gone, so its slot can empty, but the repository stays held.
+	f.set(func(f *fake) { f.onDelete = func() int { f.runners = nil; return 502 } })
+	if err := r.Remove(t.Context(), 1, 10, name); err == nil {
+		t.Fatal("a lost reply was success")
+	}
+	if err := r.Remove(t.Context(), 1, 10, name); err != nil {
+		t.Fatalf("remove of an absent runner: %v", err)
+	}
+	r.Close()
+	if _, err := open(t, path, f).Scope(t.Context(), 1, 10); err == nil || !strings.Contains(err.Error(), "is held") {
+		t.Fatalf("scope after a lost reply: %v", err)
 	}
 }
 

@@ -215,7 +215,8 @@ type fakeAuthority struct {
 	assignOnRemove    *supervisor.Job // a job that lands as the listener goes
 	ignoreRemove      bool
 	onRegister        func()
-	age               time.Duration // how old its runner answers are
+	reading           func(context.Context, int64) error // one Runner read
+	age               time.Duration                      // how old its runner answers are
 	undated           bool
 	unreconciled      bool // it cannot say there is no job
 	withdrawn         []string
@@ -245,9 +246,14 @@ func (a *fakeAuthority) Register(_ context.Context, _, _ int64, name, _ string) 
 	return []byte(secret), nil
 }
 
-func (a *fakeAuthority) Runner(_ context.Context, _, _ int64, name string) (Runner, error) {
+func (a *fakeAuthority) Runner(ctx context.Context, owner, _ int64, name string) (Runner, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.reading != nil {
+		if err := a.reading(ctx, owner); err != nil {
+			return Runner{}, err
+		}
+	}
 	var out Runner
 	if r := a.runners[name]; r != nil {
 		out = *r

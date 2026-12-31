@@ -47,7 +47,10 @@ import (
 
 const (
 	// fresh bounds the age of a scope answer and of the watchdog's heartbeat.
-	fresh        = 15 * time.Second
+	fresh = 15 * time.Second
+	// observed is how old Observe lets its sample or the watchdog's beat get
+	// while it reads GitHub. The rest of fresh is left for the caller.
+	observed     = 10 * time.Second
 	opTimeout    = 5 * time.Minute
 	stateVersion = 1
 
@@ -561,6 +564,18 @@ func (h *Host) Observe(ctx context.Context) (supervisor.Observation, error) {
 	if !h.cfg.Enabled {
 		o.CPUs = 0
 	}
+	// Each occupied slot gets an equal part of what is left, so one slot's slow
+	// answer spends neither the sample's life nor another slot's read.
+	oldest := s.At
+	if s.Watchdog.Before(oldest) && current(h.now(), s.Watchdog) {
+		oldest = s.Watchdog
+	}
+	left := observed - max(0, h.now().Sub(oldest))
+	// The caller still has to act on this before its own deadline.
+	if deadline, ok := ctx.Deadline(); ok {
+		left = min(left, time.Until(deadline)/2)
+	}
+	each := left / time.Duration(max(1, len(h.state.Slots)))
 	for _, name := range h.names {
 		n := found[name]
 		o.Autostart = o.Autostart || n.autostart
@@ -568,7 +583,7 @@ func (h *Host) Observe(ctx context.Context) (supervisor.Observation, error) {
 		o.VMsAccounted = o.VMsAccounted && (!n.running || s.Unmeasured[name])
 		switch rec := h.state.Slots[name]; {
 		case rec != nil:
-			o.Guests = append(o.Guests, h.guest(ctx, name, rec, n, s))
+			o.Guests = append(o.Guests, h.guest(ctx, each, name, rec, n, s))
 		case n.present:
 			o.Guests = append(o.Guests, supervisor.GuestState{Name: name, ResidentMiB: -1})
 		}
@@ -596,7 +611,7 @@ func (h *Host) runner(ctx context.Context, rec *record) (Runner, error) {
 	return r, nil
 }
 
-func (h *Host) guest(ctx context.Context, name string, rec *record, n native, s Sample) supervisor.GuestState {
+func (h *Host) guest(ctx context.Context, limit time.Duration, name string, rec *record, n native, s Sample) supervisor.GuestState {
 	g := supervisor.GuestState{Name: rec.Guest, ResidentMiB: -1}
 	resident, measured := s.ResidentMiB[name]
 	if measured {
@@ -606,7 +621,9 @@ func (h *Host) guest(ctx context.Context, name string, rec *record, n native, s 
 		rec.StoppedAt = time.Time{}
 	}
 	// Without GitHub's answer the guest stays listed and neither ready nor busy.
-	r, _ := h.runner(ctx, rec)
+	read, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	r, _ := h.runner(read, rec)
 	// The supervisor stops calling Withdraw once it sees the job, so an excluded
 	// listener is given back here too.
 	if r.Busy && n.running {

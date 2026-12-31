@@ -3,6 +3,7 @@ package registration
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/morhaf-ko/zerobill/internal/linuxhost"
@@ -168,6 +169,14 @@ func TestLostReplyKeepsTheGuestUntilItExits(t *testing.T) {
 	s.released()
 	if n, _ := s.stops(); n != 0 {
 		t.Fatalf("stopped %d times", n)
+	}
+	// The released slot and a restart leave the repository held.
+	s.restart()
+	if _, err := s.r.Scope(t.Context(), 1, 10); err == nil || !strings.Contains(err.Error(), "is held") {
+		t.Fatalf("scope after a lost reply: %v", err)
+	}
+	if _, err := s.r.Register(t.Context(), 1, 10, "studio-zb-2", "standard"); err == nil {
+		t.Fatal("registered in a held repository")
 	}
 }
 

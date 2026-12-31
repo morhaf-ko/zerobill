@@ -45,14 +45,14 @@ Once GitHub lists no runner under the name, a guest needs no confirmation in thr
 ## Limits
 
 - A removal that fails or goes unanswered leaves the listener open. A draining guest can still take a job, also under memory pressure or an exclusive local drain, and that job runs to completion.
-- If the removal happened and its answer was lost, the guest keeps its charge until it exits by itself or the operator checks it. The runner is expected to leave once its registration is gone, which is untested here.
+- If the removal happened and its answer was lost, the guest keeps its charge until it exits by itself or the operator checks it. The runner is expected to leave once its registration is gone, which is untested here. The repository is also [held](testing.md#a-lost-removal-reply), which outlasts the slot and a restart.
 - The SDK's own consumer [reports](https://github.com/actions/actions-runner-controller/blob/75465c0b46dd2a78844959f155d42a7860c5d146/docs/adrs/2022-12-27-pick-the-right-runner-to-scale-down.md) that the removal answers success for a runner that does not exist. A runner that disappears between steps 3 and 4 would be recorded as confirmed. Step 6 still catches a job GitHub shows, not one it does not show yet.
 - The SDK normally retries a `401` or `403` while a new token settles. Here that attempt fails and the next one starts over.
 - An owner's GitHub outage keeps its idle guests charged.
 
 ## Turn it off or roll back
 
-Drain the host first. A host without withdrawal needs a fence, and none ships. An older build rejects a slot or registrar record that holds the new fields, so after a drain delete both and run `linuxhost.Init` and `registration.Init` again.
+Drain the host first. A host without withdrawal needs a fence, and none ships. An older build rejects a slot or registrar record that holds the new fields. No command converts or recreates them, so after a drain keep every record pending an authorized reconciliation.
 
 ## Before activation
 
