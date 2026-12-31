@@ -196,6 +196,16 @@ type workflowRun struct {
 	RunAttempt int       `json:"run_attempt"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
+	// What VerifiedQueue checks before a run may have a shared listener.
+	Event          string        `json:"event"`
+	Path           string        `json:"path"`
+	HeadSHA        string        `json:"head_sha"`
+	HeadRepository repositoryRef `json:"head_repository"`
+	Referenced     []struct{}    `json:"referenced_workflows"`
+}
+
+type repositoryRef struct {
+	ID int64 `json:"id"`
 }
 
 type job struct {
