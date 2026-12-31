@@ -46,9 +46,10 @@ type fakeNative struct {
 	drift     string // a configuration patch that only clones get
 }
 
+// idleUnit wants the root mount, as systemd adds to a unit with mount settings.
 func idleUnit() map[string]string {
 	return map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "UnitFileState": "static", "Restart": "no",
-		"NeedDaemonReload": "no", "SendSIGKILL": "no", "MemoryMax": "4294967296", "MemoryHigh": "infinity",
+		"Wants": "-.mount", "NeedDaemonReload": "no", "SendSIGKILL": "no", "MemoryMax": "4294967296", "MemoryHigh": "infinity",
 		"Slice": "-.slice", "CPUQuotaPerSecUSec": "2s"}
 }
 
@@ -103,7 +104,13 @@ func (f *fakeNative) systemctl(args []string) ([]byte, error) {
 	switch args[0] {
 	case "show":
 		var blocks []string
-		for _, name := range args[2:] {
+		names := args[2:]
+		if names[0] == "--" {
+			names = names[1:]
+		} else if i := slices.IndexFunc(names, func(n string) bool { return n[0] == '-' }); i >= 0 {
+			return nil, fmt.Errorf("systemctl: invalid option -- '%c'", names[i][1])
+		}
+		for _, name := range names {
 			p := f.units[name]
 			if p == nil {
 				p = map[string]string{"LoadState": "not-found", "ActiveState": "inactive"}

@@ -149,7 +149,7 @@ func TestUserUnitsAreCappedByTheSystemManagerToo(t *testing.T) {
 				return
 			}
 			started(t, r)
-			if r.native.called("--user show --property="+unitProperties+" "+manager) != 0 || r.native.called(manager) == 0 {
+			if r.native.called("--user show --property="+unitProperties+" -- "+manager) != 0 || r.native.called(manager) == 0 {
 				t.Fatalf("the system manager was not asked: %v", r.native.calls)
 			}
 		})
