@@ -242,6 +242,40 @@ func TestLinuxSample(t *testing.T) {
 	}
 }
 
+// A guest booting in a slot that was empty must not count as local work too.
+func TestFirstRunOfAnEmptyUnitIsNotLocalWork(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before string // slot1 one collection earlier, without a control group
+		cpus   int
+	}{
+		"proven empty": {"inactive", 2},
+		"unknown":      {"activating", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := linuxFixture()
+			f.commands["systemctl "+slot1] = unitShow(slot1, tt.before, "")
+			m := newMeter(t, linuxConfig(t.TempDir()), f)
+			warm(t, m, f)
+			f.advance(10 * time.Second)
+			f.set(func() {
+				// Four CPUs: 1.5 busy locally and 2 by the guest for ten seconds.
+				var busy, idle int
+				fmt.Sscanf(f.files["/proc/stat"], "cpu %d 0 0 %d", &busy, &idle)
+				stat := fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\n", busy+3500, idle+500)
+				for i := range 4 {
+					stat += fmt.Sprintf("cpu%d 1 0 0 1 0 0 0 0 0 0\n", i)
+				}
+				f.files["/proc/stat"] = stat
+				f.files[cgroupRoot+group1+"/cpu.stat"] = "usage_usec 20000000\n"
+				f.commands["systemctl "+slot1] = unitShow(slot1, "active", group1)
+			})
+			if s := collect(t, m); s.CPUs != tt.cpus {
+				t.Fatalf("CPUs %d, want %d", s.CPUs, tt.cpus)
+			}
+		})
+	}
+}
+
 func TestGrowth(t *testing.T) {
 	f := linuxFixture()
 	cfg := linuxConfig(t.TempDir())

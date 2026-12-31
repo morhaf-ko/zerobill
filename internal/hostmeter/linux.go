@@ -153,7 +153,8 @@ func (m *Meter) cpuTicks() (busy, total uint64, cores int, err error) {
 
 // localCores is how many cores something other than the slots kept busy between
 // two collections. A slot's use is deducted only if the same run of its unit was
-// measured both times, so anything unsure counts as local.
+// measured both times, or its unit was proven empty the first time, which puts
+// all of the run's use in between. Anything unsure counts as local.
 func localCores(prev ticks, got reading, elapsed time.Duration) (float64, error) {
 	now := got.ticks
 	if now.total <= prev.total || now.busy < prev.busy || prev.total == 0 || elapsed <= 0 {
@@ -161,7 +162,7 @@ func localCores(prev ticks, got reading, elapsed time.Duration) (float64, error)
 	}
 	busy := float64(now.busy-prev.busy) / float64(now.total-prev.total) * float64(got.cores)
 	for name, g := range now.guests {
-		if p, ok := prev.guests[name]; ok && p.invocation == g.invocation && g.usec >= p.usec {
+		if p, ok := prev.guests[name]; ok && (p == usage{} || p.invocation == g.invocation && g.usec >= p.usec) {
 			busy -= float64(g.usec-p.usec) / float64(elapsed.Microseconds())
 		}
 	}
@@ -204,6 +205,7 @@ func (m *Meter) unit(ctx context.Context, unit string, got *reading) error {
 			return fmt.Errorf("%s is %s without a control group", unit, state)
 		}
 		got.resident[unit] = 0
+		got.ticks.guests[unit] = usage{} // the baseline of the next run
 		return nil
 	}
 	if !path.IsAbs(group) || path.Clean(group) != group || path.Base(group) != unit {

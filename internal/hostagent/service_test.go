@@ -602,6 +602,10 @@ func TestConfigRejects(t *testing.T) {
 		"zero Casa ceiling":     {set("shared_mib", 0), "between 1 and 2560"},
 		"Casa above its half":   {set("shared_mib", 2561), "between 1 and 2560"},
 		"Casa's whole ceiling":  {set("shared_mib", 5120), "between 1 and 2560"},
+		"unit without .service": {set("slots", []map[string]any{{"unit": "zerobill-slot1", "profile": "linux"}}), "is invalid"},
+		"studio ceiling below its slot": {func(d *deployment) {
+			d.config["host"], d.config["shared_mib"] = "studio", 2559
+		}, "does not fit the shared ceiling"},
 		"two Casa slots":        {set("slots", []map[string]any{{"unit": unit, "profile": "linux"}, {"unit": "zerobill-slot2.service", "profile": "linux"}}), "exactly one slot"},
 		"profile above ceiling": {func(d *deployment) { section(d, "profiles")["linux"].(map[string]any)["memory_mib"] = 2305 }, "exceeds shared_mib"},
 		"unused profile above ceiling": {func(d *deployment) {

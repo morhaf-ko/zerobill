@@ -281,7 +281,15 @@ func (c *Config) load(p Platform, h *host) error {
 		Horizon: cal.Horizon, DeclaredGrowthMiB: cal.DeclaredGrowthMiB, MemoryStall: hostmeter.Limits(cal.MemoryStall),
 		IOStall: hostmeter.Limits(cal.IOStall), DiskMBps: hostmeter.Limits(cal.DiskMBps),
 		ConservativeAccounting: f.Conservative}, readers)
-	return err
+	if err != nil {
+		return err
+	}
+	// The rules the driver and the supervisor open with, so that init accepts
+	// nothing run would later refuse.
+	if err := h.driver.Guests.Validate(); err != nil {
+		return err
+	}
+	return h.supervisor.Validate()
 }
 
 // identities loads this host's TLS identity, the controller's pinned

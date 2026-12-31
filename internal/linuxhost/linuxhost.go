@@ -336,6 +336,15 @@ func Open(cfg Config, path string, authority Authority, meter Meter, fence Fence
 	return h, nil
 }
 
+// Validate is Open's check of the slot bindings. It runs and changes nothing.
+func (c Config) Validate() error {
+	h := &Host{cfg: c, slots: map[string]Slot{}}
+	if err := h.bind(nil); err != nil {
+		return fmt.Errorf("linuxhost: %w", err)
+	}
+	return nil
+}
+
 // bind validates the slot bindings and picks their backends.
 func (h *Host) bind(run Run) error {
 	if !hostName.MatchString(h.cfg.Host) || len(h.cfg.Slots) == 0 {

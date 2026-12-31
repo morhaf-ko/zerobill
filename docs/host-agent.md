@@ -86,6 +86,9 @@ calibration:                   # measure these; the values here are examples
 
 - The number of slots is the guest cap. A slot takes its memory and CPUs from
   its profile, which must be `profile`. No runner is registered for another size.
+  A unit slot names a `.service` unit.
+- With `shared_mib`, every profile's `memory_mib` plus `overhead_mib` must fit
+  it once for each slot.
 - `label`, `profile` and every owner field except `signing_public_key` are
   spelled and checked as in the
   [controller's config](controller.md). Give both the same values, apart from
