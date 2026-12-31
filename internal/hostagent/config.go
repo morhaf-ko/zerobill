@@ -66,6 +66,7 @@ type file struct {
 	LimaBase              string             `yaml:"lima_base"`
 	SharedMiB             int                `yaml:"shared_mib"`
 	Conservative          bool               `yaml:"conservative_accounting"`
+	Background            *backgroundVM      `yaml:"background_vm"`
 	Calibration           calibration        `yaml:"calibration"`
 }
 
@@ -91,6 +92,19 @@ type fileSlot struct {
 type limits struct {
 	Elevated float64 `yaml:"elevated"`
 	Severe   float64 `yaml:"severe"`
+}
+
+// backgroundVM is hostmeter.BackgroundVM as the file spells it.
+type backgroundVM struct {
+	Name         string `yaml:"name"`
+	LimaHome     string `yaml:"lima_home"`
+	Autostart    string `yaml:"autostart"`
+	CPUs         int    `yaml:"cpus"`
+	MemoryMiB    int    `yaml:"memory_mib"`
+	OverheadMiB  int    `yaml:"overhead_mib"`
+	OverheadCPUs int    `yaml:"overhead_cpus"`
+	Device       uint64 `yaml:"disk_device"`
+	Inode        uint64 `yaml:"disk_inode"`
 }
 
 // calibration holds what the operator measured on this host.
@@ -282,7 +296,7 @@ func (c *Config) load(p Platform, h *host) error {
 		UserUnits: f.UserUnits, Limactl: f.Limactl, LimaBase: f.LimaBase, Heartbeat: c.state(heartbeatFile),
 		Horizon: cal.Horizon, DeclaredGrowthMiB: cal.DeclaredGrowthMiB, MemoryStall: hostmeter.Limits(cal.MemoryStall),
 		IOStall: hostmeter.Limits(cal.IOStall), DiskMBps: hostmeter.Limits(cal.DiskMBps),
-		ConservativeAccounting: f.Conservative}, readers)
+		ConservativeAccounting: f.Conservative, Background: (*hostmeter.BackgroundVM)(f.Background)}, readers)
 	if err != nil {
 		return err
 	}

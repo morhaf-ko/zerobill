@@ -26,6 +26,7 @@ type VZGuest struct {
 	Dir      string // dir
 	VMType   string // vmType
 	Tart     bool   // a Tart clone, which has a name only: Dir and VMType are empty
+	pin      fileID // when set, the disk must be this file
 }
 
 type fileID struct{ device, inode uint64 }
@@ -70,6 +71,9 @@ func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.Fil
 		id, err := vzDisk(lstat, disk)
 		if err != nil {
 			return nil, err
+		}
+		if g.pin != (fileID{}) && id != g.pin {
+			return nil, fmt.Errorf("instance %q does not have its declared disk", g.Instance)
 		}
 		if _, twice := owners[id]; twice {
 			return nil, fmt.Errorf("instance %q shares its disk with another", g.Instance)

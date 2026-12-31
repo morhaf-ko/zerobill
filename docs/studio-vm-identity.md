@@ -13,7 +13,10 @@ When the option is on and an instance runs, one collection:
 
 1. Reads `limactl --tty=false list --format=json`.
 2. Requires the base instance stopped and every other instance either stopped or
-   a configured slot with status `Running`, a host agent PID and a driver PID.
+   a configured slot with status `Running`, a host agent PID and a driver PID. A
+   [declared background VM](studio-attribution.md#a-declared-background-vm) must
+   be running too, and is checked against its pinned size, autostart identifier
+   and disk.
 3. Takes the Lima home from the list's `LimaHome` field, which every instance
    must share. `limactl` resolves `LIMA_HOME`, or `~/.lima`, with links
    followed, in the same invocation and environment that listed the instances.

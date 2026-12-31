@@ -504,6 +504,24 @@ func TestConservativeAccountingIsOptIn(t *testing.T) {
 		if gap := h.meter.Gaps()["lane1"]; strings.Contains(gap, "VZ identity") != (set == true) {
 			t.Errorf("%s: meter gap %q", name, gap)
 		}
+		// A declared background VM reaches the meter only with the option.
+		d.config["background_vm"] = map[string]any{"name": "background", "lima_home": "/Users/ci/.lima",
+			"autostart": "io.lima-vm.autostart.background", "cpus": 4, "memory_mib": 8192, "overhead_mib": 1024,
+			"overhead_cpus": 1, "disk_device": 1, "disk_inode": 2}
+		h, err = d.load().check(d.platform)
+		if set != true {
+			if err == nil || !strings.Contains(err.Error(), "needs conservative accounting") {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		_ = h.meter.Collect(context.Background())
+		if gap := h.meter.Gaps()["lane1"]; !strings.Contains(gap, "declared background VM") {
+			t.Errorf("%s: meter gap %q", name, gap)
+		}
 	}
 }
 

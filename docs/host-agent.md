@@ -78,6 +78,16 @@ systemctl: /usr/bin/systemctl  # unit slots; add user_units: true for user units
 # lima_base: zerobill-base
 shared_mib: 2560               # ceiling over all managed guests, required on casa
 # conservative_accounting: true  # studio only, off by default
+# background_vm:                 # needs conservative_accounting, off by default
+#   name: example                # a Lima VZ instance that is no slot
+#   lima_home: /Users/ci/.lima   # the home limactl lists the slots from
+#   autostart: io.lima-vm.autostart.example  # its autoStartedIdentifier
+#   cpus: 4                      # as limactl lists it
+#   memory_mib: 8192
+#   overhead_mib: 2048           # measured, on top of memory_mib
+#   overhead_cpus: 1
+#   disk_device: 16777230        # stat -f '%d %i' <lima_home>/<name>/disk
+#   disk_inode: 123456
 calibration:                   # measure these; the values here are examples
   os_margin_mib: 2048
   service_url: http://127.0.0.1:8080/healthz   # the protected service
@@ -120,6 +130,9 @@ calibration:                   # measure these; the values here are examples
   way out holds them too, as `attribution` or `releasing`, until no VM runs. To
   roll back, remove the setting and restart `run`. Accepted jobs keep running and
   their charges stay. Idle listeners are withdrawn, as after any restart.
+- [`background_vm`](studio-attribution.md#a-declared-background-vm) reserves
+  capacity for one Lima VM that is not a CI guest. While it is set, no guest's
+  charge is ever released, so it is for checking capacity only.
 - [Casa has stricter limits](#casa-shares-its-ceiling), which every command but
   `watchdog` enforces.
 - `service_url` must use a literal loopback or private IP and a port.

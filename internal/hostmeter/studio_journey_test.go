@@ -39,6 +39,8 @@ type mac struct {
 	runners   map[string]bool   // registrations by name
 	jobs      map[string]int64  // job ID a runner holds
 	lsofs     int
+	autostart map[string]string // autoStartedIdentifier by instance
+	opening   func()            // runs once, as lsof reads the open disks
 }
 
 func (m *mac) Register(_ context.Context, _, _ int64, name, _ string) ([]byte, error) {
@@ -118,7 +120,12 @@ func (m *mac) run(_ context.Context, _ []byte, path string, args ...string) ([]b
 		return []byte(out), nil
 	case "lsof":
 		m.lsofs++
-		return m.lsof(args)
+		out, err := m.lsof(args)
+		if change := m.opening; change != nil {
+			m.opening = nil
+			change()
+		}
+		return out, err
 	}
 	name := args[len(args)-1]
 	switch args[1] {
@@ -129,7 +136,8 @@ func (m *mac) run(_ context.Context, _ []byte, path string, args ...string) ([]b
 				"config": map[string]any{"plain": true, "propagateProxyEnv": false,
 					"networkOpts": map[string]any{"hostLoopback": false}, "hostResolver": map[string]any{"enabled": false},
 					"ssh": map[string]any{"forwardAgent": false, "forwardX11": false, "loadDotSSHPubKeys": false}},
-				"dir": filepath.Join(m.home, name), "vmType": "vz", "LimaHome": m.home}
+				"dir": filepath.Join(m.home, name), "vmType": "vz", "LimaHome": m.home,
+				"autoStartedIdentifier": m.autostart[name]}
 			if m.instances[name] == "Running" {
 				i["hostAgentPID"], i["driverPID"] = 41, 41
 			}
@@ -194,6 +202,7 @@ type studio struct {
 	public               ed25519.PublicKey
 	private              ed25519.PrivateKey
 	seq                  uint64
+	background           *hostmeter.BackgroundVM // nil unless declared
 
 	// The process now running. booted once it has ticked, before which it takes
 	// no lease.
@@ -218,7 +227,7 @@ func newStudio(t *testing.T) *studio {
 	}
 	s := &studio{t: t, record: filepath.Join(dir, "slots.json"), ledger: filepath.Join(dir, "ledger.json"),
 		beat: filepath.Join(dir, "heartbeat"), m: &mac{home: filepath.Join(dir, "lima"),
-			instances: map[string]string{"zerobill-base": "Stopped"}, procs: map[int]string{}, pid: 100, runners: map[string]bool{}, jobs: map[string]int64{}}}
+			instances: map[string]string{"zerobill-base": "Stopped"}, procs: map[int]string{}, pid: 100, runners: map[string]bool{}, jobs: map[string]int64{}, autostart: map[string]string{}}}
 	if err := errors.Join(os.Mkdir(s.m.home, 0o700), linuxhost.Init(s.record), supervisor.Init(s.ledger)); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +263,7 @@ func (s *studio) restart(conservative bool) {
 	var err error
 	s.meter, err = hostmeter.New(hostmeter.Config{OS: "darwin", Slots: studioSlots, Limactl: limactl,
 		LimaBase: "zerobill-base", Heartbeat: s.beat, Horizon: 2 * time.Minute, DiskMBps: hostmeter.Limits{Elevated: 100, Severe: 400},
-		ConservativeAccounting: conservative}, hostmeter.Readers{Run: m.run, Now: func() time.Time {
+		ConservativeAccounting: conservative, Background: s.background}, hostmeter.Readers{Run: m.run, Now: func() time.Time {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if live {

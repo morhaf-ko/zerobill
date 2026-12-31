@@ -141,6 +141,31 @@ measured after its VM exited. With the option on, the macOS meter reports that
 zero only when no VM process runs at all, so a finished guest stays charged, and
 new starts wait, until the other VMs exit.
 
+### A declared background VM
+
+[`background_vm`](host-agent.md#config) lets conservative accounting count one
+Lima VZ instance that is not a slot as local demand, so that its presence alone
+does not hold starts. The meter only reads it. Each sample requires `limactl` to
+list it as running in the pinned Lima home with the pinned CPUs, memory and
+autostart identifier, and the [identity check](studio-vm-identity.md) to find one
+VM process holding the disk with the pinned device and inode. It may have any
+PID, but the PID must not change during the check. Its autostart identifier then
+does not count as something else that can start CI guests. Its whole memory and
+CPUs, with the overhead, are reserved on top of what the readings already show,
+and nothing of it is added back.
+
+This checks capacity only. While it is declared the meter reports zero for no
+stopped slot, even when no VM runs at all, so every guest keeps its charge and
+the supervisor stops starting once one exits. Nothing yet ties an exit, or memory
+returned, to one run of a guest. `start_guests` is refused on Studio, and no
+guest should be started by other means with this set. Removing the setting and
+restarting `run` does not release a charge by itself: the rule above then
+applies, which needs no VM process at all.
+
+The background VM must be listed from the same Lima home as the slots and have
+its disk at `<name>/disk`. One observed reboot kept a disk's device and inode. If
+either changes, starts are held until the config is updated.
+
 ## How a real Mac vouches for a running VM
 
 `limactl list` says which instances run. `ps` says how many VM processes run.
