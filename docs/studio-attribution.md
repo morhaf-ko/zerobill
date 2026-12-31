@@ -206,6 +206,21 @@ each instance, which a meter could match against `ps`. That adds a dependency an
 new isolation, performance and overhead gates, so it needs a separate decision.
 No QEMU meter is built.
 
+## One measured Tart exit
+
+On an Apple silicon Mac with Tart 2.43.0 and Softnet 0.26.0, two disposable
+Debian 13 Linux clones with 2 CPUs and 4 GiB ran one after the other. Each ran a
+dummy that allocated 1 GiB of random data for 8 seconds. From the last sample
+with the guest running to the first with it stopped, the host's estimated
+available memory rose by 3173 MiB and 3182 MiB. Swap did not change, pressure
+stayed normal and the four Lima VM processes already running stayed the same.
+
+The estimate covers the whole host, so other work moves it, and it says nothing
+about one VM's memory. It is not a release signal on its own. These were two runs
+on one host, not production use, and no slot's charge was released from them. The
+[dummy trial](testing.md#studio-linux-handoff-trial) has since gained a check that
+the clone's VM process is gone, which has only been compiled.
+
 ## Validation plan
 
 Fixture tests cover these, on synthetic hosts:
@@ -259,4 +274,4 @@ Checks 4 and 5 need several guests, which no command starts.
 - Apple forum pages refused automated fetches, so none is cited. macOS release
   notes were not reviewed.
 - Absence of an interface in these sources does not prove that none exists.
-- No Lima guest ran and no memory was measured.
+- The review ran no Lima guest and measured no memory.

@@ -575,9 +575,12 @@ TART_HOME=/absolute/path/to/trial-home ZEROBILL_TART_TRIAL=dummy \
 
 The test [identifies the VM processes](studio-vm-identity.md) before each clone,
 while the clone runs and before deleting it. The named Lima guests must keep the
-same PIDs, the running clone's disk must be open in exactly one more VM process,
-and that process must be gone before the delete. A mismatch before the input
-leaves the clone running without it.
+same PIDs and the running clone's disk must be open in exactly one more VM
+process. After `tart run` exits, `kill(pid, 0)` must answer `ESRCH` for that
+process, the other VM processes must be the named guests' alone, and the clone's
+disk must still be the same regular file, by device and inode, as when it was
+cloned. Only then is the clone deleted. A mismatch before the input leaves the
+clone running without it, and one after shutdown leaves it stopped.
 
 The test checks the result before shutdown because both success and failure
 power off the guest. It deletes each successful clone after Tart reports it
