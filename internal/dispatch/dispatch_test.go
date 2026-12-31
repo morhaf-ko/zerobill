@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -797,6 +798,65 @@ func TestARestartedControllerNeedsBothHostsAgain(t *testing.T) {
 	w.down[Casa] = false
 	w.steps(4)
 	w.guests(3, 0)
+}
+
+// A Casa-only controller asks Studio nothing, keeps every rule Casa has to meet
+// and cannot trade state files with one for both hosts.
+func TestCasaOnlyKeepsCasasRulesAndItsOwnState(t *testing.T) {
+	w := newWorld(t)
+	w.asking = func(host string) {
+		if host == Studio {
+			t.Error("Studio was asked")
+		}
+	}
+	if err := w.d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	both, shared := w.cfg, w.path
+	w.cfg = Config{Writer: "controller", Needs: both.Needs, CasaOnly: true,
+		Owners: map[int64]Owner{1: {Key: testKey(1), Repos: []int64{10}}}}
+	w.path = filepath.Join(filepath.Dir(shared), "casa-only.json")
+	if err := InitCasaOnly(w.path); err != nil {
+		t.Fatal(err)
+	}
+	for path, cfg := range map[string]Config{shared: w.cfg, w.path: both} {
+		if _, err := Open(cfg, path, w); err == nil || !strings.Contains(err.Error(), "casa_only") {
+			t.Fatalf("casa_only %t took over the other state: %v", cfg.CasaOnly, err)
+		}
+	}
+	w.open()
+	w.add(1, 1)
+	w.steps(4)
+	w.guests(0, 1)
+	w.take(Casa)
+
+	// A restart keeps the job and offers nothing until Casa proves itself again.
+	w.down[Casa] = true
+	w.restart()
+	late := w.add(1, 1)[0]
+	if r := w.steps(2); r.Offers[late] != "" || !unprovenAlert(r, Casa) {
+		t.Fatalf("offered without proof: %+v", r)
+	}
+	if _, uncertain := w.d.Outstanding(); uncertain != 1 {
+		t.Fatalf("%d uncertain hosts while Casa is away", uncertain)
+	}
+	w.down[Casa] = false
+	w.steps(4)
+	w.guests(0, 2)
+
+	// Rollback drains Casa and is then clear without Studio.
+	if err := w.d.Freeze(true); err != nil {
+		t.Fatal(err)
+	}
+	w.steps(5)
+	w.guests(0, 1)
+	for _, g := range w.fakes[Casa].guests {
+		g.Done = true
+	}
+	w.steps(4)
+	if held, uncertain := w.d.Outstanding(); held != 0 || uncertain != 0 {
+		t.Fatalf("held %d, uncertain %d", held, uncertain)
+	}
 }
 
 func TestAHostShrunkAfterItsReadRefusesTheLease(t *testing.T) {
