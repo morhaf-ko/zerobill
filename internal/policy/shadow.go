@@ -148,14 +148,19 @@ type PollingListener struct{ Requested, Actual string }
 // one idle slot, never more than one of those. Keys include the attempt.
 func PollingClaims(queued []string, listeners []PollingListener) map[string]bool {
 	covered := map[string]bool{}
+	for _, l := range listeners {
+		if l.Actual != "" {
+			covered[l.Actual] = true
+		}
+	}
 	idle := 0
 	for _, l := range listeners {
 		switch {
 		case l.Actual != "":
-			covered[l.Actual] = true
-		case l.Requested != "":
+		case l.Requested != "" && !covered[l.Requested]:
 			covered[l.Requested] = true
 		default:
+			// Its requested job went elsewhere, so it can take another one.
 			idle++
 		}
 	}

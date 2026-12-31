@@ -165,6 +165,19 @@ func TestPollingClaimsAfterReassignment(t *testing.T) {
 	}
 }
 
+func TestPollingClaimsSwappedRequest(t *testing.T) {
+	// The guest started for "b" took "c". The guest started for "c" now
+	// stands idle and covers "b", so neither job needs another start.
+	for _, listeners := range [][]PollingListener{
+		{{Requested: "b", Actual: "c"}, {Requested: "c"}},
+		{{Requested: "c"}, {Requested: "b", Actual: "c"}},
+	} {
+		if got := PollingClaims([]string{"b", "c"}, listeners); !got["b"] || !got["c"] {
+			t.Errorf("%v => %v", listeners, got)
+		}
+	}
+}
+
 func TestCutoverAndRollbackWithPendingWork(t *testing.T) {
 	// A pending assignment survives a lost connection. No replacement
 	// scheduler can start until both the assignment and writer are cleared.

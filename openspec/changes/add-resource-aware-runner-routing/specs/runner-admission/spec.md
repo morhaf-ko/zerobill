@@ -6,7 +6,19 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ### Requirement: Give local work priority on Studio
 
-Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand, forecast growth, measured overhead and all starting, idle, active, draining or uncertain commitments exactly once. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
+Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
+
+#### Scenario: Studio cannot measure a running guest's resident memory
+
+- **WHEN** a fresh, complete inventory accounts for every VM and only a known running guest's resident memory is unavailable
+- **THEN** the default policy SHALL block another start
+- **AND** with conservative accounting explicitly enabled, Studio MAY admit another guest only if the lower bound on available memory covers all full commitments and the new charge after deductions, with no credit for unknown residency and all other gates satisfied
+- **AND** unknown residency SHALL never count as proof of memory return
+
+#### Scenario: Studio cannot prove the guest inventory or shutdown
+
+- **WHEN** a guest is missing, an unrelated VM is present, evidence is invalid or stale, or shutdown is uncertain
+- **THEN** Studio SHALL refuse new starts even with conservative accounting enabled, retain uncertain charges and preserve accepted jobs
 
 #### Scenario: Standard Linux trial
 
