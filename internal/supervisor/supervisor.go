@@ -389,6 +389,19 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	if at := current().Round(0); !old && s.state.Cutoff.Sub(at) > ClockSkew {
 		s.state.Cutoff = at
 	}
+	// Nor may a guest's timers wait for the clock to catch up, so one dated that
+	// far ahead starts over. Times that kept their monotonic readings are never
+	// ahead by this comparison, and go on counting.
+	if at := current(); !old {
+		for _, g := range s.state.Guests {
+			if g.Since.Sub(at) > ClockSkew {
+				g.Since = at
+			}
+			if g.Pending.Sub(at) > ClockSkew {
+				g.Pending = at
+			}
+		}
+	}
 	var r Report
 	var o Observation
 	var err error
