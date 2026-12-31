@@ -125,14 +125,16 @@ offers, so there is no automatic failover from a host that stays away. Rebooting
 it is not enough: it has to come back and accept a lease.
 
 A host gets a new offer only when its status shows all of these. Otherwise the
-other host may take the job, and the report says what is missing:
+other host may take the job if it qualifies.
 
 - it accepted the owner's lease from the previous renewal;
 - it lists the job's repository for that owner;
 - its clock is within 5 seconds of the controller's.
 
-This costs one renewal interval before the first offers after a controller start
-or restart, a host restart or a lost lease. A failure that begins after an
+The first renewal after a restart sends leases without offering new work.
+This wait is silent. If an owner's queue read fails every other renewal,
+that owner can keep waiting. Check for two consecutive successful reads.
+A failure that begins after an
 accepted lease can still leave the next offer on that host until it accepts again.
 
 To recover, synchronize the clocks, or add the repository to the host's config
