@@ -232,6 +232,7 @@ func (s *Supervisor) Drain(now time.Time, raw, sig []byte) error {
 		s.state.Holders = append(s.state.Holders, d.Holder)
 		// Only an inventory sampled after this can prove the host is free.
 		s.mark(now)
+		s.samples, s.sampled = 0, time.Time{}
 	}
 	err := s.save()
 	// An unsaved drain still applies; an unsaved resume must not.
@@ -244,15 +245,19 @@ func (s *Supervisor) Drain(now time.Time, raw, sig []byte) error {
 
 // Released is the receipt a launcher waits for before loading a model: its drain
 // is on disk, and an inventory sampled after the latest drain, and still fresh,
-// shows no guest left. It does not say how much memory is free.
+// shows no guest left. It does not say how much memory is free. A restart starts
+// the sample count again. The inventory's age is read from both the caller's time
+// and the supervisor's clock, so neither an old now nor a clock set back keeps it
+// fresh.
 func (s *Supervisor) Released(now time.Time, holder string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lock == nil {
 		return false
 	}
-	return slices.Contains(s.state.Holders, holder) && len(s.state.Guests) == 0 &&
+	return slices.Contains(s.state.Holders, holder) && len(s.state.Guests) == 0 && s.samples >= receiptSamples &&
 		s.emptyAt.After(s.state.Cutoff) && now.Sub(s.emptyAt) >= 0 && now.Sub(s.emptyAt) < sampleFresh &&
+		s.since(s.inventoried) < sampleFresh &&
 		s.save() == nil // writes only if an earlier write failed
 }
 

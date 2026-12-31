@@ -507,6 +507,10 @@ func TestReceiptNeedsAnInventoryAfterTheDrainAndADrainOnDisk(t *testing.T) {
 	if h.s.Released(h.now, "ai") {
 		t.Fatal("receipt from an inventory sampled before the drain")
 	}
+	h.ticks(2)
+	if h.s.Released(h.now, "ai") {
+		t.Fatal("receipt on the second sample since the drain")
+	}
 	h.tick()
 	if !h.s.Released(h.now, "ai") {
 		t.Fatal("no receipt")
@@ -521,6 +525,12 @@ func TestReceiptNeedsAnInventoryAfterTheDrainAndADrainOnDisk(t *testing.T) {
 	h.host.set(func(f *fakeHost) { f.obs.At, f.obs.Watchdog = h.now, h.now })
 	if _, err := h.s.Tick(context.Background(), h.now); err == nil {
 		t.Fatal("tick saved")
+	}
+	for range 2 {
+		h.advance()
+		if _, err := h.s.Tick(context.Background(), h.now); err == nil {
+			t.Fatal("tick saved")
+		}
 	}
 	if h.s.Released(h.now, "render") {
 		t.Fatal("receipt for a drain a restart would forget")
@@ -680,6 +690,80 @@ func TestARestartKeepsTheDrainsCutoff(t *testing.T) {
 	}
 }
 
+// receipts ticks once for each expected answer to the holder "ai".
+func (h *harness) receipts(want ...bool) {
+	h.t.Helper()
+	for i, w := range want {
+		h.tick()
+		if got := h.s.Released(h.now, "ai"); got != w {
+			h.t.Fatalf("tick %d: receipt %v", i, got)
+		}
+	}
+}
+
+// The clock is set back ten seconds and no Tick has run since. The inventory
+// from before the drain is then stamped later than the drain, so only the order
+// of events shows that it is too old.
+func TestNoReceiptFromBeforeADrainAfterAClockSetBack(t *testing.T) {
+	h := newHarness(t)
+	h.ticks(3)
+	before := h.host.obs // the meter's last sample, finished before the drain
+	h.now = h.now.Add(-10 * time.Second)
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	// The last Tick's inventory, once the clock has passed its stamp again.
+	if h.s.Released(before.At.Add(time.Second), "ai") {
+		t.Fatal("receipt from the inventory before the drain")
+	}
+	// A meter that keeps answering with that sample earns none either.
+	h.host.cached = &before
+	h.receipts(false, false, false, false)
+	h.host.cached = nil
+	// The repeated sample was the first one read since the drain.
+	h.receipts(false, true)
+}
+
+func TestASampleReadWhileADrainArrivesIsNotCounted(t *testing.T) {
+	h := newHarness(t)
+	p := h.hold("observe")
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	p.finishTick()
+	h.receipts(false, false, true)
+	// A second holder's drain starts the count again for everyone.
+	if err := h.drain("render", false); err != nil {
+		t.Fatal(err)
+	}
+	h.receipts(false, false, true)
+	h.restart()
+	if h.s.Released(h.now, "ai") {
+		t.Fatal("receipt before the restarted supervisor has read the host")
+	}
+	h.receipts(false, false, true)
+}
+
+// Released is told an old time, as after a sleep or a clock set back between the
+// caller reading it and asking. The supervisor's own clock still ages the
+// inventory out.
+func TestAnOldTimeDoesNotKeepAReceiptFresh(t *testing.T) {
+	h := newHarness(t)
+	pass := h.slowness()
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	h.receipts(false, false, true)
+	pass(sampleFresh - time.Second)
+	if !h.s.Released(h.now, "ai") {
+		t.Fatal("no receipt")
+	}
+	pass(time.Second)
+	if h.s.Released(h.now, "ai") {
+		t.Fatal("receipt from an inventory 15 seconds old")
+	}
+}
+
 // The directory sync fails after the rename has put the resume on disk. The
 // resume is refused, so the disk has to say held again.
 func TestAResumeThatFailsAfterTheRenameLeavesTheDrainOnDisk(t *testing.T) {
@@ -687,7 +771,7 @@ func TestAResumeThatFailsAfterTheRenameLeavesTheDrainOnDisk(t *testing.T) {
 	if err := h.drain("ai", false); err != nil {
 		t.Fatal(err)
 	}
-	h.tick()
+	h.ticks(2)
 	dir := filepath.Dir(h.path)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	// Write and search only: files can be renamed, the directory cannot be opened.

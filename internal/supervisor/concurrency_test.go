@@ -241,6 +241,10 @@ func TestDrainDuringAStartKeepsTheCharge(t *testing.T) {
 	}
 	h.ticks(2)
 	h.want()
+	if h.s.Released(h.now, "ai") {
+		t.Fatal("receipt on the second sample since the drain")
+	}
+	h.tick()
 	if !h.s.Released(h.now, "ai") {
 		t.Fatal("no receipt")
 	}
@@ -290,7 +294,7 @@ func TestDrainAtAnyHostCallStopsLaterStarts(t *testing.T) {
 			return // every call has had its turn
 		}
 		h.host.entering = nil
-		h.ticks(2) // a receipt needs an inventory sampled after the drain
+		h.ticks(3) // a receipt needs the third sample read since the drain
 		if len(h.host.started) != allowed || len(h.names()) != 0 || !h.s.Released(h.now, "ai") {
 			t.Fatalf("drain at call %d: %d starts, %d allowed, guests %v", at, len(h.host.started), allowed, h.names())
 		}
@@ -446,6 +450,7 @@ func TestASlowReadDoesNotFreshenTheSample(t *testing.T) {
 			if err := h.drain("ai", false); err != nil {
 				t.Fatal(err)
 			}
+			h.ticks(2)                     // so the slow one below is the third
 			h.now = h.now.Add(time.Minute) // well after the drain
 			h.host.set(func(f *fakeHost) { f.obs.At, f.obs.Watchdog = h.now.Add(-c.old), h.now })
 			h.host.entering = func(string) { pass(c.read) }
@@ -540,8 +545,8 @@ func TestASampleTakenDuringObserveIsUsable(t *testing.T) {
 }
 
 // Both ways a host may stamp a sample, on the real clock: before Tick, as a
-// periodic meter does, and inside Observe. Each start, release and receipt must
-// follow from the next sample, with no wait.
+// periodic meter does, and inside Observe. Each start and release must follow
+// from the next sample, and a receipt from the third, with no wait.
 func TestTheRealClockProvesStartsReleasesAndReceipts(t *testing.T) {
 	for name, inside := range map[string]bool{"before Tick": false, "inside Observe": true} {
 		t.Run(name, func(t *testing.T) {
@@ -597,9 +602,11 @@ func TestTheRealClockProvesStartsReleasesAndReceipts(t *testing.T) {
 			if err := h.drain("ai", false); err != nil {
 				t.Fatal(err)
 			}
-			tick()
-			if !h.s.Released(time.Now(), "ai") {
-				t.Fatal("no receipt")
+			for _, receipt := range []bool{false, false, true} {
+				tick()
+				if got := h.s.Released(time.Now(), "ai"); got != receipt {
+					t.Fatalf("receipt %v", got)
+				}
 			}
 		})
 	}

@@ -17,7 +17,9 @@
 // Any fresh sample may show a guest. A guest's absence releases nothing, and an
 // empty host gives no drain receipt, unless the sample was taken after the last
 // start, shutdown and drain. With ConservativeAccounting the sample must also
-// account for every VM.
+// account for every VM. A receipt does not trust timestamps for the drain: it
+// waits for the third distinct sample read since then, which Host's sampling
+// rules place after it even when the clock has been set back.
 //
 // Each job attempt gets three guests. One counts from before the host is asked to
 // start it, so neither new leases nor restarts reset the count. It is given back
@@ -55,11 +57,15 @@ const (
 	// pendingLimit is how long a withdrawal or shutdown may report ErrPending
 	// before it is alerted as quarantined.
 	pendingLimit = 5 * time.Minute
-	maxServed    = 256
-	maxTries     = 3
-	maxTracked   = 16
-	maxLinux     = 3
-	maxMacOS     = 1
+	// receiptSamples is the distinct samples a drain receipt needs. The first may
+	// have been finished before the drain and the second begun before it; only the
+	// third is sure to have begun after it.
+	receiptSamples = 3
+	maxServed      = 256
+	maxTries       = 3
+	maxTracked     = 16
+	maxLinux       = 3
+	maxMacOS       = 1
 )
 
 // Guest phases. A guest keeps its full charge in every one of them.
@@ -183,6 +189,9 @@ func (g *Guest) unassigned() bool { return g.Phase == starting || g.Phase == idl
 // Withdraw and Destroy return an error wrapping ErrPending while work that needs
 // no attention is under way.
 type Host interface {
+	// Observe may answer with a sample taken before the call, but only with the
+	// latest one finished. Samples are taken one at a time and each has its own
+	// At. Drain receipts rest on this.
 	Observe(ctx context.Context) (Observation, error)
 	// Verify rechecks that the repository is still the owner's, private and
 	// trusted, right before a listener is registered for it or kept.
@@ -240,6 +249,11 @@ type Supervisor struct {
 	strays      int
 	inventoried time.Time
 	unsaved     error
+
+	// samples counts the distinct samples read by Observe calls made since the
+	// latest drain or Open, and sampled is the At of the last one counted.
+	samples int
+	sampled time.Time
 }
 
 // Open takes over an initialized ledger. A missing, locked or unreadable one is
@@ -406,11 +420,16 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	var r Report
 	var o Observation
 	var err error
+	drains := s.state.DrainSeq
 	s.away(func() { o, err = s.host.Observe(ctx) })
 	// Evidence is judged as it arrives: the sample and the watchdog's beat may
 	// have aged out while the host was being read.
 	arrived := current()
 	valid := err == nil && usable(arrived, o)
+	// A drain that arrived during the read leaves this sample out of its count.
+	if valid && drains == s.state.DrainSeq && !o.At.Equal(s.sampled) {
+		s.samples, s.sampled = s.samples+1, o.At
+	}
 	// Only a sample taken after the last start, shutdown and drain proves that
 	// something is gone.
 	recent := o.At.After(s.state.Cutoff)
