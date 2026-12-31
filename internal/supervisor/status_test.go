@@ -65,7 +65,7 @@ func TestStatusReportsWhoHoldsEachAttempt(t *testing.T) {
 	st, err := h.s.Status()
 	running := Commitment{Owner: 1, Live: true, Running: first.Key(1)}
 	want := []Commitment{running, {Owner: 1, Live: true, Listening: second.Key(1)}}
-	if err != nil || !slices.Equal(st.Guests, want) || !slices.Equal(st.Served, []string{first.Key(1)}) || st.Seq[1] != h.seq ||
+	if err != nil || !maps.EqualFunc(st.Repos, map[int64][]int64{1: {10, 11}, 2: {20}}, slices.Equal) || !slices.Equal(st.Guests, want) || !slices.Equal(st.Served, []string{first.Key(1)}) || st.Seq[1] != h.seq ||
 		st.Boot != "boot-1" || st.Closed != "" || st.Slots != 3 || st.ConfiguredSlots != 3 || !maps.Equal(st.Guaranteed, map[string]int{"linux": 4096}) {
 		t.Fatalf("%+v %v", st, err)
 	}

@@ -124,8 +124,23 @@ guest for it. A host that cannot be read, or that refuses new leases, keeps its
 offers, so there is no automatic failover from a host that stays away. Rebooting
 it is not enough: it has to come back and accept a lease.
 
-A host refuses a lease when the controller's clock is more than 5 seconds ahead
-of its own, or 30 seconds or more behind. Keep all three clocks synchronized.
+A host gets a new offer only when its status shows all of these. Otherwise the
+other host may take the job, and the report says what is missing:
+
+- it accepted the owner's lease from the previous renewal;
+- it lists the job's repository for that owner;
+- its clock is within 5 seconds of the controller's.
+
+This costs one renewal interval before the first offers after a controller start
+or restart, a host restart or a lost lease. A failure that begins after an
+accepted lease can still leave the next offer on that host until it accepts again.
+
+To recover, synchronize the clocks, or add the repository to the host's config
+and restart its supervisor. No dispatch state needs editing: the next accepted
+lease reopens the host and releases what it no longer holds.
+
+A host remembers the last lease it accepted until it reboots. Reboot both before
+starting from a new dispatch state, or the dispatcher sends nothing.
 
 Drain before removing an owner from the config: freeze, then wait until nothing
 is held or unreadable. The dispatcher refuses to open a state that holds offers

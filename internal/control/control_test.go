@@ -798,7 +798,12 @@ func TestAQueuedJobStartsOneGuestOverTheTransport(t *testing.T) {
 	defer d.Close()
 
 	job := supervisor.Job{Repo: 10, Run: 1, ID: 1, Attempt: 1, Profile: "linux"}
-	r, err := d.Tick(ctx, time.Now(), map[int64]dispatch.Demand{1: {Jobs: []supervisor.Job{job}}})
+	demand := map[int64]dispatch.Demand{1: {Jobs: []supervisor.Job{job}}}
+	// The first Tick offers nothing: each host must accept a lease first.
+	if r, err := d.Tick(ctx, time.Now(), demand); err != nil || len(r.Alerts) != 0 || len(r.Offers) != 0 {
+		t.Fatal(r, err)
+	}
+	r, err := d.Tick(ctx, time.Now(), demand)
 	if err != nil || len(r.Alerts) != 0 || len(r.Offers) != 1 {
 		t.Fatal(r, err)
 	}

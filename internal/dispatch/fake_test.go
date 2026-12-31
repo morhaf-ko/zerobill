@@ -71,7 +71,8 @@ type world struct {
 	supervisors map[string]*supervisor.Supervisor
 	fakes       map[string]*fakeHost
 
-	down, dropped, unacked map[string]bool // unreadable, lease lost, reply lost
+	down, dropped, unacked map[string]bool          // unreadable, lease lost, reply lost
+	skew                   map[string]time.Duration // a host's clock minus the controller's
 	sending                func(host string)
 
 	queue    map[int64][]supervisor.Job
@@ -84,8 +85,12 @@ func (w *world) Status(_ context.Context, host string) (supervisor.Status, error
 	if w.down[host] {
 		return supervisor.Status{}, errLink
 	}
-	return w.supervisors[host].Status()
+	st, err := w.supervisors[host].Status()
+	st.Now = w.hostNow(host)
+	return st, err
 }
+
+func (w *world) hostNow(host string) time.Time { return w.now.Add(w.skew[host]) }
 
 func (w *world) Send(_ context.Context, host string, raw, sig []byte) error {
 	if w.down[host] || w.dropped[host] {
@@ -94,7 +99,7 @@ func (w *world) Send(_ context.Context, host string, raw, sig []byte) error {
 	if w.sending != nil {
 		w.sending(host)
 	}
-	if err := w.supervisors[host].Accept(w.now, raw, sig); err != nil {
+	if err := w.supervisors[host].Accept(w.hostNow(host), raw, sig); err != nil {
 		return err
 	}
 	if w.unacked[host] {
@@ -140,7 +145,7 @@ func newWorld(t *testing.T, change ...func(*supervisor.Config)) *world {
 			2: {Key: testKey(2), Repos: []int64{20}},
 		}},
 		supervisors: map[string]*supervisor.Supervisor{}, fakes: map[string]*fakeHost{},
-		down: map[string]bool{}, dropped: map[string]bool{}, unacked: map[string]bool{},
+		down: map[string]bool{}, dropped: map[string]bool{}, unacked: map[string]bool{}, skew: map[string]time.Duration{},
 		queue: map[int64][]supervisor.Job{}, withheld: map[int64][]int64{}, failed: map[int64]bool{},
 	}
 	for _, name := range hosts {
@@ -205,6 +210,15 @@ func (w *world) restart() {
 	w.open()
 }
 
+// handshake is the first Tick after a start: it offers nothing new, and sends the
+// leases the hosts must accept before they get work.
+func (w *world) handshake() {
+	w.t.Helper()
+	if r := w.controllerTick(); len(r.Offers) != 0 {
+		w.t.Fatalf("offered before a host accepted a lease: %+v", r)
+	}
+}
+
 // add queues n jobs for an owner and returns their attempt keys.
 func (w *world) add(owner int64, n int) (keys []string) {
 	for range n {
@@ -244,8 +258,9 @@ func (w *world) hostTick() {
 	w.now = w.now.Add(5 * time.Second)
 	for _, name := range hosts {
 		f := w.fakes[name]
-		f.obs.At, f.obs.Watchdog = w.now, w.now
-		if _, err := w.supervisors[name].Tick(context.Background(), w.now); err != nil {
+		at := w.hostNow(name)
+		f.obs.At, f.obs.Watchdog = at, at
+		if _, err := w.supervisors[name].Tick(context.Background(), at); err != nil {
 			w.t.Fatal(err)
 		}
 	}

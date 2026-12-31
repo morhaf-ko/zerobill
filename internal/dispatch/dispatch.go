@@ -9,6 +9,11 @@
 // its offers. An owner with offers must stay configured until they are released,
 // since only its key can sign the lease that releases them.
 //
+// A host therefore gets a new offer only from an owner whose lease from the
+// previous Tick its status shows as accepted, only for a repository it lists for
+// that owner, and only while its clock is within supervisor.ClockSkew of the
+// controller's. After a start, a restart or a missed lease, that costs one Tick.
+//
 // New offers wait until each host has shown that it can run the shared label
 // with every slot full. A host that showed it may then go unreadable while the
 // other keeps taking work. Every lease also carries the label's memory
@@ -142,10 +147,21 @@ type Dispatcher struct {
 	// guarantee. It is never saved: what it was checked against changes only
 	// with a restart.
 	proven map[string]bool
+	// sent holds the sequence number of each lease the previous Tick sent. It is
+	// never saved, so a restarted controller waits to see a lease accepted.
+	sent map[lease]uint64
+}
+
+// lease addresses one owner's lease to one boot of one host.
+type lease struct {
+	host, boot string
+	owner      int64
 }
 
 // Init writes an empty state file and refuses to replace one. Use it only while
-// no host holds a lease or guest from an earlier state.
+// no host holds a lease or guest from an earlier state. A host keeps the last
+// sequence number it accepted until it reboots, so reboot every host that had a
+// lease from an earlier state, or every Tick refuses the new one.
 func Init(path string) error {
 	raw, err := json.Marshal(state{Version: stateVersion})
 	if err != nil {
@@ -289,19 +305,24 @@ type capacity struct {
 
 // Tick reads both hosts, releases what they prove free, offers what fits and
 // sends each owner's leases. The error reports state that could not be saved or
-// trusted, after which nothing is sent.
+// trusted, after which nothing is sent. now is the current time, read right
+// before the call: hosts' clocks are compared with it.
 func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]Demand) (Report, error) {
+	began := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.lock == nil {
 		return Report{}, os.ErrClosed
 	}
 	var r Report
-	status, err := d.observe(ctx, &r)
+	status, skewed, err := d.observe(ctx, now, began, &r)
 	if err != nil {
 		return r, err
 	}
 	queued, order := d.queued(demand, &r)
+	unlisted(status, queued, order, &r)
+	accepted := d.accepted(status, &r)
+	d.sent = nil // only leases this Tick sends count at the next one
 	// Blocked, no host gets new work or keeps an unused listener.
 	blocked := d.unsafe(status, &r) || d.state.Frozen
 
@@ -351,7 +372,10 @@ func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]D
 	})
 
 	if !blocked && !d.unproven(&r) {
-		d.offer(now, queued, order, held, rooms, named)
+		takes := func(host string, q queuedJob) bool {
+			return !skewed[host] && accepted[lease{host, status[host].Boot, q.owner}] && lists(status[host], q.owner, q.job.Repo)
+		}
+		d.offer(now, queued, order, held, rooms, named, takes)
 	}
 
 	type message struct {
@@ -359,6 +383,7 @@ func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]D
 		raw, sig []byte
 	}
 	var out []message
+	sent := map[lease]uint64{}
 	for _, host := range hosts {
 		st, ok := status[host]
 		if !ok || st.Boot == "" {
@@ -387,11 +412,13 @@ func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]D
 				return r, err
 			}
 			out = append(out, message{host, raw, sig})
+			sent[lease{host, st.Boot, id}] = l.Seq
 		}
 	}
 	if err := d.save(); err != nil {
 		return r, fmt.Errorf("dispatch: nothing sent: %w", err)
 	}
+	d.sent = sent
 	for _, m := range out {
 		if err := d.link.Send(ctx, m.host, m.raw, m.sig); err != nil {
 			r.alert("lease to %s unconfirmed: %v", m.host, err)
@@ -414,13 +441,16 @@ func (d *Dispatcher) awaits(owner int64, host string, now time.Time) bool {
 	return false
 }
 
-// observe reads each host. A host that has accepted a lease this state never
+// observe reads each host and reports those whose clock is too far from now,
+// which the Tick began at. A host that has accepted a lease this state never
 // issued means the state was restored from an old copy, or a second writer runs.
-func (d *Dispatcher) observe(ctx context.Context, r *Report) (map[string]supervisor.Status, error) {
-	status := map[string]supervisor.Status{}
+func (d *Dispatcher) observe(ctx context.Context, now, began time.Time, r *Report) (map[string]supervisor.Status, map[string]bool, error) {
+	status, skewed := map[string]supervisor.Status{}, map[string]bool{}
 	d.guests = 0
 	for _, host := range hosts {
+		asked := time.Since(began)
 		st, err := d.link.Status(ctx, host)
+		answered := time.Since(began)
 		if err == nil && st.Host != host {
 			err = fmt.Errorf("answered as %q", st.Host)
 		}
@@ -431,12 +461,17 @@ func (d *Dispatcher) observe(ctx context.Context, r *Report) (map[string]supervi
 		for id := range d.cfg.Owners {
 			if st.Seq[id] > d.state.Seq {
 				d.unreachable = len(hosts)
-				return nil, fmt.Errorf("dispatch: state is older than the lease %s holds for owner %d; nothing sent", host, id)
+				return nil, nil, fmt.Errorf("dispatch: state is older than the lease %s holds for owner %d; nothing sent", host, id)
 			}
 		}
 		status[host], d.guests = st, d.guests+len(st.Guests)+st.Strays
 		if st.Strays > 0 {
 			r.alert("%s has %d guests outside its ledger", host, st.Strays)
+		}
+		// The host read its clock at some point between the question and the answer.
+		if st.Now.Before(now.Add(asked-supervisor.ClockSkew)) || st.Now.After(now.Add(answered+supervisor.ClockSkew)) {
+			skewed[host] = true
+			r.alert("%s's clock is more than %v from the controller's, so nothing new goes there until both are synchronized", host, supervisor.ClockSkew)
 		}
 	}
 	d.unreachable = len(hosts) - len(status)
@@ -446,7 +481,52 @@ func (d *Dispatcher) observe(ctx context.Context, r *Report) (map[string]supervi
 			r.alert("%s has no current complete inventory", host)
 		}
 	}
-	return status, nil
+	return status, skewed, nil
+}
+
+// accepted reports which of the previous Tick's leases the hosts now show as
+// accepted. A send that failed may still show, and one that seemed to work may
+// not.
+func (d *Dispatcher) accepted(status map[string]supervisor.Status, r *Report) map[lease]bool {
+	accepted := map[lease]bool{}
+	for _, host := range hosts {
+		st, ok := status[host]
+		if !ok {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(d.cfg.Owners)) {
+			l := lease{host, st.Boot, id}
+			switch seq, sent := d.sent[l]; {
+			case !sent:
+			case st.Seq[id] >= seq:
+				accepted[l] = true
+			default:
+				r.alert("%s did not accept owner %d's last lease, so nothing new of theirs goes there", host, id)
+			}
+		}
+	}
+	return accepted
+}
+
+// lists reports that the host accepts leases naming the owner's repository.
+func lists(st supervisor.Status, owner, repo int64) bool {
+	return slices.Contains(st.Repos[owner], repo)
+}
+
+// unlisted alerts once for each repository with queued work that a readable host
+// does not list.
+func unlisted(status map[string]supervisor.Status, queued map[string]queuedJob, order []string, r *Report) {
+	for _, host := range hosts {
+		st, ok := status[host]
+		seen := map[int64]bool{}
+		for _, key := range order {
+			q := queued[key]
+			if ok && !seen[q.job.Repo] && !lists(st, q.owner, q.job.Repo) {
+				seen[q.job.Repo] = true
+				r.alert("%s does not list repository %d for owner %d, so none of its jobs goes there", host, q.job.Repo, q.owner)
+			}
+		}
+	}
 }
 
 // queued keeps the demand inside each owner's scope and enrolled profiles. The
@@ -608,7 +688,7 @@ func (d *Dispatcher) settle(now time.Time, status map[string]supervisor.Status, 
 			o.Since = now
 		}
 		switch {
-		case wanted[key] && !taken[key] && !blocked && st.Closed == "" && st.Boot != "" && now.Sub(o.Since) < patience:
+		case wanted[key] && !taken[key] && !blocked && st.Closed == "" && st.Boot != "" && now.Sub(o.Since) < patience && lists(st, o.Owner, o.Job.Repo):
 			eligible = append(eligible, key)
 		case !room.present[key] && !proven[key]:
 			room.free-- // it may still start, whatever this Tick decides
@@ -638,9 +718,9 @@ func (d *Dispatcher) settle(now time.Time, status map[string]supervisor.Status, 
 	return named
 }
 
-// offer gives unheld attempts the free slots. Those a host gave up wait behind
-// the rest and try the other host first.
-func (d *Dispatcher) offer(now time.Time, queued map[string]queuedJob, order []string, held map[string]bool, rooms map[string]*capacity, named map[string]bool) {
+// offer gives unheld attempts the free slots of the hosts that take them. Those
+// a host gave up wait behind the rest and try the other host first.
+func (d *Dispatcher) offer(now time.Time, queued map[string]queuedJob, order []string, held map[string]bool, rooms map[string]*capacity, named map[string]bool, takes func(string, queuedJob) bool) {
 	free := map[string]int{}
 	for host, room := range rooms {
 		free[host] = max(0, room.free)
@@ -652,8 +732,10 @@ func (d *Dispatcher) offer(now time.Time, queued map[string]queuedJob, order []s
 			if d.state.Offers[key] != nil || held[key] || (last != "") != gaveUp {
 				continue
 			}
+			studio, casa := takes(Studio, q), takes(Casa, q)
 			jobs = append(jobs, policy.ShadowJob{Owner: strconv.FormatInt(q.owner, 10), Key: key,
-				Studio: last != Studio || free[Casa] == 0, Casa: last != Casa || free[Studio] == 0})
+				Studio: studio && (last != Studio || !casa || free[Casa] == 0),
+				Casa:   casa && (last != Casa || !studio || free[Studio] == 0)})
 		}
 	}
 	for _, p := range policy.ProjectBurst(jobs, nil, free[Studio], free[Casa], strconv.FormatInt(d.state.LastOwner, 10)) {

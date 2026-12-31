@@ -289,6 +289,7 @@ func TestAnUnconfirmedLeaseStaysWithItsHost(t *testing.T) {
 	} {
 		w := newWorld(t)
 		key := w.add(1, 1)[0]
+		w.handshake()
 		broken(w)
 		w.controllerTick()
 		if got := w.d.state.Offers[key].Host; got != Studio {
@@ -314,6 +315,7 @@ func TestAnUnconfirmedLeaseStaysWithItsHost(t *testing.T) {
 func TestAnUnreachableHostKeepsItsAttemptUntilItProvesOtherwise(t *testing.T) {
 	w := newWorld(t)
 	key := w.add(1, 1)[0]
+	w.handshake()
 	w.step()
 	w.guests(1, 0)
 	w.down[Studio] = true
@@ -553,6 +555,7 @@ func TestAnOfferThatMayStillStartKeepsItsSlotReserved(t *testing.T) {
 	w.fakes[Studio].obs.Pressure = 2
 	w.hostTick()
 	stuck := w.add(2, 1)[0]
+	w.handshake()
 	w.controllerTick() // Casa holds the lease but has not started anything
 	if got := w.d.state.Offers[stuck].Host; got != Casa {
 		t.Fatal(got)
@@ -568,6 +571,7 @@ func TestAnOfferThatMayStillStartKeepsItsSlotReserved(t *testing.T) {
 func TestAnAttemptGivenToOneHostIsNotNamedOnTheOther(t *testing.T) {
 	w := newWorld(t)
 	keys := w.add(1, 4) // three for Studio, the fourth for Casa
+	w.handshake()
 	w.steps(3)
 	w.guests(3, 1)
 	// GitHub gives a Studio listener the job Casa was started for.
@@ -603,6 +607,7 @@ func TestAQuarantinedGuestCostsOnlyItsOwnSlot(t *testing.T) {
 func TestALeaseThatCanStillBeUsedKeepsTheAttempt(t *testing.T) {
 	w := newWorld(t)
 	key := w.add(1, 1)[0]
+	w.handshake()
 	w.controllerTick() // Studio holds the lease but has not acted on it
 
 	// Studio closes, and the lease that would replace the first one is lost.
@@ -708,9 +713,19 @@ func TestAHostNeverReadHoldsTheFirstOffers(t *testing.T) {
 			t.Fatalf("%s never read: %+v", missing, r)
 		}
 		w.guests(0, 0)
+		// The returned host must accept a lease first. Until it does, a host
+		// that already has takes what it can.
 		w.down[missing] = false
-		w.steps(4)
-		w.guests(3, 0)
+		if r := w.controllerTick(); slices.Contains(slices.Collect(maps.Values(r.Offers)), missing) {
+			t.Fatalf("offered to %s before it accepted a lease: %+v", missing, r)
+		}
+		w.hostTick()
+		w.steps(3)
+		if missing == Studio {
+			w.guests(1, 2)
+		} else {
+			w.guests(3, 0)
+		}
 	}
 }
 
@@ -813,6 +828,7 @@ func TestAHostShrunkAfterItsReadRefusesTheLease(t *testing.T) {
 		w.hostTick()
 		key := w.add(1, 1)[0]
 		w.queue[1][0].Profile = c.profile
+		w.handshake() // so the next lease to Casa is the one naming the job
 		w.sending = func(host string) {
 			if host != Casa {
 				return

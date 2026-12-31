@@ -3,6 +3,7 @@ package supervisor
 import (
 	"os"
 	"slices"
+	"time"
 )
 
 // Status is what a controller may rely on when it decides which host an attempt
@@ -10,8 +11,14 @@ import (
 // authenticate the host and read it afresh for every request.
 type Status struct {
 	Host, Boot string // Boot is empty until the first valid sample
-	Closed     string // why admission is shut, empty while open
-	Slots      int    // Linux guests permitted now
+	// Now is the host's clock as it answered, the one it judges leases by.
+	// Whatever transports the status sets it; zero means unknown.
+	Now time.Time
+	// Repos lists each owner's repository IDs. A lease naming a job outside them
+	// is refused whole.
+	Repos  map[int64][]int64
+	Closed string // why admission is shut, empty while open
+	Slots  int    // Linux guests permitted now
 	// ConfiguredSlots is the host's own Linux cap, which recovery does not
 	// lower. Zero means unknown, as from a host that does not report it.
 	ConfiguredSlots int
@@ -53,8 +60,11 @@ func (s *Supervisor) Status() (Status, error) {
 		return Status{}, os.ErrClosed
 	}
 	st := Status{Host: s.cfg.Host, Boot: s.boot, Closed: s.closed, Slots: s.cfg.Linux, ConfiguredSlots: s.cfg.Linux, SharedMiB: s.cfg.SharedMiB,
-		Guaranteed: map[string]int{}, Served: slices.Clone(s.state.Served), Seq: map[int64]uint64{},
+		Repos: map[int64][]int64{}, Guaranteed: map[string]int{}, Served: slices.Clone(s.state.Served), Seq: map[int64]uint64{},
 		Strays: s.strays, Unverified: s.inventoried.IsZero() || s.since(s.inventoried) >= sampleFresh}
+	for id, o := range s.cfg.Owners {
+		st.Repos[id] = slices.Clone(o.Repos)
+	}
 	if len(s.state.Holders) > 0 {
 		st.Closed = "exclusive"
 	}

@@ -413,6 +413,7 @@ func (a *Agent) connect(ctx context.Context) (answered bool, err error) {
 		case opStatus:
 			var st supervisor.Status
 			st, err = a.supervisor.Status()
+			st.Now = a.now() // the clock Accept is given
 			rep.Status = &st
 		case opLease:
 			err = a.supervisor.Accept(a.now(), req.Lease, req.Sig)

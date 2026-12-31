@@ -23,10 +23,11 @@ func TestAControllerClockJumpNeverMovesAnAttempt(t *testing.T) {
 	for name, restart := range map[string]bool{"while running": false, "across a restart": true} {
 		w := newWorld(t)
 		key := w.add(1, 1)[0]
+		w.handshake()
 		w.controllerTick() // Studio holds the lease
 		studio := w.now
 		w.dropped[Studio] = true // its status is still readable
-		w.now = w.now.Add(time.Hour)
+		w.now, w.skew[Studio] = w.now.Add(time.Hour), -time.Hour
 		if restart {
 			w.restart()
 		}
@@ -47,6 +48,7 @@ func TestAControllerClockJumpNeverMovesAnAttempt(t *testing.T) {
 func TestARebootedHostKeepsItsAttemptUntilItAcceptsALease(t *testing.T) {
 	w := newWorld(t)
 	key := w.add(1, 1)[0]
+	w.handshake()
 	w.controllerTick() // Studio holds the lease
 	w.dropped[Studio] = true
 	w.fakes[Studio].obs.Boot = "studio-second-boot"
@@ -106,10 +108,11 @@ func TestRollbackClearsWithoutDemand(t *testing.T) {
 func TestAnOwnerWithOffersCannotBeRemoved(t *testing.T) {
 	w := newWorld(t)
 	key := w.add(2, 1)[0]
+	w.handshake()
 	w.controllerTick() // Studio holds the lease
 	studio := w.now
 	w.dropped[Studio] = true
-	w.now = w.now.Add(time.Hour)
+	w.now, w.skew[Studio] = w.now.Add(time.Hour), -time.Hour
 	if err := w.d.Close(); err != nil {
 		t.Fatal(err)
 	}
