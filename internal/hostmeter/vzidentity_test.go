@@ -15,12 +15,14 @@ import (
 )
 
 // vzFixture is a Lima home, whose path has a space, with a Linux guest and a
-// macOS guest running and a second Linux lane stopped. The PIDs are made up, and
-// run against the order of the guests.
+// macOS guest running and a second Linux lane stopped, and a Tart home beside it
+// whose Linux clone runs once addTart lists it. The PIDs are made up, and run
+// against the order of the guests.
 type vzFixture struct {
 	t      *testing.T
 	f      *fakeHost
 	home   string
+	tart   string
 	guests []VZGuest
 	lstat  func(string) (fs.FileInfo, error)
 }
@@ -31,7 +33,9 @@ func newVZFixture(t *testing.T) *vzFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := &vzFixture{t: t, home: filepath.Join(root, "lima home"), lstat: os.Lstat}
+	v := &vzFixture{t: t, home: filepath.Join(root, "lima home"), tart: filepath.Join(root, "tart home"), lstat: os.Lstat}
+	v.must(os.MkdirAll(filepath.Dir(v.tartDisk()), 0o700))
+	v.must(os.WriteFile(v.tartDisk(), []byte(clone), 0o600))
 	for _, name := range []string{lane1, "apple1", lane2} {
 		v.must(os.MkdirAll(filepath.Join(v.home, name), 0o700))
 		v.must(os.WriteFile(v.disk(name), []byte(name), 0o600))
@@ -56,10 +60,25 @@ func (v *vzFixture) must(err error) {
 
 func (v *vzFixture) disk(instance string) string { return filepath.Join(v.home, instance, "disk") }
 
+func (v *vzFixture) tartDisk() string { return filepath.Join(v.tart, "vms", clone, "disk.img") }
+
+// addTart starts the Tart clone beside the Lima guests.
+func (v *vzFixture) addTart() {
+	v.t.Helper()
+	v.guests = append(v.guests, VZGuest{Instance: clone, Tart: true})
+	v.f.commands["ps"] = vzCensus(303, 202, 101)
+	v.f.commands["lsof"] += v.openPath(303, v.tartDisk())
+}
+
 // open is lsof's answer for one process holding an instance's disk.
 func (v *vzFixture) open(pid int, instance string) string {
 	v.t.Helper()
-	info, err := os.Lstat(v.disk(instance))
+	return v.openPath(pid, v.disk(instance))
+}
+
+func (v *vzFixture) openPath(pid int, disk string) string {
+	v.t.Helper()
+	info, err := os.Lstat(disk)
 	v.must(err)
 	stat := info.Sys().(*syscall.Stat_t)
 	return fmt.Sprintf("p%d\nf5\nD0x%x\ni%d\n", pid, uint64(stat.Dev), stat.Ino)
@@ -85,8 +104,10 @@ func (v *vzFixture) linked(path string) {
 }
 
 func (v *vzFixture) identify() (map[string]int, error) {
-	return IdentifyVZGuests(context.Background(), v.f.readers(), v.lstat, v.home, v.guests)
+	return IdentifyVZGuests(context.Background(), v.f.readers(), v.lstat, v.home, v.tart, v.guests)
 }
+
+const clone = "tart-clone"
 
 func vzCensus(pids ...int) string {
 	out := "    1 /sbin/launchd\n  900 /Applications/Some App.app/Contents/MacOS/Some App\n"
@@ -105,6 +126,19 @@ func TestVZIdentity(t *testing.T) {
 	census := ps + " -axww -o pid= -o comm="
 	want := []string{census, lsof + " -nP -a -p 101,202 -FpfDi -- " + v.disk(lane1) + " " + v.disk("apple1"), census}
 	if !slices.Equal(v.f.calls, want) {
+		t.Fatalf("ran %q", v.f.calls)
+	}
+}
+
+func TestVZIdentityWithATartClone(t *testing.T) {
+	v := newVZFixture(t)
+	v.addTart()
+	found, err := v.identify()
+	if err != nil || len(found) != 3 || found[lane1] != 202 || found["apple1"] != 101 || found[clone] != 303 {
+		t.Fatalf("%v, %v", found, err)
+	}
+	want := lsof + " -nP -a -p 101,202,303 -FpfDi -- " + v.disk(lane1) + " " + v.disk("apple1") + " " + v.tartDisk()
+	if !slices.Contains(v.f.calls, want) {
 		t.Fatalf("ran %q", v.f.calls)
 	}
 }
@@ -131,7 +165,13 @@ func TestVZIdentityFailsClosed(t *testing.T) {
 		link    = "not a regular file with one link"
 		dirLink = "is a link or not a directory"
 		outside = "not in the Lima home"
+		notName = "not a name in the Tart home"
+		onlyOne = "takes a name only"
 	)
+	// tart lists the clone, then changes the host.
+	tart := func(change func(*vzFixture)) func(*vzFixture) {
+		return func(v *vzFixture) { v.addTart(); change(v) }
+	}
 	for name, tc := range map[string]struct {
 		change func(*vzFixture)
 		want   string
@@ -226,6 +266,37 @@ func TestVZIdentityFailsClosed(t *testing.T) {
 		"no name":              {func(v *vzFixture) { v.guests[0] = VZGuest{Dir: v.home, VMType: "vz"} }, outside},
 		"a relative Lima home": {func(v *vzFixture) { v.home = "lima" }, "clean absolute path"},
 		"an unclean Lima home": {func(v *vzFixture) { v.home += "/" }, "clean absolute path"},
+
+		// The Tart layout.
+		"no Tart disk":                 {tart(func(v *vzFixture) { v.must(os.Remove(v.tartDisk())) }), "no such file"},
+		"the Tart disk is a link":      {tart(func(v *vzFixture) { v.linked(v.tartDisk()) }), link},
+		"the Tart disk has two links":  {tart(func(v *vzFixture) { v.must(os.Link(v.tartDisk(), v.tartDisk()+".copy")) }), link},
+		"the clone directory is link":  {tart(func(v *vzFixture) { v.linked(filepath.Dir(v.tartDisk())) }), dirLink},
+		"the Tart vms directory links": {tart(func(v *vzFixture) { v.linked(filepath.Join(v.tart, "vms")) }), dirLink},
+		"the Tart home is a link":      {tart(func(v *vzFixture) { v.linked(v.tart) }), dirLink},
+		"a Tart disk is replaced": {tart(func(v *vzFixture) {
+			v.during(func() {
+				v.must(os.Rename(v.tartDisk(), v.tartDisk()+".old"))
+				v.must(os.WriteFile(v.tartDisk(), nil, 0o600))
+			})
+		}), changed},
+		"no Tart home":             {tart(func(v *vzFixture) { v.tart = "" }), "clean absolute path"},
+		"an unclean Tart home":     {tart(func(v *vzFixture) { v.tart += "/" }), "clean absolute path"},
+		"a clone with a path":      {tart(func(v *vzFixture) { v.guests[2].Dir = filepath.Dir(v.tartDisk()) }), onlyOne},
+		"a clone with a VM type":   {tart(func(v *vzFixture) { v.guests[2].VMType = "vz" }), onlyOne},
+		"a clone without a name":   {tart(func(v *vzFixture) { v.guests[2].Instance = "" }), notName},
+		"a clone name that leaves": {tart(func(v *vzFixture) { v.guests[2].Instance = ".." }), notName},
+		"a clone name that nests":  {tart(func(v *vzFixture) { v.guests[2].Instance = "nested/" + clone }), notName},
+		"a clone listed twice":     {tart(func(v *vzFixture) { v.guests = append(v.guests, v.guests[2]) }), "shares its disk"},
+		"one name in both homes": {tart(func(v *vzFixture) {
+			v.must(os.MkdirAll(filepath.Join(v.tart, "vms", lane1), 0o700))
+			v.must(os.WriteFile(filepath.Join(v.tart, "vms", lane1, "disk.img"), nil, 0o600))
+			v.guests[2].Instance = lane1
+		}), "two guests are named"},
+		"an unlisted Tart clone": {tart(func(v *vzFixture) { v.guests = v.guests[:2] }), count},
+		"an unrelated VM in a clone's place": {tart(func(v *vzFixture) {
+			v.lsofReplace(v.openPath(303, v.tartDisk()), v.open(303, lane2))
+		}), "holds none of the disks"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := newVZFixture(t)

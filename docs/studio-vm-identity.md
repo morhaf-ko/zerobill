@@ -1,7 +1,8 @@
 # Studio VM identity
 
 `IdentifyVZGuests` in `internal/hostmeter` says which Apple VM process runs each
-running Lima VZ slot. The macOS meter calls it only with
+running Lima VZ slot, and can check a Tart Linux clone in the same pass. The
+macOS meter passes it Lima slots only, and calls it only with
 [`conservative_accounting`](host-agent.md#config), which is off by default, and
 no command starts a guest. It gives no memory figure, so a running guest still
 adds nothing back and never counts as released.
@@ -29,8 +30,7 @@ a finished launch, an online runner and no stop or withdrawal under way.
 ## Observed
 
 One session on macOS 27.3.1 with Lima 2.3.2 and lsof 4.91 ran two empty VZ
-guests under Colima. The code and its tests were written from that report and ran
-only against fixtures.
+guests under Colima. The code and its tests were written from that report.
 
 - Each guest had its own `com.apple.Virtualization.VirtualMachine` XPC process.
 - Each process had its own `<instance dir>/disk` open on a numbered descriptor.
@@ -51,7 +51,8 @@ A later trial on macOS 27.3.1 with Lima 2.3.2, on a disposable local VM, ran
 
 `limactl` 2.3.2 also printed `LimaHome` with a linked `LIMA_HOME` resolved, for a
 stopped instance in a throwaway home. The wired meter has not run against a real
-VM, and no trial has identified two or three running guests with this code.
+VM. The [Tart dummy trial](testing.md#studio-linux-handoff-trial) identified four
+running Lima VZ guests and one Tart clone together with this code.
 
 This adds to the `lsof` row in
 [Studio memory attribution](studio-attribution.md#mechanisms-checked). The `lsof`
@@ -63,8 +64,12 @@ upgrade can change.
 
 Any failure identifies no guest.
 
-- Every guest passed in is `vz`, lives at `<Lima home>/<name>`, and has a `disk`
-  that is a regular file with one hard link and no symbolic link in its path.
+- Every guest passed in has a disk at one of two fixed paths: `<Lima
+  home>/<name>/disk` for a Lima guest, which must be `vz`, or `<Tart
+  home>/vms/<name>/disk.img` for a Tart clone, which the caller gives by name
+  only. No name is used twice.
+- Each disk is a regular file with one hard link and no symbolic link in its
+  path.
 - `ps` lists as many VM processes as there are guests, all of them Apple's XPC
   service at its system path. QEMU, krunkit or another path fails.
 - `lsof` reports one numbered descriptor for each VM process, and processes and
@@ -86,7 +91,18 @@ Any failure identifies no guest.
 - The result is one point in time. A VM can start right after it. The adapter
   checks the instance status again before the supervisor decides, not the VM
   processes, so a VM swapped after the collection is seen by the next one.
-- An instance whose disk has another name, such as `diffdisk`, fails.
+- A Lima instance whose disk has another name, such as `diffdisk`, fails.
+- The Tart layout follows [Tart 2.43.0's
+  source](https://github.com/cirruslabs/tart/blob/2.43.0/Sources/tart/VMDirectory.swift).
+  The operator-only [dummy trial](testing.md#studio-linux-handoff-trial) ran on
+  Apple silicon with Tart 2.43.0 and Softnet 0.26.0, on two consecutive
+  disposable Debian 13 Linux clones with dummy input. Each running clone had
+  exactly one additional Apple VM process holding its `disk.img`, and that
+  process was gone before the clone was deleted. The PIDs of four existing Lima
+  VZ guests stayed the same throughout. The production meter still passes Lima
+  guests only, and the trial measured no guest memory.
+- Nothing reads a Tart clone's `config.json`, so the caller must pass only Linux
+  clones.
 
 ## Before activation
 
