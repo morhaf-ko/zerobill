@@ -39,9 +39,11 @@ type gitHub struct {
 	mu     sync.Mutex
 	srv    *httptest.Server
 	runner string   // the registered runner's name, "" for none
+	worker string   // the runner GitHub gave the job to
 	calls  []string // register, lookup, remove or forced
 	refuse int      // the status a removal draws instead of happening
 	hang   bool     // the runner is made and the answer never comes
+	job    string   // the status of job 1 in run 100, "" for no run
 }
 
 func newGitHub(t *testing.T) *gitHub {
@@ -78,7 +80,23 @@ func newGitHub(t *testing.T) *gitHub {
 			reply(200, map[string]any{"id": 10, "full_name": "acme/app", "private": true, "visibility": "private",
 				"owner": map[string]any{"id": 1}})
 		case "GET " + repo + "/actions/runs":
-			reply(200, map[string]any{"total_count": 0, "workflow_runs": []any{}})
+			runs := []any{}
+			if g.job != "" && r.URL.Query().Get("status") == g.job {
+				runs = append(runs, map[string]any{"id": 100, "run_attempt": 1, "status": g.job, "event": "push",
+					"path": ".github/workflows/ci.yml", "head_sha": "abc", "head_repository": map[string]any{"id": 10}})
+			}
+			reply(200, map[string]any{"total_count": len(runs), "workflow_runs": runs})
+		case "GET " + repo + "/actions/runs/100/jobs":
+			job := map[string]any{"id": 1, "run_attempt": 1, "status": g.job, "labels": []string{"shared"},
+				"created_at": "2026-01-01T00:00:00Z"}
+			if g.job != "queued" {
+				job["runner_id"], job["runner_name"] = 101, g.worker
+			}
+			reply(200, map[string]any{"total_count": 1, "jobs": []any{job}})
+		case "GET " + repo + "/contents/.github/workflows/ci.yml":
+			reply(200, map[string]any{"sha": strings.Repeat("a", 40)})
+		case "GET /orgs/acme/repos":
+			reply(200, []any{map[string]any{"full_name": "acme/app", "private": true, "owner": map[string]any{"login": "acme"}}})
 		case "GET " + repo + "/actions/runners":
 			list := []any{}
 			if g.runner != "" {
