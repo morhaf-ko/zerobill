@@ -70,7 +70,7 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 
 ### Requirement: Tolerate one declared background VM on Studio
 
-With conservative accounting enabled, Studio SHALL treat at most one operator-declared background Lima VZ VM as local demand, not as an unrelated VM. It SHALL verify its expected name, home, disk, autostart identifier and unchanged owner process, and SHALL never start, stop, manage or credit it. Its name SHALL NOT match any CI guest.
+With conservative accounting enabled, Studio SHALL treat at most one operator-declared background Lima VZ VM as local demand, not as an unrelated VM. It SHALL verify its pinned name, home, disk device and inode, size and autostart identifier, with one owner process unchanged through each measurement. It SHALL never start, stop, manage or credit it. Its name SHALL NOT match any CI guest.
 
 #### Scenario: The declared VM is verified
 
@@ -80,8 +80,13 @@ With conservative accounting enabled, Studio SHALL treat at most one operator-de
 
 #### Scenario: The declaration cannot be verified
 
-- **WHEN** the declared VM is missing, stopped or changed, its size is unreadable, its name overlaps a CI guest, another VM is undeclared, a CI autostart competes or evidence is ambiguous
+- **WHEN** the declared VM is missing, stopped or changed, its size is unreadable, its name overlaps a CI guest, another VM is undeclared, its owner process changes during the measurement, a CI autostart competes or evidence is ambiguous
 - **THEN** Studio SHALL refuse new starts and preserve accepted jobs
+
+#### Scenario: The declared VM or the agent restarts
+
+- **WHEN** the declared VM has a new process or the agent has restarted
+- **THEN** admission needs a fresh complete inventory and the normal healthy window, with no process ID reconciled by hand
 
 #### Scenario: Default accounting
 
