@@ -17,7 +17,7 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 
 #### Scenario: Studio cannot prove the guest inventory or shutdown
 
-- **WHEN** a guest is missing, an unrelated VM is present, evidence is invalid or stale, or shutdown is uncertain
+- **WHEN** a guest is missing, an unrelated VM other than a verified declared background VM is present, evidence is invalid or stale, or shutdown is uncertain
 - **THEN** Studio SHALL refuse new starts even with conservative accounting enabled, retain uncertain charges and preserve accepted jobs
 
 #### Scenario: Standard Linux trial
@@ -68,6 +68,36 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 - **WHEN** simulator, isolation or shared capacity checks fail
 - **THEN** stop new Apple admissions and safely drain the disposable guest without changing Linux routing or enabling paid fallback
 
+### Requirement: Tolerate one declared background VM on Studio
+
+With conservative accounting enabled, Studio SHALL treat at most one operator-declared background Lima VZ VM as local demand, not as an unrelated VM. It SHALL verify its expected name, home, disk, autostart identifier and unchanged owner process, and SHALL never start, stop, manage or credit it. Its name SHALL NOT match any CI guest.
+
+#### Scenario: The declared VM is verified
+
+- **WHEN** the declared VM runs with its expected identity and every other VM is an identified CI guest
+- **THEN** Studio reserves its full configured memory and CPUs plus VM overhead as local growth and MAY admit CI work that still fits
+- **AND** its expected autostart identifier alone does not block admission
+
+#### Scenario: The declaration cannot be verified
+
+- **WHEN** the declared VM is missing, stopped or changed, its size is unreadable, its name overlaps a CI guest, another VM is undeclared, a CI autostart competes or evidence is ambiguous
+- **THEN** Studio SHALL refuse new starts and preserve accepted jobs
+
+#### Scenario: Default accounting
+
+- **WHEN** conservative accounting is not enabled
+- **THEN** the declaration SHALL grant no admission or autostart exception
+
+#### Scenario: A CI guest stops beside the declared VM
+
+- **WHEN** a CI guest is stopped, its identified owner process is gone, every remaining VM is freshly reconciled and a later sample shows its memory returned
+- **THEN** Studio releases that guest's charge and no other
+
+#### Scenario: Only counts match
+
+- **WHEN** VM and instance counts match but any of that proof is absent
+- **THEN** Studio SHALL retain the charge
+
 ### Requirement: Learn safe Studio Linux profiles
 
 The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Casa and macOS SHALL retain their independent policies.
@@ -106,7 +136,7 @@ The controller SHALL keep durable per-owner exclusions outside disposable histor
 
 ### Requirement: Reclaim guests safely
 
-The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess Lima guests gracefully. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.
+The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess CI guests gracefully, including isolated Tart Linux trial guests. It SHALL stop no other VM. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.
 
 #### Scenario: All queues empty
 
