@@ -107,6 +107,27 @@ func TestDarwinSample(t *testing.T) {
 	}
 }
 
+func TestReadMemory(t *testing.T) {
+	for name, c := range map[string]struct {
+		sysctl string
+		want   Memory
+		fails  bool
+	}{
+		"healthy":          {sysctl: "boot-mac\n68719476736\n1\ntotal = 1M  used = 0.25M\n", want: Memory{Boot: "boot-mac", AvailableMiB: 9 * 1024, SwapMiB: 1}},
+		"critical":         {sysctl: "boot-mac\n68719476736\n4\ntotal = 1M  used = 0.00M\n", want: Memory{Boot: "boot-mac", AvailableMiB: 9 * 1024, Pressure: 2}},
+		"unknown pressure": {sysctl: "boot-mac\n68719476736\n3\ntotal = 1M  used = 0.00M\n", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := darwinFixture()
+			f.commands["sysctl"] = c.sysctl
+			got, err := ReadMemory(context.Background(), f.readers())
+			if got != c.want || (err != nil) != c.fails {
+				t.Fatalf("%+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestDarwinMissingEvidenceIsAnError(t *testing.T) {
 	for name, change := range map[string]func(*fakeHost){
 		"sysctl fails":       func(f *fakeHost) { f.fail["sysctl"] = errors.New("denied") },

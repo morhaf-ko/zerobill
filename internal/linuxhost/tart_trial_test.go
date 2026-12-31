@@ -4,6 +4,7 @@ package linuxhost_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +20,451 @@ import (
 
 	"github.com/morhaf-ko/zerobill/internal/hostmeter"
 	"github.com/morhaf-ko/zerobill/internal/linuxhost"
+	"github.com/morhaf-ko/zerobill/internal/supervisor"
 )
+
+// The trial guest, and what admission assumes beside it. The overhead and the
+// margin are assumed, not measured.
+const (
+	trialRAMMiB      = 4096
+	trialCPUs        = 2
+	trialOverheadMiB = 256
+	trialMarginMiB   = 2048
+)
+
+// room denies a start unless memory pressure is normal and the guest, its
+// overhead and the OS margin fit in what is available.
+func room(m hostmeter.Memory) error {
+	if need := trialRAMMiB + trialOverheadMiB + trialMarginMiB; m.Pressure != 0 || m.AvailableMiB < need {
+		return fmt.Errorf("host preflight denied: pressure %d and %d MiB available, need pressure 0 and %d MiB", m.Pressure, m.AvailableMiB, need)
+	}
+	return nil
+}
+
+func readMemory(ctx context.Context) (hostmeter.Memory, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return hostmeter.ReadMemory(ctx, hostmeter.Readers{Run: linuxhost.Exec})
+}
+
+func preflight(ctx context.Context) (hostmeter.Memory, error) {
+	m, err := readMemory(ctx)
+	if err == nil {
+		err = room(m)
+	}
+	return m, err
+}
+
+// TestTartPreflight only reads this Mac's memory. It needs no Tart and touches
+// no VM.
+func TestTartPreflight(t *testing.T) {
+	// A sample of a busy host: kernel level 2, which is warning.
+	if room(hostmeter.Memory{AvailableMiB: 1337, Pressure: 1}) == nil {
+		t.Fatal("a busy host passed the preflight")
+	}
+	m, err := preflight(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d MiB available, pressure %d, %d MiB swap used", m.AvailableMiB, m.Pressure, m.SwapMiB)
+}
 
 // vmCensus ties every VM process on this Mac to a named Lima guest or to one of
 // more, and fails otherwise.
 type vmCensus func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error)
 
-// This operator-only test has no registration authority. The guest has a fake
-// run.sh that records success before poweroff. See docs/testing.md.
+// trialSlot is a supervisor.Host with one slot for a disposable Tart clone. It
+// registers nothing: the test stands in for the job assignment. It controls its
+// own clone only, never forces it off, and keeps it on any doubt.
+type trialSlot struct {
+	tart, home string
+	census     vmCensus
+	baseline   map[string]int // the VM processes that are not the trial's
+	vm         *trialVM       // nil while the slot is empty
+	fault      error          // evidence that waiting cannot repair
+}
+
+type trialVM struct {
+	guest                   supervisor.Guest
+	name                    string
+	disk                    os.FileInfo
+	done                    chan error // tart run's result, once reaped
+	exited                  bool
+	exit                    error
+	owner                   int // the clone's VM process, once identified
+	ready, assigned, passed bool
+}
+
+// reaped reports that the tart run child has ended and been waited for.
+func (vm *trialVM) reaped() bool {
+	if !vm.exited {
+		select {
+		case vm.exit = <-vm.done:
+			vm.exited = true
+		default:
+		}
+	}
+	return vm.exited
+}
+
+func (h *trialSlot) run(ctx context.Context, args ...string) ([]byte, error) {
+	return linuxhost.Exec(ctx, nil, h.tart, args...)
+}
+
+func (h *trialSlot) check(ctx context.Context, name string, running bool) error {
+	var info struct {
+		OS, State   string
+		CPU, Memory int
+		Running     bool
+	}
+	state := "stopped"
+	if running {
+		state = "running"
+	}
+	data, err := h.run(ctx, "get", name, "--format", "json")
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &info); err != nil || info.OS != "linux" || info.State != state || info.Running != running || info.CPU != trialCPUs || info.Memory != trialRAMMiB {
+		return fmt.Errorf("unexpected VM state for %s: %+v", name, info)
+	}
+	return nil
+}
+
+// inventory reports that the Tart home holds the base, the slot's clone and
+// nothing else.
+func (h *trialSlot) inventory() bool {
+	want := []string{"proof"}
+	if h.vm != nil {
+		want = append(want, h.vm.name)
+	}
+	entries, err := os.ReadDir(filepath.Join(h.home, "vms"))
+	return err == nil && slices.EqualFunc(entries, slices.Sorted(slices.Values(want)),
+		func(e os.DirEntry, name string) bool { return e.Name() == name })
+}
+
+// identify requires the baseline processes and no VM beyond them, except one for
+// the clone when it runs, whose PID stays what it was first found to be.
+func (h *trialSlot) identify(ctx context.Context, running bool) error {
+	var more []hostmeter.VZGuest
+	if running {
+		more = append(more, hostmeter.VZGuest{Instance: h.vm.name, Tart: true})
+	}
+	found, err := h.census(ctx, more...)
+	if err != nil {
+		return err
+	}
+	pid := 0
+	if running {
+		pid = found[h.vm.name]
+		delete(found, h.vm.name)
+	}
+	if !maps.Equal(found, h.baseline) {
+		return fmt.Errorf("baseline VM processes changed from %v to %v", h.baseline, found)
+	}
+	if running {
+		if h.vm.owner != 0 && h.vm.owner != pid {
+			h.fault = fmt.Errorf("the clone's VM process changed from %d to %d", h.vm.owner, pid)
+			return h.fault
+		}
+		h.vm.owner = pid
+	}
+	return nil
+}
+
+// gone requires that the kernel knows no process of the clone's PID, which a
+// filtered process list cannot show, and that the baseline is restored.
+func (h *trialSlot) gone(ctx context.Context) error {
+	if h.vm.owner == 0 {
+		return errors.New("the clone's VM process was never identified")
+	}
+	if err := syscall.Kill(h.vm.owner, 0); !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("the clone's VM process %d is not proven gone: %v", h.vm.owner, err)
+	}
+	return h.identify(ctx, false)
+}
+
+// original requires the clone's disk to be the regular file, with one link, that
+// was there when the clone was made.
+func (h *trialSlot) original() error {
+	disk := filepath.Join(h.home, "vms", h.vm.name, "disk.img")
+	info, err := os.Lstat(disk)
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || !info.Mode().IsRegular() || stat.Nlink != 1 ||
+		h.vm.disk != nil && !os.SameFile(h.vm.disk, info) {
+		return fmt.Errorf("%s is not the clone's own disk", disk)
+	}
+	h.vm.disk = info
+	return nil
+}
+
+// Observe reads memory afresh every time. The clone's own memory is never read,
+// so none of it is ever added back.
+func (h *trialSlot) Observe(ctx context.Context) (supervisor.Observation, error) {
+	at := time.Now()
+	m, err := readMemory(ctx)
+	if err != nil {
+		return supervisor.Observation{}, err
+	}
+	o := supervisor.Observation{
+		At: at, Boot: m.Boot, AvailableMiB: m.AvailableMiB, SwapMiB: m.SwapMiB, Pressure: m.Pressure,
+		// Not measured: one guest's CPUs are declared free, and there is no
+		// protected service and no independent watchdog.
+		CPUs: trialCPUs, ServiceLatency: time.Millisecond, Watchdog: at,
+		Complete: h.inventory(),
+	}
+	vm := h.vm
+	if vm == nil {
+		o.VMsAccounted = h.identify(ctx, false) == nil
+		return o, nil
+	}
+	state := supervisor.GuestState{Name: vm.guest.Name, ResidentMiB: -1}
+	if vm.reaped() {
+		o.VMsAccounted, state.Done = h.gone(ctx) == nil, true
+		if vm.exit != nil || !vm.passed {
+			h.fault = fmt.Errorf("guest %s exited without evidence: %v", vm.name, vm.exit)
+		}
+	} else {
+		o.VMsAccounted = h.identify(ctx, true) == nil
+		state.Unmeasured = o.VMsAccounted
+		if o.VMsAccounted && !vm.ready {
+			h.probe(ctx)
+		}
+		if vm.assigned && !vm.passed {
+			probe, stop := context.WithTimeout(ctx, 2*time.Second)
+			data, err := h.run(probe, "exec", vm.name, "/bin/sh", "-ec", "test -f /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test \"$(stat -c %U:%a /tmp/handoff-passed)\" = runner:644 && cat /tmp/handoff-passed")
+			stop()
+			vm.passed = err == nil && string(data) == "passed\n"
+		}
+	}
+	state.Ready = vm.ready
+	if vm.assigned {
+		job := vm.guest.Want
+		state.Job = &job
+	}
+	o.Guests = []supervisor.GuestState{state}
+	return o, nil
+}
+
+// probe marks the identified clone ready once its guest waits for input.
+func (h *trialSlot) probe(ctx context.Context) {
+	probe, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	if _, err := h.run(probe, "exec", h.vm.name, "systemctl", "is-active", "--quiet", "zerobill-runner.path"); err != nil {
+		return
+	}
+	err := errors.Join(h.check(ctx, h.vm.name, true), h.original())
+	if err == nil {
+		_, err = h.run(ctx, "exec", h.vm.name, "/bin/sh", "-ec", "! command -v sudo && test \"$(id -nG)\" = admin && test ! -e /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test ! -e /run/zerobill/jitconfig && test ! -e /run/zerobill/.staging")
+	}
+	if err != nil {
+		h.fault = err
+		return
+	}
+	h.vm.ready = true
+}
+
+// assign stands in for GitHub giving the listening guest its job.
+func (h *trialSlot) assign(ctx context.Context) error {
+	_, err := linuxhost.Exec(ctx, []byte("dummy"), h.tart, "exec", "-i", h.vm.name, "/usr/local/libexec/zerobill-handoff")
+	h.vm.assigned = err == nil
+	return err
+}
+
+// Verify knows the one synthetic repository.
+func (h *trialSlot) Verify(_ context.Context, owner, repo int64) error {
+	if owner != 1 || repo != 1 {
+		return errors.New("not the trial repository")
+	}
+	return nil
+}
+
+// Start clones the base and boots it, after a fresh preflight.
+func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
+	if h.vm != nil {
+		return errors.New("the slot is taken")
+	}
+	if _, err := preflight(ctx); err != nil {
+		return err
+	}
+	if !h.inventory() {
+		return errors.New("the Tart home holds more than the base")
+	}
+	if err := errors.Join(h.check(ctx, "proof", false), h.identify(ctx, false)); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("zb-trial-%d-%s", os.Getpid(), g.Name)
+	if _, err := h.run(ctx, "clone", "proof", name); err != nil {
+		return err
+	}
+	h.vm = &trialVM{guest: g, name: name, done: make(chan error, 1)}
+	if err := errors.Join(h.check(ctx, name, false), h.original()); err != nil {
+		return err
+	}
+	// tart run owns the VM for its lifetime. Never let a readiness timeout
+	// force-kill it or silently retry without the host-side filter.
+	cmd := exec.Command(h.tart, "run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--net-softnet",
+		"--net-softnet-block=@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0",
+		"--net-softnet-allow=out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := h.vm.done
+	go func() { done <- cmd.Wait() }()
+	return nil
+}
+
+// Withdraw has no listener to remove: only assign gives a guest input.
+func (h *trialSlot) Withdraw(_ context.Context, name string) (bool, error) {
+	switch {
+	case h.vm == nil:
+		return false, nil
+	case name != h.vm.guest.Name:
+		return false, fmt.Errorf("guest %s is not the trial's", name)
+	}
+	return h.vm.assigned && !h.vm.reaped(), nil
+}
+
+// Destroy deletes the clone once it has powered itself off and is proven gone.
+func (h *trialSlot) Destroy(ctx context.Context, name string) error {
+	vm := h.vm
+	switch {
+	case vm == nil: // Start failed before there was a clone
+		return nil
+	case name != vm.guest.Name:
+		return fmt.Errorf("guest %s is not the trial's", name)
+	case !vm.reaped():
+		return fmt.Errorf("%w: the guest has not powered off", supervisor.ErrPending)
+	case vm.exit != nil || !vm.passed:
+		return fmt.Errorf("inspect clone %s: it has no evidence of a passed job", vm.name)
+	}
+	if err := h.check(ctx, vm.name, false); err != nil {
+		return err
+	}
+	// Its VM process may outlive tart run for a moment.
+	if err := h.gone(ctx); err != nil {
+		return fmt.Errorf("%w: %w", supervisor.ErrPending, err)
+	}
+	if err := h.original(); err != nil {
+		return err
+	}
+	if _, err := h.run(ctx, "delete", vm.name); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(h.home, "vms", vm.name)); !os.IsNotExist(err) {
+		return fmt.Errorf("cannot verify deletion of %s: %v", vm.name, err)
+	}
+	h.vm = nil
+	return nil
+}
+
+// trial drives one supervisor as its controller and its local launcher.
+type trial struct {
+	t               *testing.T
+	s               *supervisor.Supervisor
+	slot            *trialSlot
+	owner, launcher ed25519.PrivateKey
+	sequence        uint64
+}
+
+func newTrial(t *testing.T, slot *trialSlot) *trial {
+	t.Helper()
+	public, owner, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcherPublic, launcher, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ledger.json")
+	if err := supervisor.Init(path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := supervisor.Open(supervisor.Config{
+		Host:     "studio",
+		Owners:   map[int64]supervisor.Owner{1: {Key: public, Repos: []int64{1}}},
+		Launcher: launcherPublic,
+		Profiles: map[string]supervisor.Profile{"linux": {RAMMiB: trialRAMMiB, CPUs: trialCPUs, OverheadMiB: trialOverheadMiB}},
+		Linux:    1, OSMarginMiB: trialMarginMiB,
+		ServiceLimit: time.Second, ServiceRecover: time.Second,
+		ConservativeAccounting: true,
+	}, path, slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return &trial{t: t, s: s, slot: slot, owner: owner, launcher: launcher}
+}
+
+func (r *trial) status() supervisor.Status {
+	r.t.Helper()
+	status, err := r.s.Status()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return status
+}
+
+// until ticks, each time under a fresh signed lease for the queued jobs, until
+// done accepts a report.
+func (r *trial) until(ctx context.Context, what string, done func(supervisor.Report) bool, jobs ...supervisor.Job) {
+	r.t.Helper()
+	for {
+		if boot := r.status().Boot; boot != "" && len(jobs) > 0 {
+			r.sequence++
+			raw, sig, err := supervisor.SignLease(r.owner, supervisor.Lease{Owner: 1, Host: "studio", Boot: boot, Writer: "trial",
+				Seq: r.sequence, Expires: time.Now().Add(supervisor.MaxLease), Limit: 1, JobMemoryMiB: trialRAMMiB, Jobs: jobs})
+			if err == nil {
+				err = r.s.Accept(time.Now(), raw, sig)
+			}
+			if err != nil {
+				r.t.Fatal(err)
+			}
+		}
+		report, err := r.s.Tick(ctx, time.Now())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		for _, alert := range report.Alerts {
+			r.t.Log(alert)
+		}
+		if r.slot.fault != nil {
+			r.t.Fatal(r.slot.fault)
+		}
+		if report.Reason == "start" {
+			r.t.Fatal("the guest did not start")
+		}
+		if done(report) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			r.t.Fatalf("no %s; the supervisor last held for %q", what, report.Reason)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func (r *trial) drain(resume bool) {
+	r.t.Helper()
+	r.sequence++
+	raw, sig, err := supervisor.SignDrain(r.launcher, supervisor.DrainRequest{Host: "studio", Boot: r.status().Boot,
+		Holder: "ai", Seq: r.sequence, Expires: time.Now().Add(supervisor.MaxLease), Resume: resume})
+	if err == nil {
+		err = r.s.Drain(time.Now(), raw, sig)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestTartHandoff runs two jobs, one after the other, through one supervised
+// slot, each drained while it runs. Demand and assignment are synthetic, the
+// guest is real. See docs/testing.md.
 func TestTartHandoff(t *testing.T) {
 	home := os.Getenv("TART_HOME")
 	// The identity check refuses links, so refuse them before any guest starts.
@@ -48,165 +486,78 @@ func TestTartHandoff(t *testing.T) {
 	for _, name := range strings.Fields(os.Getenv("ZEROBILL_TART_TRIAL_LIMA")) {
 		lima = append(lima, hostmeter.VZGuest{Instance: name, Dir: filepath.Join(limaHome, name), VMType: "vz"})
 	}
-	census := func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error) {
+	slot := &trialSlot{tart: path, home: home, census: func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error) {
 		return hostmeter.IdentifyVZGuests(ctx, hostmeter.Readers{Run: linuxhost.Exec, Now: time.Now}, os.Lstat,
 			limaHome, home, append(slices.Clip(lima), more...))
-	}
-	baseline, err := census(t.Context())
+	}}
+	before, err := preflight(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 2; i++ {
-		runTartTrial(t, path, fmt.Sprintf("zb-trial-%d-%d", os.Getpid(), i), census, baseline)
+	if slot.baseline, err = slot.census(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map[string]int) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
-	run := func(args ...string) string {
-		data, err := linuxhost.Exec(ctx, nil, path, args...)
+	if !slot.inventory() {
+		t.Fatal("the Tart home must hold the proof base and no other VM")
+	}
+	r := newTrial(t, slot)
+	job := func(id int64) supervisor.Job {
+		return supervisor.Job{Repo: 1, Run: 1, ID: id, Attempt: 1, Profile: "linux"}
+	}
+	r.until(t.Context(), "first sample", func(supervisor.Report) bool { return true })
+	for i := int64(1); i <= 2; i++ {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		if i > 1 {
+			if _, err := preflight(ctx); err != nil {
+				t.Fatalf("not resuming, the drain stays held: %v", err)
+			}
+			r.drain(true)
+		}
+		key := job(i).Key(1)
+		held := func(match func(supervisor.Commitment) bool) bool {
+			guests := r.status().Guests
+			return len(guests) == 1 && match(guests[0])
+		}
+		r.until(ctx, "listening guest", func(supervisor.Report) bool {
+			return held(func(c supervisor.Commitment) bool { return c.Live && c.Listening == key }) && slot.vm != nil && slot.vm.ready
+		}, job(i))
+		name := slot.vm.name
+		t.Logf("clone %s ready after %s; inspect it on failure", name, time.Since(start).Round(time.Millisecond))
+		if err := slot.assign(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.until(ctx, "running job", func(supervisor.Report) bool {
+			return held(func(c supervisor.Commitment) bool { return c.Running == key })
+		}, job(i))
+		r.drain(false)
+		if r.s.Released(time.Now(), "ai") {
+			t.Fatal("a receipt while the job runs")
+		}
+		// The drain holds the next job back, and no receipt comes before the clone
+		// is verified gone and deleted.
+		r.until(ctx, "release receipt", func(report supervisor.Report) bool {
+			if report.Started != "" {
+				t.Fatalf("guest %s started under a drain", report.Started)
+			}
+			released := r.s.Released(time.Now(), "ai")
+			if released && slot.vm != nil {
+				t.Fatalf("a receipt while clone %s is kept", slot.vm.name)
+			}
+			return released
+		}, job(i+1))
+		if status := r.status(); len(status.Guests) != 0 || status.Strays != 0 || status.Unverified || !slot.inventory() {
+			t.Fatalf("the slot is not empty: %+v", status)
+		}
+		if err := slot.identify(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		after, err := readMemory(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(data)
+		t.Logf("job %d passed, %s deleted and receipt given after %s; %d MiB available, %d before the trial",
+			i, name, time.Since(start).Round(time.Millisecond), after.AvailableMiB, before.AvailableMiB)
 	}
-	check := func(vm string, running bool) {
-		var info struct {
-			OS, State   string
-			CPU, Memory int
-			Running     bool
-		}
-		state := "stopped"
-		if running {
-			state = "running"
-		}
-		if err := json.Unmarshal([]byte(run("get", vm, "--format", "json")), &info); err != nil || info.OS != "linux" || info.State != state || info.Running != running || info.CPU != 2 || info.Memory != 4096 {
-			t.Fatalf("unexpected VM state for %s: %+v", vm, info)
-		}
-	}
-	var owner int // the clone's VM process, once identified
-	// same requires the baseline processes, and no VM beyond them and more.
-	same := func(more ...hostmeter.VZGuest) error {
-		found, err := census(ctx, more...)
-		if err != nil {
-			return err
-		}
-		for _, g := range more {
-			owner = found[g.Instance]
-			delete(found, g.Instance)
-		}
-		if !maps.Equal(found, baseline) {
-			return fmt.Errorf("baseline VM processes changed from %v to %v", baseline, found)
-		}
-		return nil
-	}
-	check("proof", false)
-	if err := same(); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	run("clone", "proof", name)
-	t.Logf("trial clone %s; inspect on failure", name)
-	check(name, false)
-	disk := filepath.Join(os.Getenv("TART_HOME"), "vms", name, "disk.img")
-	var cloned os.FileInfo
-	// original requires the disk to be the regular file, with one link, that
-	// was there when the clone was made.
-	original := func() {
-		t.Helper()
-		info, err := os.Lstat(disk)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || !info.Mode().IsRegular() || stat.Nlink != 1 ||
-			cloned != nil && !os.SameFile(cloned, info) {
-			t.Fatalf("%s is not the clone's own disk", disk)
-		}
-		cloned = info
-	}
-	original()
-	// tart run owns the VM for its lifetime. Never let a readiness timeout
-	// force-kill it or silently retry without the host-side filter.
-	cmd := exec.Command(path, "run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--net-softnet",
-		"--net-softnet-block=@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0",
-		"--net-softnet-allow=out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53")
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	for {
-		probe, stop := context.WithTimeout(ctx, 2*time.Second)
-		_, err := linuxhost.Exec(probe, nil, path, "exec", name, "systemctl", "is-active", "--quiet", "zerobill-runner.path")
-		stop()
-		if err == nil {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("guest exited before readiness: %v", err)
-		case <-ctx.Done():
-			t.Fatal("guest readiness timed out")
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	check(name, true)
-	if err := same(hostmeter.VZGuest{Instance: name, Tart: true}); err != nil {
-		t.Fatal(err)
-	}
-	original()
-	run("exec", name, "/bin/sh", "-ec", "! command -v sudo && test \"$(id -nG)\" = admin && test ! -e /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test ! -e /run/zerobill/jitconfig && test ! -e /run/zerobill/.staging")
-	t.Logf("ready after %s", time.Since(start).Round(time.Millisecond))
-	if _, err := linuxhost.Exec(ctx, []byte("dummy"), path, "exec", "-i", name, "/usr/local/libexec/zerobill-handoff"); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		probe, stop := context.WithTimeout(ctx, 2*time.Second)
-		data, err := linuxhost.Exec(probe, nil, path, "exec", name, "/bin/sh", "-ec", "test -f /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test \"$(stat -c %U:%a /tmp/handoff-passed)\" = runner:644 && cat /tmp/handoff-passed")
-		stop()
-		if err == nil && string(data) == "passed\n" {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("guest exited without evidence: %v", err)
-		case <-ctx.Done():
-			t.Fatal("no job result")
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("guest did not power off")
-	}
-	check(name, false)
-	// The kernel must know no process of the identified PID, which a filtered
-	// process list cannot show. Any other answer keeps the clone.
-	gone := func() error {
-		if err := syscall.Kill(owner, 0); !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("the clone's VM process %d is not proven gone: %v", owner, err)
-		}
-		return same()
-	}
-	// Its VM process may outlive tart run for a moment.
-	for err := gone(); err != nil; err = gone() {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("VM processes did not return to the baseline: %v", err)
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	original()
-	run("delete", name)
-	if _, err := os.Lstat(filepath.Join(os.Getenv("TART_HOME"), "vms", name)); !os.IsNotExist(err) {
-		t.Fatalf("cannot verify deletion of %s: %v", name, err)
-	}
-	t.Logf("dummy succeeded, stopped and deleted after %s", time.Since(start).Round(time.Millisecond))
 }
