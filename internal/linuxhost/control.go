@@ -27,7 +27,7 @@ import (
 //
 // Each is one line. So is the reply: started, closed, stopping, unknown or
 // refused. Only closed frees the slot. A client sends no unit, path or
-// registration. Nothing wires a control up yet.
+// registration. Nothing serves a control yet.
 //
 // systemd cannot stop one generation of a unit. A refused start can still
 // arrive again, so the client must release even a refused generation and

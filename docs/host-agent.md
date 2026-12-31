@@ -87,6 +87,8 @@ calibration:                   # measure these; the values here are examples
 - The number of slots is the guest cap. A slot takes its memory and CPUs from
   its profile, which must be `profile`. No runner is registered for another size.
   A unit slot names a `.service` unit.
+- A unit slot can also name `control`, the absolute path of its
+  [control socket](#control-sockets). Without it, nothing changes.
 - With `shared_mib`, every profile's `memory_mib` plus `overhead_mib` must fit
   it once for each slot.
 - `label`, `profile` and every owner field except `signing_public_key` are
@@ -133,6 +135,26 @@ The state directory holds `ledger.json`, `slots.json`, `runners.json`,
 `heartbeat`, `drain.sock` and their lock files. The locks allow one `run` and
 one `watchdog` for each directory. Point every host process at the same
 directory: two directories give two writers that do not see each other.
+
+## Control sockets
+
+```yaml
+slots:
+  - {unit: zerobill-slot1.service, profile: standard, control: /run/zerobill-control/slot1.sock}
+```
+
+A slot with `control` is started and released through that socket. The host
+never runs `systemctl start` or `stop` on its unit, but still reads it with
+`systemctl show`. `init` and `run` refuse a control unless the slot names a
+system unit (no `instance`, no `user_units`), the path is absolute and no other
+slot names it.
+
+**No control can be deployed yet.** ZeroBill ships no command that initializes a
+control's state or serves its socket, and no command sets the guest driver.
+Tests reach a fake socket only. The config names a path and nothing checks who
+serves it or which unit it starts, so the operator must give each slot the socket
+of its own unit, keep other users and guests from reaching or replacing it, and
+drain the slot before adding, changing or removing `control`.
 
 ## Casa shares its ceiling
 

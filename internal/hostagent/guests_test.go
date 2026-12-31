@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,6 +268,72 @@ func TestGuestDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.secretFree(out.String())
+}
+
+// control plays the far end of a slot's control socket on the fake machine: it
+// starts the unit, and answers closed once the unit and its memory are gone.
+func (d *deployment) control(socket string) (requests func() []string) {
+	d.t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			raw, err := io.ReadAll(conn)
+			if err != nil {
+				d.t.Error(err)
+			}
+			mu.Lock()
+			got = append(got, string(raw))
+			mu.Unlock()
+			start, reply := strings.HasPrefix(string(raw), "start "), "closed\n"
+			if start {
+				reply = "started\n"
+			}
+			d.m.set(func() { d.m.active, d.m.held = start, start })
+			_, _ = io.WriteString(conn, reply)
+			conn.Close()
+		}
+	}()
+	d.t.Cleanup(func() { listener.Close(); <-done })
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// A slot's control passes from the config through OpenGuests to the adapter,
+// which starts and releases the unit through that socket, never systemctl.
+func TestGuestDriverUsesTheSlotsControl(t *testing.T) {
+	d := newDeployment(t)
+	socket := filepath.Join(d.dir, "control.sock")
+	d.config["slots"] = []map[string]any{{"unit": unit, "profile": "linux", "control": socket}}
+	requests := d.control(socket)
+	g := d.realDriver()
+	_, _, stop := d.leased(g)
+
+	if err := d.drain(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if st := d.status(); len(st.Guests) != 0 {
+		t.Fatalf("still charged: %+v", st)
+	}
+	if got := requests(); !slices.Equal(got, []string{"start zb-1\n", "release zb-1\n"}) || len(d.commands()) != 0 {
+		t.Fatalf("control saw %q, systemctl %v", got, d.commands())
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A removal the SDK does not confirm keeps the guest, also across restarts, and
