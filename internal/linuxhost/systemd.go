@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ type systemd struct {
 }
 
 const unitProperties = "Id,LoadState,ActiveState,UnitFileState,Restart,WantedBy,RequiredBy,UpheldBy,TriggeredBy," +
-	"ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
+	"Wants,BindsTo,StopWhenUnneeded,ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
 	"Slice,MemoryMax,MemoryHigh,StartupMemoryMax,StartupMemoryHigh"
 
 func (s *systemd) systemctl(ctx context.Context, args ...string) ([]byte, error) {
@@ -39,8 +40,10 @@ func (s *systemd) systemctl(ctx context.Context, args ...string) ([]byte, error)
 
 // show returns each unit's properties. A missing answer is an error, never an
 // idle unit.
+//
+// The "--" lets it name units such as -.mount.
 func (s *systemd) show(ctx context.Context, units ...string) (map[string]map[string]string, error) {
-	out, err := s.systemctl(ctx, append([]string{"show", "--property=" + unitProperties}, units...)...)
+	out, err := s.systemctl(ctx, append([]string{"show", "--property=" + unitProperties, "--"}, units...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +71,52 @@ func unitNative(p map[string]string) native {
 	return native{present: running, running: running,
 		autostart: p["Restart"] != "" && p["Restart"] != "no" || strings.HasPrefix(p["UnitFileState"], "enabled") ||
 			p["WantedBy"]+p["RequiredBy"]+p["UpheldBy"]+p["TriggeredBy"] != ""}
+}
+
+// helpersHold reports whether a helper of unit still keeps its slot. A helper is
+// a StopWhenUnneeded= unit, which systemd stops only after the unit has gone.
+//
+// A helper the unit binds to, at any depth, must have stopped: until then systemd
+// refuses a --job-mode=fail start. One it only wants must have no job or
+// transition left: meanwhile systemd starts the unit without it. A refused start
+// can leave that one active for good, which harms no later start.
+func (s *systemd) helpersHold(ctx context.Context, unit map[string]string) (bool, error) {
+	helper := func(name string) (map[string]string, bool, error) {
+		all, err := s.show(ctx, name)
+		return all[name], all[name]["StopWhenUnneeded"] == "yes", err
+	}
+	for _, name := range strings.Fields(unit["Wants"]) {
+		p, ours, err := helper(name)
+		if err != nil {
+			return false, err
+		}
+		settled := slices.Contains([]string{"active", "inactive", "failed"}, p["ActiveState"]) &&
+			(p["Job"] == "" || p["Job"] == "0")
+		if ours && !settled {
+			return true, nil
+		}
+	}
+	seen := map[string]bool{}
+	for next := strings.Fields(unit["BindsTo"]); len(next) > 0; {
+		name := next[0]
+		next = next[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		p, ours, err := helper(name)
+		if err != nil {
+			return false, err
+		}
+		if !ours {
+			continue
+		}
+		if unitNative(p).running {
+			return true, nil
+		}
+		next = append(next, strings.Fields(p["BindsTo"])...)
+	}
+	return false, nil
 }
 
 func (s *systemd) inspect(ctx context.Context) (map[string]native, error) {
