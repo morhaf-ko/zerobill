@@ -102,7 +102,10 @@ go test -race ./...
 CI also checks GoReleaser configuration, workflow syntax and automation security.
 The native CLI setup smoke, local container startup and private-repository job
 acceptance are separate gates: a green test suite does not prove a deployed service
-or a real job ran. Record each as passed, failed or unrun.
+or a real job ran. Record each as passed, failed or unrun. The dynamic-capacity
+[controller canary](controller.md#before-a-live-canary), the
+[local drain checks](local-drain.md#before-activation) and the guest checks below
+are further gates, and tests with fakes or fixtures pass none of them.
 
 Before tagging: merge the reviewed exact head, verify main CI, and verify the
 README and examples describe the release's supported config format. After tagging: verify release checksums and attestations, and smoke
@@ -116,7 +119,8 @@ outside this release's periodic-routing scope.
 
 `internal/dispatch` offers each queued attempt to one supervisor, Studio or Casa,
 and `internal/control` carries status reads and signed leases to them over mutual
-TLS. No command uses either package. Their tests run real supervisors over fake
+TLS. The opt-in [controller](controller.md) command runs the dispatcher and the
+server end. No command runs a host's end. The tests run real supervisors over fake
 guests and loopback connections.
 
 An attempt leaves a host only after that host accepts a later lease and holds no

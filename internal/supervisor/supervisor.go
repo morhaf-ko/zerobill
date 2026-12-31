@@ -1,13 +1,15 @@
 // Package supervisor admits one-job CI guests on one host from both owners'
 // signed demand, under one local CPU and memory budget.
 //
-// It drives the host only through the Host interface. No driver ships and no
-// command imports this package, so nothing here starts a guest on a real
-// machine. A driver must prove what this package can only assume: guest
+// It drives the host only through the Host interface. No driver ships. The
+// opt-in controller and drain commands use this package's lease, status and drain
+// types, but no command opens a Supervisor, so nothing here starts a guest on a
+// real machine. A driver must prove what this package can only assume: guest
 // isolation from credentials, the LAN and the host, one-job registration scoped
 // to a single repository, real memory return and an independent watchdog.
 // A host whose guests share one memory ceiling, as Casa's containers do, sets
-// SharedMiB. Cross-host claims are not handled here.
+// SharedMiB. Cross-host claims are not handled here: package dispatch offers
+// each attempt to one host at a time.
 //
 // Admission holds while a listed guest's resident memory is unknown.
 // Config.ConservativeAccounting, off by default, lends around a running Linux

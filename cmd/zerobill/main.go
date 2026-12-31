@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/morhaf-ko/zerobill/internal/collect"
@@ -44,6 +46,13 @@ usage:
                                         only logs; --health serves /healthz
   zerobill pause runner|blacksmith|github [duration]
   zerobill resume runner|blacksmith|github
+  zerobill controller init|run CONFIG   separate, disabled by default; offers verified
+                                        queued jobs to your own hosts
+  zerobill drain acquire studio|casa SOCKET KEY HOLDER [TIMEOUT]
+  zerobill drain resume studio|casa SOCKET KEY HOLDER
+                                        for a local launcher or operator: take that
+                                        host from CI and give it back; no command
+                                        serves the socket yet
   zerobill version
 
 Config: ~/.config/zerobill/config.yaml; run zerobill init for commented options.
@@ -65,6 +74,16 @@ func main() {
 		err = status(args)
 	case "run":
 		err = run(args)
+	case "controller", "drain":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		// A second signal ends the process at once.
+		context.AfterFunc(ctx, stop)
+		command := controllerCommand
+		if cmd == "drain" {
+			command = drainCommand
+		}
+		err = command(ctx, args, os.Stdout)
+		stop()
 	case "pause":
 		err = pause(args, time.Now().UTC())
 	case "resume":

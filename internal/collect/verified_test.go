@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type m = map[string]any
@@ -106,19 +107,26 @@ func TestVerifiedQueue(t *testing.T) {
 		"an architecture":             {change: labels("shared", "ARM64"), alert: "architecture"},
 		"another pool":                {change: labels("other")},
 		"already assigned":            {change: func(e *enrolledQueue) { e.job["runner_id"] = 3 }},
-		"waiting for approval":        {change: func(e *enrolledQueue) { e.job["status"] = "waiting" }},
-		"cancelled":                   {change: func(e *enrolledQueue) { e.job["status"] = "completed" }},
-		"no creation time":            {change: func(e *enrolledQueue) { delete(e.job, "created_at") }, alert: "creation time"},
-		"superseded attempt":          {change: func(e *enrolledQueue) { e.job["run_attempt"] = 1 }, withheld: "another attempt"},
-		"no attempt":                  {change: func(e *enrolledQueue) { delete(e.job, "run_attempt") }, withheld: "another attempt"},
-		"no labels":                   {change: func(e *enrolledQueue) { delete(e.job, "labels") }, withheld: "no labels"},
-		"jobs unlisted":               {change: func(e *enrolledQueue) { e.status["/jobs"] = 404 }, withheld: "cannot list"},
-		"fork":                        {change: func(e *enrolledQueue) { e.run["head_repository"] = m{"id": 11} }, withheld: "fork"},
-		"deleted fork":                {change: func(e *enrolledQueue) { e.run["head_repository"] = nil }, withheld: "fork"},
-		"unreviewed workflow":         {change: func(e *enrolledQueue) { e.run["path"] = ".github/workflows/new.yml" }, withheld: "not reviewed"},
-		"edited workflow":             {change: func(e *enrolledQueue) { e.blobs["abc"] = "edited" }, withheld: "reviewed revisions"},
-		"workflow missing at commit":  {change: func(e *enrolledQueue) { delete(e.blobs, "abc") }, withheld: "reviewed revisions"},
-		"reusable workflow":           {change: func(e *enrolledQueue) { e.run["referenced_workflows"] = []m{{"sha": "x"}} }, withheld: "reusable"},
+		"running on a named runner":   {change: func(e *enrolledQueue) { e.job["status"], e.job["runner_name"] = "in_progress", "a" }},
+		"running on no named runner":  {change: func(e *enrolledQueue) { e.job["status"] = "in_progress" }, withheld: "unnamed runner"},
+		"unnamed on another pool": {change: func(e *enrolledQueue) {
+			e.job["status"], e.job["labels"] = "in_progress", []string{"ubuntu-latest"}
+		}},
+		"waiting for approval":       {change: func(e *enrolledQueue) { e.job["status"] = "waiting" }},
+		"cancelled":                  {change: func(e *enrolledQueue) { e.job["status"] = "completed" }},
+		"no creation time":           {change: func(e *enrolledQueue) { delete(e.job, "created_at") }, alert: "creation time missing"},
+		"creation in the future":     {change: func(e *enrolledQueue) { e.job["created_at"] = ts(-time.Second) }, alert: "in the future"},
+		"creation before the run":    {change: func(e *enrolledQueue) { e.run["created_at"] = ts(-time.Second) }, alert: "predates the run"},
+		"superseded attempt":         {change: func(e *enrolledQueue) { e.job["run_attempt"] = 1 }, withheld: "another attempt", alert: "attempt changed"},
+		"no attempt":                 {change: func(e *enrolledQueue) { delete(e.job, "run_attempt") }, withheld: "another attempt"},
+		"no labels":                  {change: func(e *enrolledQueue) { delete(e.job, "labels") }, withheld: "no labels"},
+		"jobs unlisted":              {change: func(e *enrolledQueue) { e.status["/jobs"] = 404 }, withheld: "cannot list"},
+		"fork":                       {change: func(e *enrolledQueue) { e.run["head_repository"] = m{"id": 11} }, withheld: "fork"},
+		"deleted fork":               {change: func(e *enrolledQueue) { e.run["head_repository"] = nil }, withheld: "fork"},
+		"unreviewed workflow":        {change: func(e *enrolledQueue) { e.run["path"] = ".github/workflows/new.yml" }, withheld: "not reviewed"},
+		"edited workflow":            {change: func(e *enrolledQueue) { e.blobs["abc"] = "edited" }, withheld: "reviewed revisions"},
+		"workflow missing at commit": {change: func(e *enrolledQueue) { delete(e.blobs, "abc") }, withheld: "reviewed revisions"},
+		"reusable workflow":          {change: func(e *enrolledQueue) { e.run["referenced_workflows"] = []m{{"sha": "x"}} }, withheld: "reusable"},
 		// The head and today's target branch both hold a reviewed file, which still
 		// does not show what the merge commit held when the run was created.
 		"pull_request": {change: func(e *enrolledQueue) {
@@ -215,6 +223,61 @@ func TestVerifiedQueueRejectsScopeBeforeReading(t *testing.T) {
 		if _, err := f.collector("acme").VerifiedQueue(s); err == nil || len(f.hits) != 0 {
 			t.Errorf("%s: %v %v", name, err, f.hits)
 		}
+	}
+}
+
+func TestVerifiedQueueWarnsAboutAgingJobs(t *testing.T) {
+	const warning = "acme/app run 7 job 8 is still queued 12 hours or more after its creation at 2026-11-07T00:00:00Z"
+	old := func(change func(*enrolledQueue)) func(*enrolledQueue) {
+		return func(e *enrolledQueue) {
+			e.job["created_at"] = ts(12 * time.Hour)
+			change(e)
+		}
+	}
+	for name, tt := range map[string]struct {
+		change func(*enrolledQueue)
+		jobs   int
+		warns  bool
+	}{
+		"just under": {change: func(e *enrolledQueue) { e.job["created_at"] = ts(12*time.Hour - time.Second) }, jobs: 1},
+		"offered":    {change: old(func(*enrolledQueue) {}), jobs: 1, warns: true},
+		"skipped":    {change: old(func(e *enrolledQueue) { e.job["labels"] = []string{"shared", "gpu"} }), warns: true},
+		"assigned":   {change: old(func(e *enrolledQueue) { e.job["runner_id"] = 3 }), warns: true},
+		"unverified": {change: old(func(e *enrolledQueue) { e.blobs["abc"] = "edited" }), warns: true},
+		// Its jobs are never listed, so they cannot be named.
+		"no attempt": {change: old(func(e *enrolledQueue) { delete(e.run, "run_attempt") })},
+		"waiting":    {change: old(func(e *enrolledQueue) { e.job["status"] = "waiting" })},
+		"running":    {change: old(func(e *enrolledQueue) { e.job["status"] = "in_progress" })},
+		"other pool": {change: old(func(e *enrolledQueue) { e.job["labels"] = []string{"other"} })},
+	} {
+		e := newEnrolledQueue()
+		tt.change(e)
+		q, err := e.serve(t).collector("acme").VerifiedQueue(sharedScope)
+		if got := strings.Join(q.Alerts, "\n"); err != nil || len(q.Jobs) != tt.jobs || strings.Contains(got, warning) != tt.warns {
+			t.Errorf("%s: jobs %+v, alerts %q, %v", name, q.Jobs, got, err)
+		}
+	}
+}
+
+// One warning per repository, for the oldest job, in the same words every poll.
+func TestTheAgingWarningIsStable(t *testing.T) {
+	e := newEnrolledQueue()
+	f := e.serve(t)
+	job := func(id int, age time.Duration) m {
+		return m{"id": id, "run_attempt": 2, "status": "queued", "labels": []string{"shared"}, "created_at": ts(age)}
+	}
+	// A truncated list withholds the repository, and what it did show still ages.
+	reply(f, "/repos/acme/app/actions/runs/7/jobs", m{"total_count": 4,
+		"jobs": []m{job(9, 13*time.Hour), job(12, 14*time.Hour), job(11, 14*time.Hour)}})
+	c := f.collector("acme")
+	first, err := c.VerifiedQueue(sharedScope)
+	if err != nil || first.Withheld[10] == "" || len(first.Alerts) != 1 || !strings.Contains(first.Alerts[0], "job 11 is still queued") {
+		t.Fatalf("%+v %v", first, err)
+	}
+	c.Now = func() time.Time { return now.Add(13 * time.Hour) }
+	later, err := c.VerifiedQueue(sharedScope)
+	if err != nil || !slices.Equal(later.Alerts, first.Alerts) {
+		t.Fatalf("%q then %q, %v", first.Alerts, later.Alerts, err)
 	}
 }
 

@@ -295,6 +295,63 @@ Keep the state volume across upgrades. Before downgrading an applied controller,
 stop it and have the operator inspect pending recovery records: older binaries do
 not understand the new request phases. Do not delete the journal to retry recovery.
 
+## Dynamic-capacity status
+
+None of this is activated in production, and none of it changes periodic routing.
+
+| Part | State | Details |
+| --- | --- | --- |
+| Controller | `zerobill controller` is opt-in: it needs its own config with `enabled: true`. It only reads GitHub. | [Controller](controller.md) |
+| Local drain | `zerobill drain` signs a launcher's or operator's request for `studio` or `casa`. No command serves the socket, so it fails on a real machine. | [Local drain](local-drain.md) |
+| Linux host | No command runs a host supervisor and no guest driver ships, so no guest starts. | [Before a live canary](controller.md#before-a-live-canary) |
+| Apple host | No driver ships. | [Apple guest gates](testing.md#apple-guest-gates) |
+
+Tests use fakes and local fixtures. This repository records no passed live check
+for the controller or a host, so treat each one as unrun.
+
+## Queue bridge for the shared label
+
+Only the opt-in [controller](controller.md) runs this. `internal/demand` turns one
+owner's polled queue into demand for the admission supervisors, built from the
+repositories and workflow SHAs enrolled in the controller's config.
+
+A queued job counts only when its run belongs to the enrolled repository itself,
+was started by `push` or `workflow_dispatch`, calls no reusable workflow, and its
+workflow file at the run's commit matches a reviewed Git blob SHA.
+
+`pull_request` is not supported. GitHub runs it from a merge commit that the run
+record does not name, and the target branch can move afterwards.
+`pull_request_target`, `schedule`, `merge_group` and every other event are not
+supported either.
+
+GitHub can give a listener any queued job in its repository whose labels it has.
+Any of the following therefore withholds the whole repository, including its
+otherwise valid jobs, and withdraws its unused listeners on the next accepted
+lease. Assigned jobs finish.
+
+- A queued job a shared listener could take comes from an unsupported or
+  unverified run.
+- A run or job list is truncated or uncounted, or GitHub answers a run's jobs
+  with 404.
+- A queued or running job has no labels, or a job's attempt differs from its run.
+- A job a shared listener could take is running and GitHub names no runner for it.
+- The repository is renamed, transferred, archived or no longer private.
+
+In any private repository of the infrastructure owner, a truncated or uncounted
+list, a 404 for a run's jobs, a job without labels or a conflicting attempt
+leaves the infrastructure count unknown, so Casa gets nothing new. A failed read
+of an enrolled repository leaves its owner without a lease.
+
+The credential needs read access to Metadata, Actions and Contents. The
+infrastructure count is taken over the repositories the credential can list, so it
+must cover every private repository of that owner. A credential limited to
+selected repositories makes the count too low without any error. For a personal
+owner that counts infrastructure, listing repositories needs that user's token; an
+installation token cannot do it. Nothing registers runners.
+
+Polling cannot prevent GitHub from assigning a job that queues between two polls.
+Nothing checks the assigned job afterwards.
+
 ## Preview without applying changes
 
 `zerobill run` logs decisions, holds and low-capacity warnings as JSON lines.

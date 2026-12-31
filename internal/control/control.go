@@ -12,8 +12,9 @@
 // connections waiting. That bounds what strangers can cost it, not how long they
 // can delay a host, so listen on a private network only.
 //
-// No command runs either end, a Server or an Agent, or loads their keys and
-// certificates.
+// The opt-in controller command runs the Server, with keys and pinned
+// certificates from its own config. No command runs an Agent, the host's end, or
+// loads a host's keys.
 package control
 
 import (

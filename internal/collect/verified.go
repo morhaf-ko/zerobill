@@ -56,6 +56,10 @@ var liveStatuses = []string{"requested", "pending", "waiting", "queued", "in_pro
 
 var jobStatuses = []string{"queued", "in_progress", "completed", "waiting", "pending", "requested"}
 
+// A trial threshold for warning about a job that GitHub drops once it has been
+// queued on self-hosted runners for 24 hours.
+const queueWarnAge = 12 * time.Hour
+
 // GitHub adds these to every self-hosted runner, so a shared listener has them.
 var defaultLabels = []string{"self-hosted", "linux", "x64", "arm64"}
 
@@ -67,7 +71,11 @@ var defaultLabels = []string{"self-hosted", "linux", "x64", "arm64"}
 // GitHub gives a listener any queued job in its repository whose labels it has,
 // so one unverified job, or a queue that could not be read whole, withholds the
 // whole repository. A waiting, pending or requested job can be queued right
-// after the poll, so it is verified too, but only queued jobs are returned.
+// after the poll, so it is verified too, but only queued jobs are returned. A job
+// whose creation time queueAge rejects is not returned either.
+//
+// Alerts also name each repository's oldest queued job on the label once it was
+// created queueWarnAge ago, whether or not it is returned.
 //
 // It needs Metadata, Actions and Contents read. Poll with conditional reads
 // enabled, or the request budget will not last, and leave the client to this call
@@ -290,6 +298,9 @@ func (c *Collector) counted(path string, add func(countedPage) int) (bool, error
 // enrolled adds a repository's verified jobs to q, or returns why none of them
 // may have a listener.
 func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Queue) (string, error) {
+	now := c.now()
+	// Before anything can withhold the repository: its jobs age all the same.
+	warnAging(label, t.Name, live, now, q)
 	if live.gap != "" {
 		return live.gap, nil
 	}
@@ -297,6 +308,10 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 	blobs := map[string]string{}
 	for _, run := range live.runs {
 		for _, j := range run.jobs {
+			// A listener may hold it, and nobody can say which job it was given.
+			if j.Status == "in_progress" && j.RunnerID == 0 && j.RunnerName == "" && !foreignLabel(label, j.Labels) {
+				return fmt.Sprintf("run %d job %d is running on an unnamed runner", run.ID, j.ID), nil
+			}
 			if j.Status == "completed" || j.Status == "in_progress" || j.RunnerID != 0 || j.RunnerName != "" {
 				continue
 			}
@@ -304,9 +319,7 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 			skip := func(why string) {
 				q.Alerts = append(q.Alerts, fmt.Sprintf("%s run %d job %d skipped: %s", t.Name, run.ID, j.ID, why))
 			}
-			if slices.ContainsFunc(j.Labels, func(l string) bool {
-				return !strings.EqualFold(l, label) && !hasJobLabel(defaultLabels, l)
-			}) {
+			if foreignLabel(label, j.Labels) {
 				if shared {
 					skip("it asks for a label no shared listener has")
 				}
@@ -316,13 +329,13 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 			if err != nil || reason != "" {
 				return reason, err
 			}
+			_, unaged := queueAge(j, run.workflowRun, now)
 			switch {
 			case !shared:
 			case hasJobLabel(j.Labels, "x64") || hasJobLabel(j.Labels, "arm64"):
 				skip("the shared label cannot promise an architecture")
 			case j.Status != "queued": // verified above, but not demand yet
-			case j.CreatedAt.IsZero():
-				skip("job creation time is missing")
+			case unaged != "": // warnAging reports it
 			default:
 				jobs = append(jobs, QueuedJob{Repo: t.ID, RunID: run.ID, JobID: j.ID, Attempt: run.RunAttempt, CreatedAt: j.CreatedAt})
 			}
@@ -330,6 +343,40 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 	}
 	q.Jobs = append(q.Jobs, jobs...)
 	return "", nil
+}
+
+// foreignLabel reports a label no shared listener has, so GitHub cannot give one
+// the job.
+func foreignLabel(label string, labels []string) bool {
+	return slices.ContainsFunc(labels, func(l string) bool {
+		return !strings.EqualFold(l, label) && !hasJobLabel(defaultLabels, l)
+	})
+}
+
+// warnAging reports a repository's queued jobs on label whose age is unknown, and
+// the oldest one created at least queueWarnAge ago. No text holds an age, so it
+// stays the same from poll to poll.
+func warnAging(label, repo string, live repoQueue, now time.Time, q *Queue) {
+	var oldest job
+	var oldestRun int64 // zero until a job is old enough, as no listed run has that ID
+	for _, run := range live.runs {
+		for _, j := range run.jobs {
+			if j.Status != "queued" || !hasJobLabel(j.Labels, label) {
+				continue
+			}
+			switch age, unknown := queueAge(j, run.workflowRun, now); {
+			case unknown != "":
+				q.Alerts = append(q.Alerts, fmt.Sprintf("%s run %d job %d skipped: %s", repo, run.ID, j.ID, unknown))
+			case age < queueWarnAge:
+			case oldestRun == 0 || cmp.Or(j.CreatedAt.Compare(oldest.CreatedAt), cmp.Compare(j.ID, oldest.ID)) < 0:
+				oldest, oldestRun = j, run.ID
+			}
+		}
+	}
+	if oldestRun != 0 {
+		q.Alerts = append(q.Alerts, fmt.Sprintf("%s run %d job %d is still queued %.0f hours or more after its creation at %s; GitHub allows a self-hosted job 24 hours in the queue",
+			repo, oldestRun, oldest.ID, queueWarnAge.Hours(), oldest.CreatedAt.UTC().Format(time.RFC3339)))
+	}
 }
 
 // untrusted reports why a run's workflow cannot be shown to be one the operator
