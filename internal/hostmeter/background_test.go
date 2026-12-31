@@ -35,7 +35,8 @@ func (s *studio) declare() {
 }
 
 // Beside the declared VM a guest is charged in full and never released, not even
-// when no VM runs at all.
+// when no VM runs at all. The host agent disables its driver beside one. This
+// driver is enabled, to show the accounting.
 func TestStudioLendsBesideADeclaredBackgroundVM(t *testing.T) {
 	s := newStudio(t)
 	m := s.m
@@ -128,6 +129,67 @@ func TestBackgroundVMVouchesOnlyWhenVerified(t *testing.T) {
 			if got.GrowthMiB != b.MemoryMiB+b.OverheadMiB || got.CPUs != 9-b.CPUs-b.OverheadCPUs {
 				t.Fatalf("growth %d MiB, %d CPUs", got.GrowthMiB, got.CPUs)
 			}
+		})
+	}
+}
+
+// A declared VM that is replaced, or unverified for one collection, has its
+// use watched for a whole window again.
+func TestBackgroundVMChangeWarmsUpAgain(t *testing.T) {
+	replace := func(m *mac) { m.kill(background); m.boot(background) }
+	for name, tc := range map[string]struct{ disturb, restore func(*mac) }{
+		"replaced between collections":   {replace, func(*mac) {}},
+		"replaced while the meter reads": {func(m *mac) { m.measuring = func() { replace(m) } }, func(*mac) {}},
+		"unverified once": {func(m *mac) { delete(m.autostart, background) },
+			func(m *mac) { m.autostart[background] = "io.lima-vm.autostart." + background }},
+		"unreadable once": {func(m *mac) { m.instances[""] = "Stopped" }, func(m *mac) { delete(m.instances, "") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStudio(t)
+			s.declare()
+			m := s.m
+			m.clock = time.Unix(1_000_000, 0)
+			meter, err := hostmeter.New(hostmeter.Config{OS: "darwin", Slots: studioSlots, Limactl: limactl,
+				LimaBase: "zerobill-base", Heartbeat: s.beat, Horizon: 2 * time.Minute, DiskMBps: hostmeter.Limits{Elevated: 100, Severe: 400},
+				ConservativeAccounting: true, Background: s.background}, hostmeter.Readers{Run: m.run,
+				Now: func() time.Time { m.mu.Lock(); defer m.mu.Unlock(); return m.clock },
+				Probe: func(context.Context) error {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					m.clock = m.clock.Add(time.Millisecond)
+					return nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// after collects 5 seconds on, and reports whether the sample vouches
+			// for every VM.
+			after := func(change func(*mac)) (bool, error) {
+				m.mu.Lock()
+				m.clock = m.clock.Add(5 * time.Second)
+				change(m)
+				m.mu.Unlock()
+				_ = meter.Collect(context.Background())
+				got, err := meter.Sample(context.Background())
+				return got.VMsAccounted, err
+			}
+			warm := func() {
+				t.Helper()
+				for range 6 {
+					_, _ = after(func(*mac) {})
+				}
+				if ok, err := after(func(*mac) {}); !ok || err != nil {
+					t.Fatalf("not warmed up: %v, %v", ok, err)
+				}
+			}
+			warm()
+			if ok, err := after(tc.disturb); ok && err == nil {
+				t.Fatal("the disturbed collection vouched")
+			}
+			if _, err := after(tc.restore); err == nil || !strings.Contains(err.Error(), "warming up") {
+				t.Fatalf("after the change: %v", err)
+			}
+			warm()
 		})
 	}
 }

@@ -131,8 +131,9 @@ calibration:                   # measure these; the values here are examples
   roll back, remove the setting and restart `run`. Accepted jobs keep running and
   their charges stay. Idle listeners are withdrawn, as after any restart.
 - [`background_vm`](studio-attribution.md#a-declared-background-vm) reserves
-  capacity for one Lima VM that is not a CI guest. While it is set, no guest's
-  charge is ever released, so it is for checking capacity only.
+  capacity for one Lima VM that is not a CI guest. It is for observation only:
+  while it is set, the guest driver is disabled and no guest's charge is ever
+  released.
 - [Casa has stricter limits](#casa-shares-its-ceiling), which every command but
   `watchdog` enforces.
 - `service_url` must use a literal loopback or private IP and a port.

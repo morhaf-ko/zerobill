@@ -72,6 +72,10 @@ func (m *Meter) darwin(ctx context.Context) (reading, error) {
 		return got, err
 	}
 	got.boot = v[0]
+	if m.cfg.Background != nil {
+		// A failed census lists no process, so nothing is verified against it.
+		got.census, _ = vzProcesses(ctx, m.r)
+	}
 	memory, err := strconv.ParseUint(v[1], 10, 64)
 	if err != nil || memory < 1<<20 {
 		return got, errors.New("sysctl hw.memsize is invalid")
@@ -354,6 +358,13 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 	var unidentified error
 	if m.cfg.ConservativeAccounting && (running > 0 || m.cfg.Background != nil) {
 		identified, unidentified = m.identify(ctx, all)
+		if b := m.cfg.Background; b != nil && unidentified == nil {
+			if pid := identified[b.Name]; slices.Contains(got.census, pid) {
+				got.background = pid
+			} else {
+				identified, unidentified = nil, errors.New("the background VM's process was not running before the readings")
+			}
+		}
 		got.vmsAccounted = unidentified == nil
 	}
 	for _, s := range m.cfg.Slots {

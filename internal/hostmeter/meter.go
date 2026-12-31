@@ -135,6 +135,10 @@ type reading struct {
 	gaps                     map[string]string // why a slot is left out of resident
 	vmsAccounted             bool              // macOS only, as linuxhost.Sample
 	unmeasured               map[string]bool   // macOS only, as linuxhost.Sample
+	// With Config.Background: the VM processes before the readings, and that VM's
+	// if it was among them and verified after them, 0 otherwise.
+	census     []int
+	background int
 
 	// macOS reports how many cores are busy now. Linux reports counters.
 	busyCores float64
@@ -169,6 +173,7 @@ type Meter struct {
 	boot       string
 	prev       ticks
 	prevAt     time.Time // when prev was read
+	background int       // reading.background of the last collection
 
 	mu     sync.Mutex // guards what Sample and Gaps read
 	sample linuxhost.Sample
@@ -287,6 +292,17 @@ func (m *Meter) measure(ctx context.Context) (sample linuxhost.Sample, gaps map[
 	// Readings that used up the time are not the service's failure.
 	if err == nil {
 		err = ctx.Err()
+	}
+	// A declared VM whose process is not the one last verified is watched for a
+	// whole healthy window again, so is one that could not be verified.
+	if m.cfg.Background != nil {
+		if err != nil {
+			got.background = 0
+		}
+		if got.background != 0 && got.background != m.background {
+			m.history = nil
+		}
+		m.background = got.background
 	}
 	if err != nil {
 		return none, nil, nil, err

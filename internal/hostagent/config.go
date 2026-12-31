@@ -249,7 +249,10 @@ func (c *Config) load(p Platform, h *host) error {
 			OverheadMiB: pr.OverheadMiB, OverheadCPUs: pr.OverheadCPUs}
 	}
 	guests := &h.driver.Guests
-	*guests = linuxhost.Config{Enabled: true, Host: f.Host, Repos: map[int64][]int64{},
+	// A sample that vouches for a background VM is older than the driver's own
+	// lists and cannot be checked against them, so it is for observation only: a
+	// disabled driver starts nothing and lends no CPUs.
+	*guests = linuxhost.Config{Enabled: f.Background == nil, Host: f.Host, Repos: map[int64][]int64{},
 		Systemctl: f.Systemctl, UserUnits: f.UserUnits, Limactl: f.Limactl, LimaBase: f.LimaBase}
 	var credentials []string // the files unit slots take registrations from
 	var instances bool

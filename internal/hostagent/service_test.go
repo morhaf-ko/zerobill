@@ -508,6 +508,9 @@ func TestConservativeAccountingIsOptIn(t *testing.T) {
 		d.config["background_vm"] = map[string]any{"name": "background", "lima_home": "/Users/ci/.lima",
 			"autostart": "io.lima-vm.autostart.background", "cpus": 4, "memory_mib": 8192, "overhead_mib": 1024,
 			"overhead_cpus": 1, "disk_device": 1, "disk_inode": 2}
+		if !h.driver.Guests.Enabled {
+			t.Errorf("%s: the driver is disabled without a background VM", name)
+		}
 		h, err = d.load().check(d.platform)
 		if set != true {
 			if err == nil || !strings.Contains(err.Error(), "needs conservative accounting") {
@@ -517,6 +520,9 @@ func TestConservativeAccountingIsOptIn(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatal(name, err)
+		}
+		if h.driver.Guests.Enabled {
+			t.Errorf("%s: the driver may start guests beside a background VM", name)
 		}
 		_ = h.meter.Collect(context.Background())
 		if gap := h.meter.Gaps()["lane1"]; !strings.Contains(gap, "declared background VM") {

@@ -41,6 +41,7 @@ type mac struct {
 	lsofs     int
 	autostart map[string]string // autoStartedIdentifier by instance
 	opening   func()            // runs once, as lsof reads the open disks
+	measuring func()            // runs once, as the meter reads memory
 }
 
 func (m *mac) Register(_ context.Context, _, _ int64, name, _ string) ([]byte, error) {
@@ -100,6 +101,10 @@ func (m *mac) run(_ context.Context, _ []byte, path string, args ...string) ([]b
 	case "sysctl":
 		return []byte("boot-1\n68719476736\n10\n1\ntotal = 0.00M  used = 0.00M  free = 0.00M\n"), nil
 	case "vm_stat": // 16 GiB free
+		if change := m.measuring; change != nil {
+			m.measuring = nil
+			change()
+		}
 		return []byte("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1048576.\n" +
 			"Pages active: 0.\nPages speculative: 0.\nPages purgeable: 0.\nFile-backed pages: 0.\n"), nil
 	case "top":

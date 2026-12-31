@@ -149,12 +149,18 @@ does not hold starts. The meter only reads it. Each sample requires `limactl` to
 list it as running in the pinned Lima home with the pinned CPUs, memory and
 autostart identifier, and the [identity check](studio-vm-identity.md) to find one
 VM process holding the disk with the pinned device and inode. It may have any
-PID, but the PID must not change during the check. Its autostart identifier then
-does not count as something else that can start CI guests. Its whole memory and
+PID, but that process must already run before the sample's readings. A VM whose
+process changes, or that a collection cannot verify, restarts the meter's
+30-second warm-up once it is verified again. A guest that boots or stops can
+cause this too, since identification covers every VM or none. Its autostart
+identifier then does not count as something else that can start CI guests. Its whole memory and
 CPUs, with the overhead, are reserved on top of what the readings already show,
 and nothing of it is added back.
 
-This checks capacity only. While it is declared the meter reports zero for no
+This checks capacity only. The host agent disables its guest driver while a VM is
+declared: the driver starts nothing and lends no CPUs, because the sample that
+vouched for the VM is older than the driver's own `limactl list` and cannot be
+checked against it. While it is declared the meter reports zero for no
 stopped slot, even when no VM runs at all, so every guest keeps its charge and
 the supervisor stops starting once one exits. Nothing yet ties an exit, or memory
 returned, to one run of a guest. `start_guests` is refused on Studio, and no
