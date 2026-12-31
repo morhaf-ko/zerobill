@@ -1125,7 +1125,13 @@ func TestOwnerIsolationOnFailureAndRestart(t *testing.T) {
 		t.Fatal("healthy owner stalled")
 	}
 	failed.repos = healthy.repos
-	if err := failed.step(io.Discard, now, good, nil); err == nil || len(fv.values) != 0 {
+	unexpected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GitHub read %s", r.URL.Path)
+	}))
+	defer unexpected.Close()
+	failed.a.gh.BaseURL = unexpected.URL
+	failed.a.col = &collect.Collector{Owner: "second", GH: failed.a.gh}
+	if err := failed.check(io.Discard, now); err == nil || len(fv.values) != 0 {
 		t.Fatal("accepted foreign inventory")
 	}
 	if !slices.Equal(deliveries, []string{"/healthy"}) {

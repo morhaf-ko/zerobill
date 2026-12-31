@@ -3,7 +3,8 @@ package collect
 import (
 	"errors"
 	"slices"
-	"strings"
+
+	"github.com/morhaf-ko/zerobill/internal/github"
 )
 
 // PendingJob identifies an unassigned attempt. It grants no registration rights.
@@ -11,13 +12,6 @@ type PendingJob struct {
 	Repo         string
 	RunID, JobID int64
 	Attempt      int
-}
-
-// InOwnerScope checks the repository path before using a scoped credential.
-// Visibility and current ownership must still be verified through inventory.
-func InOwnerScope(owner, repo string) bool {
-	prefix, name, ok := strings.Cut(repo, "/")
-	return owner != "" && ok && strings.EqualFold(prefix, owner) && name != "" && !strings.ContainsAny(name, "/?#%") && name != "." && name != ".."
 }
 
 // PendingJobs shares one observation's queue reads. Recovery candidates omit
@@ -30,7 +24,7 @@ func (c *Collector) PendingJobs(label string) ([]PendingJob, error) {
 	seen := map[PendingJob]bool{}
 	for _, repo := range c.Repositories {
 		for _, status := range []string{"queued", "in_progress"} {
-			if !InOwnerScope(c.Owner, repo) {
+			if !github.InOwnerScope(c.Owner, repo) {
 				return nil, errors.New("repository outside queue scope")
 			}
 			runs, err := c.queueRuns(repo, status)

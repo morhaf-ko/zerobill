@@ -140,3 +140,33 @@ func ScopeReady(s ScopeEvidence, inventory []ScopeEvidence) bool {
 func CanSwitchPool(verified, frozen, fenced, spendingBlocked bool, outstanding, uncertain int) bool {
 	return verified && frozen && fenced && spendingBlocked && outstanding == 0 && uncertain == 0
 }
+
+type PollingListener struct{ Requested, Actual string }
+
+// PollingClaims reconciles one compatible owner pool before ProjectBurst.
+// Each listener contributes its actual assignment, its pending request or
+// one idle slot, never more than one of those. Keys include the attempt.
+func PollingClaims(queued []string, listeners []PollingListener) map[string]bool {
+	covered := map[string]bool{}
+	idle := 0
+	for _, l := range listeners {
+		switch {
+		case l.Actual != "":
+			covered[l.Actual] = true
+		case l.Requested != "":
+			covered[l.Requested] = true
+		default:
+			idle++
+		}
+	}
+	for _, key := range queued {
+		if idle == 0 {
+			break
+		}
+		if key != "" && !covered[key] {
+			covered[key] = true
+			idle--
+		}
+	}
+	return covered
+}

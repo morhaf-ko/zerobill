@@ -149,3 +149,42 @@ func TestShadowPressureReplay(t *testing.T) {
 		at = at.Add(5 * time.Second)
 	}
 }
+
+func TestPollingClaimsAfterReassignment(t *testing.T) {
+	queued := []string{"a", "b", "c", "d", "e"}
+	var jobs []ShadowJob
+	for _, k := range queued {
+		jobs = append(jobs, ShadowJob{Owner: "org", Key: k, Studio: true, Casa: true})
+	}
+	claims := PollingClaims(queued, []PollingListener{
+		{Requested: "b", Actual: "c"}, {Requested: "d"}, {},
+	})
+	got := ProjectBurst(jobs, claims, 1, 1, "")
+	if len(got) != 2 || got[0].Job.Key != "b" || got[1].Job.Key != "e" {
+		t.Fatal(got)
+	}
+}
+
+func TestCutoverAndRollbackWithPendingWork(t *testing.T) {
+	// A pending assignment survives a lost connection. No replacement
+	// scheduler can start until both the assignment and writer are cleared.
+	for _, from := range []string{"native", "polling"} {
+		active := from
+		for _, s := range []struct {
+			fenced           bool
+			pending, unknown int
+		}{
+			{false, 1, 0}, {false, 0, 1}, {true, 0, 1}, {true, 1, 0}, {false, 0, 0}, {true, 0, 0},
+		} {
+			if CanSwitchPool(true, true, s.fenced, true, s.pending, s.unknown) {
+				if active != from || !s.fenced || s.pending+s.unknown != 0 {
+					t.Fatal("overlapping schedulers")
+				}
+				active = map[string]string{"native": "polling", "polling": "native"}[from]
+			}
+		}
+		if active == from {
+			t.Fatal("no handoff after verified drain")
+		}
+	}
+}

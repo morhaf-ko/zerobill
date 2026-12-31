@@ -146,7 +146,7 @@ func newController(a *app, write bool) (*controller, error) {
 	}
 	for _, journal := range []map[string]apply.Moved{st.Cancelled, st.Rerun} {
 		for _, move := range journal {
-			if !collect.InOwnerScope(a.cfg.Owner, move.Repo) {
+			if !github.InOwnerScope(a.cfg.Owner, move.Repo) {
 				return nil, errors.New("recovery journal outside configured owner; check XDG_STATE_HOME")
 			}
 		}
@@ -164,6 +164,11 @@ func newController(a *app, write bool) (*controller, error) {
 }
 
 func (c *controller) check(w io.Writer, now time.Time) error {
+	for _, repo := range c.repos {
+		if !github.InOwnerScope(c.a.cfg.Owner, repo.Name) {
+			return errors.New("repository outside configured owner")
+		}
+	}
 	interval := c.a.cfg.CheckInterval
 	if interval == 0 {
 		interval = config.DefaultCheckInterval
@@ -292,11 +297,6 @@ type observed struct {
 }
 
 func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) error {
-	for _, repo := range c.repos {
-		if !collect.InOwnerScope(c.a.cfg.Owner, repo.Name) {
-			return errors.New("repository outside configured owner")
-		}
-	}
 	l := line{Time: now, Apply: c.apply, Observed: map[string]observed{}, Repositories: len(c.repos), Errors: map[string]string{}}
 	if c.coverage.State != "" {
 		l.Discovery = &c.coverage

@@ -329,6 +329,13 @@ type Repo struct {
 	Private bool
 }
 
+// InOwnerScope checks the repository path before using a scoped credential.
+// Visibility and current ownership must still be verified through inventory.
+func InOwnerScope(owner, repo string) bool {
+	prefix, name, ok := strings.Cut(repo, "/")
+	return owner != "" && ok && strings.EqualFold(prefix, owner) && name != "" && !strings.ContainsAny(name, "/?#%") && name != "." && name != ".."
+}
+
 // Repos lists owner's non-archived repositories. A user owner must be the
 // token's user, since only they can list their private repositories.
 func (c *Client) Repos(owner string, org bool) ([]Repo, error) {
@@ -351,6 +358,9 @@ func (c *Client) Repos(owner string, org bool) ([]Repo, error) {
 		}
 		for _, r := range page {
 			if !r.Archived && strings.EqualFold(r.Owner.Login, owner) {
+				if !InOwnerScope(owner, r.FullName) {
+					return errors.New("repository outside configured owner")
+				}
 				repos = append(repos, Repo{Name: r.FullName, Private: r.Private})
 			}
 		}

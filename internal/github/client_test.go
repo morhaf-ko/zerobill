@@ -40,3 +40,15 @@ func TestErrorsOmitToken(t *testing.T) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
+
+func TestInventoryRejectsInconsistentOwner(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"full_name":"other/repo","private":true,"owner":{"login":"acme"}}]`))
+	}))
+	defer srv.Close()
+	c := New("test")
+	c.BaseURL = srv.URL
+	if _, err := c.Repos("acme", true); err == nil {
+		t.Fatal("accepted inconsistent owner before discovery")
+	}
+}
