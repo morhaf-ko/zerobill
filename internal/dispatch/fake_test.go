@@ -74,7 +74,7 @@ type world struct {
 
 	down, dropped, unacked map[string]bool          // unreadable, lease lost, reply lost
 	skew                   map[string]time.Duration // a host's clock minus the controller's
-	sending                func(host string)
+	sending, asking        func(host string)
 
 	queue    map[int64][]supervisor.Job
 	withheld map[int64][]int64
@@ -83,6 +83,9 @@ type world struct {
 }
 
 func (w *world) Status(_ context.Context, host string) (supervisor.Status, error) {
+	if w.asking != nil {
+		w.asking(host)
+	}
 	if w.down[host] {
 		return supervisor.Status{}, errLink
 	}

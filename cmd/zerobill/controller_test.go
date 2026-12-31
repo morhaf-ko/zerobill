@@ -615,6 +615,17 @@ func TestControllerCommandRejects(t *testing.T) {
 			}
 		}
 	}
+	// casaOnly makes the fixture a valid Casa-only config, on the state that init
+	// wrote for both hosts.
+	casaOnly := func(change func(*controllerFixture)) func(*controllerFixture) {
+		return func(f *controllerFixture) {
+			f.config["casa_only"] = true
+			f.config["hosts"] = map[string]string{"casa": f.path("casa.crt")}
+			f.config["owners"] = f.config["owners"].([]map[string]any)[:1]
+			delete(f.owner(0), "infrastructure_label")
+			change(f)
+		}
+	}
 	link := func(f *controllerFixture, from, to string) string {
 		if err := os.Symlink(f.path(from), f.path(to)); err != nil {
 			f.t.Fatal(err)
@@ -685,6 +696,28 @@ func TestControllerCommandRejects(t *testing.T) {
 		}, "no other name"},
 		"shared state directory": {chmod(".", 0o770), "not be writable by others"},
 		"writable state":         {chmod("dispatch.json", 0o620), "not writable by others"},
+		"Studio's pin is gone": {func(f *controllerFixture) {
+			f.config["hosts"] = map[string]string{"casa": f.path("casa.crt")}
+		}, "each for studio and casa"},
+		"Casa only on two-host state": {casaOnly(func(*controllerFixture) {}), "written with casa_only false"},
+		"Casa only with Studio": {casaOnly(func(f *controllerFixture) {
+			f.config["hosts"] = map[string]string{"casa": f.path("casa.crt"), "studio": f.path("studio.crt")}
+		}), "exactly one certificate, for casa"},
+		"Casa only without Casa": {casaOnly(func(f *controllerFixture) {
+			f.config["hosts"] = map[string]string{"studio": f.path("studio.crt")}
+		}), "exactly one certificate, for casa"},
+		"Casa only counting infrastructure": {casaOnly(func(f *controllerFixture) {
+			f.owner(0)["infrastructure_label"] = "casa-infra"
+		}), "no infrastructure_label"},
+		"Casa only for two repositories": {casaOnly(func(f *controllerFixture) {
+			f.owner(0)["repositories"] = append(f.owner(0)["repositories"].([]map[string]any), map[string]any{"id": 11, "name": "acme/other",
+				"workflows": map[string][]string{".github/workflows/ci.yml": {reviewedSHA}}})
+		}), "one repository"},
+		"Casa only for two owners": {func(f *controllerFixture) {
+			both := f.config["owners"]
+			casaOnly(func(*controllerFixture) {})(f)
+			f.config["owners"] = both
+		}, "one owner"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newControllerFixture(t)

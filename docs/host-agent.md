@@ -320,7 +320,7 @@ shown that a guest there is kept off the host and the LAN.
 
 | Missing | What it has to supply |
 | --- | --- |
-| Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio cannot run yet. So `start_guests` on Casa alone gets no job. |
+| Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio cannot run yet. So `start_guests` on Casa alone gets no job unless the controller is [Casa-only](controller.md#casa-only). |
 | Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. `OpenGuests` uses [SDK withdrawal](sdk-withdrawal.md) instead, whose live checks are open. |
 | Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
 | Apple guests | No driver exists, so the macOS cap is zero. |

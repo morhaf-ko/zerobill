@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -38,11 +39,56 @@ func (h emptyHost) Start(context.Context, supervisor.Guest) error {
 func (emptyHost) Withdraw(context.Context, string) (bool, error) { return false, nil }
 func (emptyHost) Destroy(context.Context, string) error          { return nil }
 
+// drainedStudio answers the controller as Studio and is drained before anything
+// is queued.
+func (d *deployment) drainedStudio(ctx context.Context, address string, studio tls.Certificate, ownCert *x509.Certificate) {
+	d.t.Helper()
+	ledger := filepath.Join(d.dir, "studio.json")
+	if err := supervisor.Init(ledger); err != nil {
+		d.t.Fatal(err)
+	}
+	sup, err := supervisor.Open(supervisor.Config{Host: "studio", Launcher: d.launcher.Public().(ed25519.PublicKey),
+		Owners:   map[int64]supervisor.Owner{1: {Key: d.key.Public().(ed25519.PublicKey), Repos: []int64{10}}},
+		Profiles: map[string]supervisor.Profile{"linux": {RAMMiB: 4096, CPUs: 2, OverheadMiB: 256}},
+		Linux:    3, OSMarginMiB: 2048, ServiceLimit: time.Second, ServiceRecover: time.Second}, ledger, emptyHost{d.t})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.t.Cleanup(func() { sup.Close() })
+	agent, err := control.NewAgent(address, studio, ownCert, sup)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	go agent.Run(ctx, func(error) {})
+	go func() {
+		for ctx.Err() == nil {
+			_, _ = sup.Tick(ctx, time.Now())
+			time.Sleep(pace)
+		}
+	}()
+	d.wait("Studio's sample", func() bool { st, err := sup.Status(); return err == nil && st.Boot != "" })
+	drain, sig, err := supervisor.SignDrain(d.launcher, supervisor.DrainRequest{Host: "studio", Boot: "studio-boot",
+		Holder: "ai", Seq: 1, Expires: time.Now().Add(supervisor.MaxLease)})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	if err := sup.Drain(time.Now(), drain, sig); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
 // TestOneQueuedJobRunsOnCasaWhileStudioIsDrained joins the real controller to a
 // Casa host that sets start_guests: queue, signed lease, registration, start,
 // the job GitHub assigned, its end and an empty slot. Studio reports its
 // guarantee and is drained. Only GitHub and the machine are fakes.
-func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) {
+func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) { oneQueuedJob(t, false) }
+
+// TestOneQueuedJobRunsWithOnlyCasaPinned takes the same path with casa_only for a
+// personal account. There is no Studio, and the fake GitHub fails the test if
+// anything lists the account's repositories.
+func TestOneQueuedJobRunsWithOnlyCasaPinned(t *testing.T) { oneQueuedJob(t, true) }
+
+func oneQueuedJob(t *testing.T, casaOnly bool) {
 	const job = "1/10/100/1/1"
 	d := newDeployment(t)
 	g := d.realDriver()
@@ -61,7 +107,7 @@ func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) {
 	own, ownCert := identity(t)
 	studio, studioCert := identity(t)
 	certificate := d.write("live-controller.crt", block("CERTIFICATE", ownCert.Raw), 0o644)
-	raw, err := yaml.Marshal(map[string]any{
+	config := map[string]any{
 		"enabled": true, "writer": "controller-1", "listen": "127.0.0.1:0", "state": filepath.Join(d.dir, "dispatch.json"),
 		"certificate": certificate, "key": private("controller.key", own.PrivateKey),
 		"hosts": map[string]string{"casa": filepath.Join(d.dir, "host.crt"),
@@ -70,7 +116,15 @@ func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) {
 		"owners": []map[string]any{{"id": 1, "login": "acme", "organization": true, "infrastructure_label": "infra",
 			"token_file": filepath.Join(d.dir, "owner.token"), "signing_key": private("lease.key", d.key),
 			"repositories": repository(10, "acme/app")}},
-	})
+	}
+	if casaOnly {
+		config["casa_only"] = true
+		delete(config["hosts"].(map[string]string), "studio")
+		owner := config["owners"].([]map[string]any)[0]
+		owner["organization"] = false
+		delete(owner, "infrastructure_label")
+	}
+	raw, err := yaml.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,38 +153,8 @@ func TestOneQueuedJobRunsOnCasaWhileStudioIsDrained(t *testing.T) {
 	})
 	d.config["controller"], d.config["controller_certificate"] = address[1], certificate
 
-	// Studio answers the controller and is drained before anything is queued.
-	ledger := filepath.Join(d.dir, "studio.json")
-	if err := supervisor.Init(ledger); err != nil {
-		t.Fatal(err)
-	}
-	sup, err := supervisor.Open(supervisor.Config{Host: "studio", Launcher: d.launcher.Public().(ed25519.PublicKey),
-		Owners:   map[int64]supervisor.Owner{1: {Key: d.key.Public().(ed25519.PublicKey), Repos: []int64{10}}},
-		Profiles: map[string]supervisor.Profile{"linux": {RAMMiB: 4096, CPUs: 2, OverheadMiB: 256}},
-		Linux:    3, OSMarginMiB: 2048, ServiceLimit: time.Second, ServiceRecover: time.Second}, ledger, emptyHost{t})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sup.Close() })
-	agent, err := control.NewAgent(address[1], studio, ownCert, sup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go agent.Run(ctx, func(error) {})
-	go func() {
-		for ctx.Err() == nil {
-			_, _ = sup.Tick(ctx, time.Now())
-			time.Sleep(pace)
-		}
-	}()
-	d.wait("Studio's sample", func() bool { st, err := sup.Status(); return err == nil && st.Boot != "" })
-	drain, sig, err := supervisor.SignDrain(d.launcher, supervisor.DrainRequest{Host: "studio", Boot: "studio-boot",
-		Holder: "ai", Seq: 1, Expires: time.Now().Add(supervisor.MaxLease)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sup.Drain(time.Now(), drain, sig); err != nil {
-		t.Fatal(err)
+	if !casaOnly {
+		d.drainedStudio(ctx, address[1], studio, ownCert)
 	}
 
 	host := d.load()

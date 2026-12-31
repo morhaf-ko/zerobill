@@ -47,6 +47,7 @@ type file struct {
 	State           string            `yaml:"state"`
 	Certificate     string            `yaml:"certificate"`
 	Key             string            `yaml:"key"`
+	CasaOnly        bool              `yaml:"casa_only"`
 	Hosts           map[string]string `yaml:"hosts"`
 	Label           string            `yaml:"label"`
 	Profile         string            `yaml:"profile"`
@@ -125,7 +126,7 @@ func (f file) load(now time.Time) (*Controller, error) {
 		return nil, errors.New("the controller is disabled; set enabled: true to opt in")
 	}
 	c := &Controller{state: f.State, profile: f.Profile, freeze: f.Freeze, poll: defaultPoll, hosts: map[string]*x509.Certificate{},
-		cfg: dispatch.Config{Writer: f.Writer, Owners: map[int64]dispatch.Owner{}, Needs: map[string]int{f.Profile: f.JobMemoryMiB}}}
+		cfg: dispatch.Config{Writer: f.Writer, Owners: map[int64]dispatch.Owner{}, Needs: map[string]int{f.Profile: f.JobMemoryMiB}, CasaOnly: f.CasaOnly}}
 	if f.PollInterval != nil {
 		c.poll = *f.PollInterval
 	}
@@ -138,7 +139,9 @@ func (f file) load(now time.Time) (*Controller, error) {
 		return nil, CheckLabel(f.Label)
 	case len(f.Owners) == 0 || len(f.Owners) > maxOwners:
 		return nil, fmt.Errorf("owners must list one to %d owners", maxOwners)
-	case len(f.Hosts) != 2 || f.Hosts[dispatch.Studio] == "" || f.Hosts[dispatch.Casa] == "":
+	case f.CasaOnly && (len(f.Hosts) != 1 || f.Hosts[dispatch.Casa] == ""):
+		return nil, fmt.Errorf("casa_only needs hosts to pin exactly one certificate, for %s", dispatch.Casa)
+	case !f.CasaOnly && (len(f.Hosts) != 2 || f.Hosts[dispatch.Studio] == "" || f.Hosts[dispatch.Casa] == ""):
 		return nil, fmt.Errorf("hosts must pin exactly one certificate each for %s and %s", dispatch.Studio, dispatch.Casa)
 	}
 	if err := StatePath(f.State); err != nil {

@@ -6,7 +6,8 @@ own config, writes no GitHub variable and does not change periodic routing.
 
 [`zerobill host`](host-agent.md) is the host's end. It starts no guest unless its
 config sets `start_guests`, which only Casa accepts, and the controller offers
-nothing [until both hosts report](#job-memory). Treat this page as
+nothing [until both hosts report](#job-memory), or until Casa does in a
+[Casa-only](#casa-only) config. Treat this page as
 the contract for that work and for review, not as a deployment guide. Running it
 against a real owner needs operator approval.
 
@@ -37,6 +38,7 @@ listen: 10.0.0.2:7443        # literal private IP and port
 state: /var/lib/zerobill-controller/data/dispatch.json
 certificate: /etc/zerobill-controller/controller.crt
 key: /etc/zerobill-controller/controller.key
+# casa_only: true            # one repository, Casa alone, see below
 hosts:                       # one pinned certificate each, both required
   studio: /etc/zerobill-controller/studio.crt
   casa: /etc/zerobill-controller/casa.crt
@@ -62,7 +64,7 @@ owners:                      # one or two
 
 Every path must be absolute. Unknown settings are errors.
 
-At least one owner must set `infrastructure_label`. It counts that owner's queued
+Unless [`casa_only`](#casa-only) is set, at least one owner must set `infrastructure_label`. It counts that owner's queued
 and running Casa infrastructure jobs across all its private repositories. While
 the count is unknown, Casa gets nothing new. Each counted job takes one of Casa's
 slots, except as described in
@@ -157,9 +159,37 @@ field rejects the whole status of a host that sends it, so upgrade the controlle
 first. A newer controller treats a host that does not send it as unknown, and
 every infrastructure job takes a slot.
 
+### Casa only
+
+`casa_only: true` runs one private repository's jobs on Casa without Studio. It is
+off by default and meant for a first run on a disposable machine. With it:
+
+- `hosts` pins `casa` and nothing else. Studio cannot connect or get a lease.
+- `owners` lists one owner with one repository and no `infrastructure_label`, so
+  the controller never lists the owner's other repositories. Its token needs
+  access to that one repository only, and an installation token is enough. The
+  controller reads the token once, at startup.
+- Everything else on this page still applies. Casa must show its guarantee after
+  every restart before it gets an offer.
+
+The controller cannot check two things, so you must provide them:
+
+- **A dedicated label.** No other runner, route or controller may use `label`.
+- **No infrastructure jobs on that host.** Nothing counts them, so one could take
+  memory that a job was promised.
+
+Without `casa_only`, both pins stay required: a missing Studio certificate is an
+error and never turns a config into a Casa-only one.
+
+`init` marks the state file with the setting, and `run` refuses a file written
+under the other one. To switch in either direction, freeze and drain under the
+old setting as described under [Rollback](#rollback). Then give the new setting
+its own `state` path, run `init` and reboot Casa, which otherwise refuses to work
+with a state older than its last lease.
+
 ## Network
 
-Hosts dial the controller. It accepts TLS 1.3 connections only from the two
+Hosts dial the controller. It accepts TLS 1.3 connections only from the
 pinned host certificates.
 
 `listen` takes a literal loopback, RFC 1918, IPv6 unique local or `100.64.0.0/10`
@@ -225,7 +255,7 @@ The controller only sends `GET` requests to GitHub. On its machine it writes:
 
 | Path | Content |
 | --- | --- |
-| `state` | Lease sequence number, open offers and the host each is on, which host last gave an attempt up, the last owner served and the freeze flag |
+| `state` | Whether it is Casa-only, lease sequence number, open offers and the host each is on, which host last gave an attempt up, the last owner served and the freeze flag |
 | `state.lock` | Empty lock file that keeps out a second process |
 | `state.<random>` | Temporary file during each atomic replacement of `state` |
 | Standard output | JSON lines, described below |
@@ -351,8 +381,8 @@ Removing `freeze` thaws the state at the next start.
 
 Each of these is open:
 
-- A `zerobill host run` with `start_guests` on both hosts, or a reviewed way to
-  offer jobs to Casa alone. Studio rejects the setting.
+- A `zerobill host run` with `start_guests` on both hosts, which Studio rejects.
+  A [Casa-only](#casa-only) config does without Studio.
 - A verified way to withdraw an idle runner safely. Only the host's guest driver
   turns on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
 - The live checks in [the Linux guest gates](testing.md#linux-guest-gates).

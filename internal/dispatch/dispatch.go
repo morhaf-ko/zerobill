@@ -67,7 +67,8 @@ type Owner struct {
 	Key   ed25519.PrivateKey
 	Repos []int64
 	// Infrastructure marks an owner whose demand counts Casa infrastructure
-	// jobs. At least one must. Casa gets nothing new while that count is unknown.
+	// jobs. Without CasaOnly at least one must, and Casa gets nothing new while
+	// that count is unknown.
 	Infrastructure bool
 }
 
@@ -78,6 +79,20 @@ type Config struct {
 	// of each needs. Any listener there can take any of those jobs, so every
 	// profile on every host must guarantee the largest.
 	Needs map[string]int
+	// CasaOnly serves one repository on a label only Casa answers to, and never
+	// asks for Studio. Nobody counts infrastructure jobs, so the operator must
+	// keep them off that host. Its state file is not interchangeable with one
+	// for both hosts.
+	CasaOnly bool
+}
+
+// hosts are those that can serve the label, so the ones that must prove its
+// guarantee.
+func (cfg Config) hosts() []string {
+	if cfg.CasaOnly {
+		return []string{Casa}
+	}
+	return hosts
 }
 
 // Link reaches the supervisors. A Send error means nobody knows whether the
@@ -130,6 +145,9 @@ type state struct {
 	Passed    map[string]string // host that last gave a queued attempt up
 	LastOwner int64
 	Frozen    bool
+	// CasaOnly is Config.CasaOnly from Init on. Left out for both hosts, so
+	// earlier releases still read that file and refuse this one.
+	CasaOnly bool `json:",omitempty"`
 }
 
 // Dispatcher is the only writer of leases for its owners. Its methods are safe
@@ -162,8 +180,13 @@ type lease struct {
 // no host holds a lease or guest from an earlier state. A host keeps the last
 // sequence number it accepted until it reboots, so reboot every host that had a
 // lease from an earlier state, or every Tick refuses the new one.
-func Init(path string) error {
-	raw, err := json.Marshal(state{Version: stateVersion})
+func Init(path string) error { return create(path, false) }
+
+// InitCasaOnly is Init for a Config with CasaOnly.
+func InitCasaOnly(path string) error { return create(path, true) }
+
+func create(path string, casaOnly bool) error {
+	raw, err := json.Marshal(state{Version: stateVersion, CasaOnly: casaOnly})
 	if err != nil {
 		return err
 	}
@@ -194,6 +217,12 @@ func (cfg Config) Validate() error {
 			repos[repo] = true
 		}
 	}
+	if cfg.CasaOnly {
+		if len(cfg.Owners) != 1 || len(repos) != 1 || infrastructure {
+			return errors.New("dispatch: casa_only takes one owner with one repository and no infrastructure_label")
+		}
+		return nil
+	}
 	if !infrastructure {
 		return errors.New("dispatch: one owner must report Casa infrastructure demand")
 	}
@@ -213,7 +242,7 @@ func Open(cfg Config, path string, link Link) (*Dispatcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Dispatcher{cfg: cfg, link: link, path: path, lock: lock, unreachable: len(hosts), proven: map[string]bool{}}
+	d := &Dispatcher{cfg: cfg, link: link, path: path, lock: lock, unreachable: len(cfg.hosts()), proven: map[string]bool{}}
 	if err := d.load(); err != nil {
 		lock.Close()
 		return nil, err
@@ -235,6 +264,9 @@ func (d *Dispatcher) load() error {
 	if d.state.Version != stateVersion {
 		return fmt.Errorf("dispatch state %s: unsupported version %d", d.path, d.state.Version)
 	}
+	if d.state.CasaOnly != d.cfg.CasaOnly {
+		return fmt.Errorf("dispatch state %s: written with casa_only %t, not %t; freeze and drain under the old setting, then give the new one its own state", d.path, d.state.CasaOnly, d.cfg.CasaOnly)
+	}
 	if d.state.Offers == nil {
 		d.state.Offers = map[string]*offer{}
 	}
@@ -243,7 +275,7 @@ func (d *Dispatcher) load() error {
 	}
 	for _, key := range slices.Sorted(maps.Keys(d.state.Offers)) {
 		o := d.state.Offers[key]
-		if o == nil || !slices.Contains(hosts, o.Host) {
+		if o == nil || !slices.Contains(d.cfg.hosts(), o.Host) {
 			return fmt.Errorf("dispatch state %s: attempt %s is not offered to a known host", d.path, key)
 		}
 		if _, ok := d.cfg.Owners[o.Owner]; !ok {
@@ -314,7 +346,7 @@ type capacity struct {
 	covered map[string]bool // present attempts whose guest keeps its slot
 }
 
-// Tick reads both hosts, releases what they prove free, offers what fits and
+// Tick reads its hosts, releases what they prove free, offers what fits and
 // sends each owner's leases. The error reports state that could not be saved or
 // trusted, after which nothing is sent. now is the current time, read right
 // before the call: hosts' clocks are compared with it.
@@ -331,7 +363,7 @@ func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]D
 		return r, err
 	}
 	queued, order := d.queued(demand, &r)
-	unlisted(status, queued, order, &r)
+	d.unlisted(status, queued, order, &r)
 	accepted := d.accepted(status, &r)
 	d.sent = nil // only leases this Tick sends count at the next one
 	// Blocked, no host gets new work or keeps an unused listener.
@@ -395,7 +427,7 @@ func (d *Dispatcher) Tick(ctx context.Context, now time.Time, demand map[int64]D
 	}
 	var out []message
 	sent := map[lease]uint64{}
-	for _, host := range hosts {
+	for _, host := range d.cfg.hosts() {
 		st, ok := status[host]
 		if !ok || st.Boot == "" {
 			continue
@@ -458,7 +490,7 @@ func (d *Dispatcher) awaits(owner int64, host string, now time.Time) bool {
 func (d *Dispatcher) observe(ctx context.Context, now, began time.Time, r *Report) (map[string]supervisor.Status, map[string]bool, error) {
 	status, skewed := map[string]supervisor.Status{}, map[string]bool{}
 	d.guests = 0
-	for _, host := range hosts {
+	for _, host := range d.cfg.hosts() {
 		asked := time.Since(began)
 		st, err := d.link.Status(ctx, host)
 		answered := time.Since(began)
@@ -471,7 +503,7 @@ func (d *Dispatcher) observe(ctx context.Context, now, began time.Time, r *Repor
 		}
 		for id := range d.cfg.Owners {
 			if st.Seq[id] > d.state.Seq {
-				d.unreachable = len(hosts)
+				d.unreachable = len(d.cfg.hosts())
 				return nil, nil, fmt.Errorf("dispatch: state is older than the lease %s holds for owner %d; nothing sent", host, id)
 			}
 		}
@@ -485,8 +517,8 @@ func (d *Dispatcher) observe(ctx context.Context, now, began time.Time, r *Repor
 			r.alert("%s's clock is more than %v from the controller's, so nothing new goes there until both are synchronized", host, supervisor.ClockSkew)
 		}
 	}
-	d.unreachable = len(hosts) - len(status)
-	for _, host := range hosts {
+	d.unreachable = len(d.cfg.hosts()) - len(status)
+	for _, host := range d.cfg.hosts() {
 		if status[host].Unverified {
 			d.unreachable++
 			r.alert("%s has no current complete inventory", host)
@@ -500,7 +532,7 @@ func (d *Dispatcher) observe(ctx context.Context, now, began time.Time, r *Repor
 // not.
 func (d *Dispatcher) accepted(status map[string]supervisor.Status, r *Report) map[lease]bool {
 	accepted := map[lease]bool{}
-	for _, host := range hosts {
+	for _, host := range d.cfg.hosts() {
 		st, ok := status[host]
 		if !ok {
 			continue
@@ -526,8 +558,8 @@ func lists(st supervisor.Status, owner, repo int64) bool {
 
 // unlisted alerts once for each repository with queued work that a readable host
 // does not list.
-func unlisted(status map[string]supervisor.Status, queued map[string]queuedJob, order []string, r *Report) {
-	for _, host := range hosts {
+func (d *Dispatcher) unlisted(status map[string]supervisor.Status, queued map[string]queuedJob, order []string, r *Report) {
+	for _, host := range d.cfg.hosts() {
 		st, ok := status[host]
 		seen := map[int64]bool{}
 		for _, key := range order {
@@ -572,7 +604,7 @@ func (d *Dispatcher) largest() int {
 // slot full, and records what each readable host showed.
 func (d *Dispatcher) unsafe(status map[string]supervisor.Status, r *Report) (unsafe bool) {
 	largest := d.largest()
-	for _, host := range hosts {
+	for _, host := range d.cfg.hosts() {
 		st, ok := status[host]
 		if !ok {
 			continue
@@ -594,7 +626,7 @@ func (d *Dispatcher) unsafe(status map[string]supervisor.Status, r *Report) (uns
 // unproven reports that some host has not shown the guarantee. It only holds
 // back new offers, so a restart costs no listener or job on the other host.
 func (d *Dispatcher) unproven(r *Report) (unproven bool) {
-	for _, host := range hosts {
+	for _, host := range d.cfg.hosts() {
 		if !d.proven[host] {
 			unproven = true
 			r.alert("no current proof that %s guarantees the shared label at full concurrency, so nothing new is offered", host)

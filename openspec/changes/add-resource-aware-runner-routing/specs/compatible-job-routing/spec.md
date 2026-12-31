@@ -57,6 +57,25 @@ Enrolled Linux routes SHALL prefer compatible free hosted providers using existi
 - **WHEN** a verified outage changes routing for future jobs
 - **THEN** queued jobs retain their labels and only existing guarded recovery may cancel or rerun an eligible workflow
 
+### Requirement: Confine a Casa-only controller to one dedicated repository
+
+The controller SHALL offer work without Studio only when the operator sets an explicit option that is off by default. That option SHALL accept exactly one pinned host, Casa, and exactly one owner with one private repository on a dedicated label. The controller SHALL NOT list the owner's other repositories, and SHALL refuse an infrastructure label, since the operator keeps infrastructure jobs off that host. Casa SHALL meet every guarantee, lease, drain and freeze rule of a shared pool.
+
+#### Scenario: Casa runs the dedicated repository's job
+
+- **WHEN** the option is set, Casa has shown its guarantee since the controller started and the repository has a verified queued job
+- **THEN** Casa gets the only offer, without a Studio report or an inventory of the owner's repositories
+
+#### Scenario: A two-host config loses a host
+
+- **WHEN** the option is not set and Studio's or Casa's certificate is missing from the config
+- **THEN** the controller refuses to start and never falls back to one host
+
+#### Scenario: Dispatch state is reused under the other setting
+
+- **WHEN** a controller opens state that was initialized with the opposite setting
+- **THEN** it refuses to start, sends nothing and leaves the state unchanged
+
 ### Requirement: Discover demand from zero
 
 The controller SHALL evaluate the native scale set client against verified polling before choosing one scheduler per pool. Both paths SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure demand and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
