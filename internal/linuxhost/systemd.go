@@ -40,8 +40,10 @@ func (s *systemd) systemctl(ctx context.Context, args ...string) ([]byte, error)
 
 // show returns each unit's properties. A missing answer is an error, never an
 // idle unit.
+//
+// The "--" lets it name units such as -.mount.
 func (s *systemd) show(ctx context.Context, units ...string) (map[string]map[string]string, error) {
-	out, err := s.systemctl(ctx, append([]string{"show", "--property=" + unitProperties}, units...)...)
+	out, err := s.systemctl(ctx, append([]string{"show", "--property=" + unitProperties, "--"}, units...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +74,12 @@ func unitNative(p map[string]string) native {
 }
 
 // helpersHold reports whether a helper of unit still keeps its slot. A helper is
-// a StopWhenUnneeded= unit, which systemd stops only after the unit has gone. It
-// refuses a --job-mode=fail start while such a stop is queued.
+// a StopWhenUnneeded= unit, which systemd stops only after the unit has gone.
 //
-// A helper the unit binds to, at any depth, must have stopped. One it only wants
-// must have no job or transition left: a refused start can leave it active for
-// good, which conflicts with no later start.
+// A helper the unit binds to, at any depth, must have stopped: until then systemd
+// refuses a --job-mode=fail start. One it only wants must have no job or
+// transition left: meanwhile systemd starts the unit without it. A refused start
+// can leave that one active for good, which harms no later start.
 func (s *systemd) helpersHold(ctx context.Context, unit map[string]string) (bool, error) {
 	helper := func(name string) (map[string]string, bool, error) {
 		all, err := s.show(ctx, name)

@@ -273,12 +273,13 @@ func TestControlWaitsForHelpers(t *testing.T) {
 }
 
 // A helper the unit only wants, such as its credential socket, holds the slot
-// while systemd still has to stop it. Left active with nothing queued, as after a
-// start that another unit refused, it conflicts with no later start.
+// while systemd still has to stop it: a start sent meanwhile would run without
+// it. Left active with nothing queued, as after a start that another unit
+// refused, it harms no later start.
 func TestControlWaitsForAWantedHelpersStop(t *testing.T) {
 	const socket = "zerobill-jit.socket"
 	r := newControlRig(t)
-	r.set("Wants=" + socket)
+	r.set("Wants=-.mount " + socket)
 	helper := func(state, job string) {
 		r.native.set(func(f *fakeNative) {
 			f.units[socket] = map[string]string{"LoadState": "loaded", "ActiveState": state, "Job": job, "StopWhenUnneeded": "yes"}
