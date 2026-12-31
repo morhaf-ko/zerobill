@@ -657,6 +657,7 @@ func TestControllerCommandRejects(t *testing.T) {
 		"writable host pin":     {chmod("studio.crt", 0o666), "chmod go-w"},
 		"two tokens in a file":  {func(f *controllerFixture) { f.write("bea.token", []byte("a b"), 0o600) }, "exactly one token"},
 		"relative key":          {set("key", "controller.key"), "absolute"},
+		"token as token_file":   {second("token_file", beaToken), "absolute"},
 		"link to a readable key": {func(f *controllerFixture) {
 			f.write("open.key", f.controller.keyPEM, 0o644)
 			f.config["key"] = link(f, "open.key", "linked")
@@ -701,6 +702,19 @@ func TestControllerCommandRejects(t *testing.T) {
 				t.Fatal("error carries a token")
 			}
 		})
+	}
+}
+
+// A state written for settings run refuses would have to be removed by hand.
+func TestControllerCommandInitRejectsBeforeWritingState(t *testing.T) {
+	f := newControllerFixture(t)
+	delete(f.owner(0), "infrastructure_label")
+	err := controllerCommand(context.Background(), []string{"init", f.save()}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "infrastructure demand") {
+		t.Fatal("init accepted a config without infrastructure demand:", err)
+	}
+	if _, err := os.Stat(f.path("dispatch.json")); !os.IsNotExist(err) {
+		t.Fatal("init wrote state:", err)
 	}
 }
 

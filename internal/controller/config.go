@@ -281,7 +281,8 @@ func trustedOwner(info os.FileInfo) bool {
 // use them, and checks the file it opened.
 func ReadFile(path string, forbidden os.FileMode) ([]byte, error) {
 	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("%q must be an absolute path", path)
+		// Never echo it: someone may have pasted a token as token_file.
+		return nil, errors.New("give an absolute file path")
 	}
 	// Non-blocking, so a named pipe is rejected below instead of hanging here.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)

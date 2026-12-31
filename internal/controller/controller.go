@@ -36,7 +36,12 @@ type Options struct {
 
 // Init writes the empty dispatch state that Run requires, and refuses to replace
 // one. Use it only while no host holds a lease or guest from an earlier state.
-func (c *Controller) Init() error { return dispatch.Init(c.state) }
+func (c *Controller) Init() error {
+	if err := c.cfg.Validate(); err != nil {
+		return err
+	}
+	return dispatch.Init(c.state)
+}
 
 // view is one owner's last successful poll.
 type view struct {

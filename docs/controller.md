@@ -84,8 +84,8 @@ runner or route uses.
 
 Casa shares 5120 MiB between two slots, so one slot has at most 2560 MiB
 including the VM overhead. The usable `job_memory_mib` is 2560 minus Casa's
-calibrated overhead, for example 2304 with 256 MiB of overhead. `run` refuses to
-start only above 2560. The real check uses what each host reports: if
+calibrated overhead, for example 2304 with 256 MiB of overhead. `init` and `run`
+require a value from 1 to 2560. The real check uses what each host reports: if
 either host guarantees less than `job_memory_mib` with every slot full, the
 controller offers nothing and reports `cannot guarantee`.
 

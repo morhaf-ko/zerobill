@@ -170,33 +170,44 @@ func Init(path string) error {
 	return atomicfile.Create(path, raw)
 }
 
-// Open takes over an initialized state file. It refuses one that holds offers
-// of an owner missing from cfg.
-func Open(cfg Config, path string, link Link) (*Dispatcher, error) {
-	if cfg.Writer == "" || link == nil || len(cfg.Owners) == 0 || len(cfg.Needs) == 0 {
-		return nil, errors.New("dispatch: writer, link, owners and enrolled profiles required")
+// Validate checks what Open requires of a config. It reads and writes nothing.
+func (cfg Config) Validate() error {
+	if cfg.Writer == "" || len(cfg.Owners) == 0 || len(cfg.Needs) == 0 {
+		return errors.New("dispatch: writer, owners and enrolled profiles required")
 	}
 	for profile, need := range cfg.Needs {
 		if need <= 0 || need > casaMiB/casaSlots {
-			return nil, fmt.Errorf("dispatch: profile %s cannot share the label: Casa guarantees at most %d MiB with both slots full", profile, casaMiB/casaSlots)
+			return fmt.Errorf("dispatch: profile %s cannot share the label: Casa guarantees at most %d MiB with both slots full", profile, casaMiB/casaSlots)
 		}
 	}
 	keys, repos, infrastructure := map[string]bool{}, map[int64]bool{}, false
 	for id, o := range cfg.Owners {
 		infrastructure = infrastructure || o.Infrastructure
 		if id <= 0 || len(o.Key) != ed25519.PrivateKeySize || keys[string(o.Key)] {
-			return nil, errors.New("dispatch: every owner needs an ID and its own key")
+			return errors.New("dispatch: every owner needs an ID and its own key")
 		}
 		keys[string(o.Key)] = true
 		for _, repo := range o.Repos {
 			if repo <= 0 || repos[repo] {
-				return nil, errors.New("dispatch: every repository belongs to one owner")
+				return errors.New("dispatch: every repository belongs to one owner")
 			}
 			repos[repo] = true
 		}
 	}
 	if !infrastructure {
-		return nil, errors.New("dispatch: one owner must report Casa infrastructure demand")
+		return errors.New("dispatch: one owner must report Casa infrastructure demand")
+	}
+	return nil
+}
+
+// Open takes over an initialized state file. It refuses one that holds offers
+// of an owner missing from cfg.
+func Open(cfg Config, path string, link Link) (*Dispatcher, error) {
+	if link == nil {
+		return nil, errors.New("dispatch: link required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	lock, err := atomicfile.Lock(path)
 	if err != nil {
