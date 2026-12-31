@@ -144,6 +144,13 @@ func newController(a *app, write bool) (*controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, journal := range []map[string]apply.Moved{st.Cancelled, st.Rerun} {
+		for _, move := range journal {
+			if !github.InOwnerScope(a.cfg.Owner, move.Repo) {
+				return nil, errors.New("recovery journal outside configured owner; check XDG_STATE_HOME")
+			}
+		}
+	}
 	c := &controller{a: a, apply: write, state: st}
 	if write {
 		c.writer = &apply.Writer{GH: a.gh}
@@ -157,6 +164,11 @@ func newController(a *app, write bool) (*controller, error) {
 }
 
 func (c *controller) check(w io.Writer, now time.Time) error {
+	for _, repo := range c.repos {
+		if !github.InOwnerScope(c.a.cfg.Owner, repo.Name) {
+			return errors.New("repository outside configured owner")
+		}
+	}
 	interval := c.a.cfg.CheckInterval
 	if interval == 0 {
 		interval = config.DefaultCheckInterval

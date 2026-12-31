@@ -674,6 +674,7 @@ func TestCapacityAlertsPersistAndReset(t *testing.T) {
 	}
 	// Owner changes and the next UTC month must not inherit another allowance's warning.
 	restarted.a.cfg.Owner = "other"
+	restarted.repos = []discover.Repo{{Name: "other/app", Vars: []string{"CI_RUNNER"}}}
 	step(t, restarted, 2*time.Minute, r)
 	if len(messages) != 4 {
 		t.Fatalf("owner reset: %q", messages)
@@ -1099,5 +1100,57 @@ func TestFallbackOnlyRepositoryFromDiscoveryToStatus(t *testing.T) {
 	want["acme/Example-Infra/CI_RUNNER"] = config.WaitingLabel
 	if fmt.Sprint(vars.values) != fmt.Sprint(want) {
 		t.Fatalf("paused fallback: variables %v, want %v", vars.values, want)
+	}
+}
+
+func TestOwnerIsolationOnFailureAndRestart(t *testing.T) {
+	healthy, hv := newTestController(t, true)
+	failed, fv := newTestController(t, true)
+	failed.a.cfg.Owner = "second"
+	var deliveries []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deliveries = append(deliveries, r.URL.Path)
+	}))
+	defer hook.Close()
+	healthy.a.cfg.Notify = hook.URL + "/healthy"
+	failed.a.cfg.Notify = hook.URL + "/failed"
+	failed.repos = []discover.Repo{{Name: "second/app", Vars: []string{"CI_RUNNER"}}}
+	bad := result(policy.State{Registered: true})
+	bad.Errors = map[string]string{"github": "403"}
+	if step(t, failed, 0, bad).Errors["write"] == "" || len(fv.values) != 0 {
+		t.Fatal("failed owner wrote variables")
+	}
+	good := result(policy.State{Online: true, Registered: true})
+	if step(t, healthy, 0, good).Errors != nil || hv.values["acme/app/CI_RUNNER"] != "home-ci" {
+		t.Fatal("healthy owner stalled")
+	}
+	failed.repos = healthy.repos
+	unexpected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected GitHub read %s", r.URL.Path)
+	}))
+	defer unexpected.Close()
+	failed.a.gh.BaseURL = unexpected.URL
+	failed.a.col = &collect.Collector{Owner: "second", GH: failed.a.gh}
+	if err := failed.check(io.Discard, now); err == nil || len(fv.values) != 0 {
+		t.Fatal("accepted foreign inventory")
+	}
+	if !slices.Equal(deliveries, []string{"/healthy"}) {
+		t.Fatalf("unexpected owner notifications %v", deliveries)
+	}
+	for _, rerun := range []bool{false, true} {
+		moves := map[string]apply.Moved{"acme/app#1": {Run: collect.Run{Repo: "acme/app", ID: 1, Attempt: 1}}}
+		st := apply.State{Cancelled: moves}
+		if rerun {
+			st = apply.State{Rerun: moves}
+		}
+		if err := apply.SaveState(failed.a.appliedPath(), st); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newController(failed.a, true); err == nil {
+			t.Fatal("accepted foreign journal")
+		}
+		if _, err := newController(healthy.a, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

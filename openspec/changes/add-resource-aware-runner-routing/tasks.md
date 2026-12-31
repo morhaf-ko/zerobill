@@ -2,15 +2,15 @@
 
 ## 1. Native feasibility
 
-- [ ] 1.1 Inventory each owner's private workflows, reusable inputs, fixed labels, trust, platform requirements, provider eligibility and billing boundaries. Document enrollment and test unchanged legacy defaults, transfers, visibility changes, collisions and incompatible routes.
-- [ ] 1.2 Isolate owner credentials, API budgets, state, journals and notifications. Prove a failed owner cannot change another owner's routes. Reject multiple writers and duplicate allowance claims.
-- [ ] 1.3 Record bounded host snapshots with timestamps and units. Replay pressure, swap growth, CPU, guest attribution, projected demand, stale data and service latency. Measure idle and loaded baselines.
-- [ ] 1.4 Implement pure policy and isolated shadow output. Verify zero mutations, notifications or guest actions. Document thresholds, override precedence and failure reasons.
-- [ ] 1.5 Run strict OpenSpec validation, Go vet and race tests. Document the paired benchmark, telemetry, operator checkpoints and rollback procedure. Rehearse with fixtures.
-- [ ] 1.6 For the polling fallback, discover queued attempts with zero registrations and unchanged parent lists. Bound polling costs. Test lost, repeated, stale and cancelled events. Add authenticated hints only if polling misses the trial target.
-- [ ] 1.7 Reconcile demand, starts and actual assignments. Test owner rotation, blocked profiles, infrastructure priority and one global claim per polled attempt and no duplicate scale-set capacity across hosts.
-- [ ] 1.8 Compare native aggregate demand with polling for each scope. Test cold starts, zero advertised capacity, live capacity reduction, pending assignments, reconnects and outages. Record p95 starts, API traffic and idle cost.
-- [ ] 1.9 Prove one scheduler per pool through drain, cutover and rollback. Preserve spending blocks from the first trial. Keep existing deployment if neither path qualifies.
+- [x] 1.1 Inventory each owner's private workflows, reusable inputs, fixed labels, trust, platform requirements, provider eligibility and billing boundaries. Document enrollment and test unchanged legacy defaults, transfers, visibility changes, collisions and incompatible routes.
+- [x] 1.2 Isolate owner credentials, API budgets, state, journals and notifications. Prove a failed owner cannot change another owner's routes. Reject multiple writers and duplicate allowance claims.
+- [x] 1.3 Record bounded host snapshots with timestamps and units. Replay pressure, swap growth, CPU, guest attribution, projected demand, stale data and service latency. Measure idle and loaded baselines.
+- [x] 1.4 Implement pure policy and isolated shadow output. Verify zero mutations, notifications or guest actions. Document thresholds, override precedence and failure reasons.
+- [x] 1.5 Run strict OpenSpec validation, Go vet and race tests. Document the paired benchmark, telemetry, operator checkpoints and rollback procedure. Rehearse with fixtures.
+- [x] 1.6 For the polling fallback, discover queued attempts with zero registrations and unchanged parent lists. Bound polling costs. Test lost, repeated, stale and cancelled events. Add authenticated hints only if polling misses the trial target.
+- [x] 1.7 Reconcile demand, starts and actual assignments. Test owner rotation, blocked profiles, infrastructure priority and one global claim per polled attempt and no duplicate scale-set capacity across hosts.
+- [x] 1.8 Compare native aggregate demand with polling for each scope. Test cold starts, zero advertised capacity, live capacity reduction, pending assignments, reconnects and outages. Record p95 starts, API traffic and idle cost.
+- [x] 1.9 Prove one scheduler per pool through drain, cutover and rollback. Preserve spending blocks from the first trial. Keep existing deployment if neither path qualifies.
 
 ## 2. Dynamic capacity
 
