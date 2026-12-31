@@ -112,6 +112,46 @@ verification commands. A release candidate is not a published release or deploym
 Remote-client profiles and automatic hosted-outage failover are
 outside this release's periodic-routing scope.
 
+## Cross-host dispatch
+
+`internal/dispatch` offers each queued attempt to one supervisor, Studio or Casa,
+and `internal/control` carries status reads and signed leases to them over mutual
+TLS. No command uses either package. Their tests run real supervisors over fake
+guests and loopback connections.
+
+An attempt leaves a host only after that host accepts a later lease and holds no
+guest for it. A host that cannot be read, or that refuses new leases, keeps its
+offers, so there is no automatic failover from a host that stays away. Rebooting
+it is not enough: it has to come back and accept a lease.
+
+A host gets a new offer only when its status shows all of these. Otherwise the
+other host may take the job if it qualifies.
+
+- it accepted the owner's lease from the previous renewal;
+- it lists the job's repository for that owner;
+- its clock is within 5 seconds of the controller's.
+
+The first renewal after a restart sends leases without offering new work.
+This wait is silent. If an owner's queue read fails every other renewal,
+that owner can keep waiting. Check for two consecutive successful reads.
+A failure that begins after an
+accepted lease can still leave the next offer on that host until it accepts again.
+
+To recover, synchronize the clocks, or add the repository to the host's config
+and restart its supervisor. No dispatch state needs editing: the next accepted
+lease reopens the host and releases what it no longer holds.
+
+A host remembers the last lease it accepted until it reboots. Reboot both before
+starting from a new dispatch state, or the dispatcher sends nothing.
+
+Drain before removing an owner from the config: freeze, then wait until nothing
+is held or unreadable. The dispatcher refuses to open a state that holds offers
+of a missing owner, because only that owner's key can release them.
+
+Still unrun on real hosts, and needed before activation: delivery over the
+private network, a host outage and reboot, a controller restart, clock
+synchronization and a frozen rollback.
+
 ## Apple guest gates
 
 No Apple host driver ships, and no command starts an Apple guest. The tests in
