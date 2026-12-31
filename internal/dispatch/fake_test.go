@@ -68,6 +68,7 @@ type world struct {
 	path        string
 	now         time.Time
 	seq         uint64 // drain requests
+	nextJobID   int64
 	supervisors map[string]*supervisor.Supervisor
 	fakes       map[string]*fakeHost
 
@@ -222,8 +223,8 @@ func (w *world) handshake() {
 // add queues n jobs for an owner and returns their attempt keys.
 func (w *world) add(owner int64, n int) (keys []string) {
 	for range n {
-		id := int64(len(w.queue[owner])+1) + 100*owner + int64(len(keys))*1000
-		j := supervisor.Job{Repo: owner * 10, Run: 1, ID: id, Attempt: 1, Profile: "linux"}
+		w.nextJobID++
+		j := supervisor.Job{Repo: owner * 10, Run: 1, ID: w.nextJobID, Attempt: 1, Profile: "linux"}
 		w.queue[owner] = append(w.queue[owner], j)
 		keys = append(keys, j.Key(owner))
 	}
