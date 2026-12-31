@@ -27,7 +27,7 @@ import (
 //
 // Each is one line. So is the reply: started, closed, stopping, unknown or
 // refused. Only closed frees the slot. A client sends no unit, path or
-// registration. Nothing wires a control up yet.
+// registration. zerobill host control serves it.
 //
 // systemd cannot stop one generation of a unit. A refused start can still
 // arrive again, so the client must release even a refused generation and
@@ -38,6 +38,8 @@ type control struct {
 	unit    string
 	path    string // the state file, on storage that survives a reboot
 	bootID  string // a file such as /proc/sys/kernel/random/boot_id
+	// read reads bootID. Nil is os.ReadFile.
+	read func(string) ([]byte, error)
 }
 
 const (
@@ -75,9 +77,9 @@ type controlRun struct {
 	Unanswered string
 }
 
-// initControl writes the first state of a slot and refuses to replace one. Use it
+// InitControl writes the first state of a slot and refuses to replace one. Use it
 // only while the unit is idle: it forgets every generation seen.
-func initControl(path, unit string) error {
+func InitControl(path, unit string) error {
 	if !unitName.MatchString(unit) {
 		return fmt.Errorf("linuxhost: unit name %q is invalid", unit)
 	}
@@ -86,6 +88,15 @@ func initControl(path, unit string) error {
 		return err
 	}
 	return atomicfile.Create(path, raw)
+}
+
+// ServeControl answers the one request of conn as the control of the system unit
+// whose state InitControl wrote at path, and closes conn. It takes the boot ID
+// from readFile and runs /usr/bin/systemctl through run.
+func ServeControl(ctx context.Context, conn net.Conn, path, unit string, run Run, readFile func(string) ([]byte, error)) error {
+	c := &control{unit: unit, path: path, bootID: "/proc/sys/kernel/random/boot_id", read: readFile,
+		systemd: &systemd{run: run, path: "/usr/bin/systemctl"}}
+	return c.serve(ctx, conn)
 }
 
 // serve answers the one request of a connection and closes it. The error is for
@@ -126,7 +137,11 @@ func (c *control) handle(ctx context.Context, verb string, generation uint64) (s
 	if err != nil {
 		return replyRefused, err
 	}
-	raw, err := os.ReadFile(c.bootID)
+	read := c.read
+	if read == nil {
+		read = os.ReadFile
+	}
+	raw, err := read(c.bootID)
 	boot := strings.TrimSpace(string(raw))
 	if err != nil || boot == "" {
 		return replyRefused, errors.Join(errors.New("linuxhost: no boot ID"), err)

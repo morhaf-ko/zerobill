@@ -449,6 +449,22 @@ the next start until the child exited and the cgroup disappeared.
 after. These readings belong to the VM. No CI runner, live GitHub registration
 or production control socket took part. The real host checks remain open.
 
+On 2026-12-31 a separate Debian 13 ARM64 VM ran the
+[control commands](host-agent.md#control-sockets) under systemd 257.13.
+The host account could use the root-owned socket (mode `0660`) but could
+not start the unit directly. The job account could not connect. A test
+client used the host configuration, a signed lease and a synthetic GitHub
+registration. It sampled the service's cgroup and ticked every 500 ms.
+The service held 104,943,616 bytes during a three-second shutdown. The
+drain returned with no cgroup and no charged guest. A late release for
+`zb-1` left `zb-2` running with the same PID. This tested the command
+with a stand-in process and simulated host load. It did not run a GitHub
+job or measure production drain latency.
+
+On a fresh VM the example socket and service passed `systemd-analyze verify`.
+After a change of boot ID the socket returned with mode `0660`, the job
+stayed inactive and the host account received `closed` for `release zb-1`.
+
 - **Registration:** confirm GitHub accepts runner group 1 for each owner,
   returns the three requested labels on the new runner and matches the shared
   job to it. Measure check latency and request use.

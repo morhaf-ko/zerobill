@@ -302,7 +302,7 @@ None of this is activated in production, and none of it changes periodic routing
 | Part | State | Details |
 | --- | --- | --- |
 | Controller | Wired to `zerobill controller`, and opt-in: it needs its own config with `enabled: true`. It only reads GitHub. | [Controller](controller.md) |
-| Linux host | `zerobill host` is opt-in. Its `run` refuses because no command sets the guest driver, so no guest starts. No listener fence ships; SDK withdrawal is off outside that driver. | [Host agent](host-agent.md), [guest gates](testing.md#linux-guest-gates), [withdrawal](withdrawal.md), [SDK withdrawal](sdk-withdrawal.md), [native lifecycle](native-lifecycle.md), [measurements](hostmeter.md), [local drain](local-drain.md), [Studio attribution](studio-attribution.md) |
+| Linux host | `zerobill host` is opt-in. Its `run` refuses because no command sets the guest driver, so it starts no guest. `host control serve` starts and stops one installed unit for its socket. No listener fence ships; SDK withdrawal is off outside that driver. | [Host agent](host-agent.md), [guest gates](testing.md#linux-guest-gates), [withdrawal](withdrawal.md), [SDK withdrawal](sdk-withdrawal.md), [native lifecycle](native-lifecycle.md), [measurements](hostmeter.md), [local drain](local-drain.md), [Studio attribution](studio-attribution.md) |
 | Local drain | `zerobill drain` signs a launcher's or operator's request for `studio` or `casa`. It fails on a real machine, since no host agent runs. | [Local drain](local-drain.md) |
 | Apple host | No driver ships. | [Apple guest gates](testing.md#apple-guest-gates) |
 

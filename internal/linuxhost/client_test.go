@@ -46,7 +46,7 @@ func newControlled(t *testing.T) *controlled {
 	s.c = &control{unit: unit, path: filepath.Join(dir, "slot1.json"), bootID: filepath.Join(dir, "boot_id"),
 		systemd: &systemd{path: systemct, run: s.native.run}}
 	s.reboot("boot-1")
-	if err := initControl(s.c.path, unit); err != nil {
+	if err := InitControl(s.c.path, unit); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", socket)

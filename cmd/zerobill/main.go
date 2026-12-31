@@ -51,6 +51,9 @@ usage:
   zerobill host init|run|watchdog CONFIG
                                         separate, disabled by default; run refuses
                                         because no guest driver is wired yet
+  zerobill host control init|serve UNIT STATE
+                                        privileged end of one system unit; serve
+                                        answers one connection passed by systemd
   zerobill drain acquire studio|casa SOCKET KEY HOLDER [TIMEOUT]
   zerobill drain resume studio|casa SOCKET KEY HOLDER
                                         for a local launcher or operator: take that

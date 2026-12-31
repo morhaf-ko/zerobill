@@ -84,6 +84,7 @@ type fileSlot struct {
 	Profile  string `yaml:"profile"`
 	Unit     string `yaml:"unit"`
 	Instance string `yaml:"instance"`
+	Control  string `yaml:"control"`
 }
 
 type limits struct {
@@ -248,7 +249,7 @@ func (c *Config) load(p Platform, h *host) error {
 			return fmt.Errorf("slot %q has profile %q, but runners are registered for %q only", s.Unit+s.Instance, s.Profile, f.Profile)
 		}
 		guests.Slots = append(guests.Slots, linuxhost.Slot{Profile: s.Profile, MemoryMiB: pr.MemoryMiB, CPUs: pr.CPUs,
-			Unit: s.Unit, Instance: s.Instance})
+			Unit: s.Unit, Instance: s.Instance, Control: s.Control})
 		if s.Unit != "" {
 			credentials = append(credentials, s.Unit+".jit")
 		}
@@ -285,8 +286,11 @@ func (c *Config) load(p Platform, h *host) error {
 		return err
 	}
 	// The rules the driver and the supervisor open with, so that init accepts
-	// nothing run would later refuse.
-	if err := h.driver.Guests.Validate(); err != nil {
+	// nothing run would later refuse. OpenGuests turns withdrawal on, which a
+	// slot's control needs, so this copy has it too.
+	opened := h.driver.Guests
+	opened.Withdrawal = true
+	if err := opened.Validate(); err != nil {
 		return err
 	}
 	return h.supervisor.Validate()

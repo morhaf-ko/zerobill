@@ -564,10 +564,30 @@ func TestConfigRejects(t *testing.T) {
 		}
 		return to
 	}
+	// controlled gives the unit slot a control.
+	controlled := func(socket string) change {
+		return set("slots", []map[string]any{{"unit": unit, "profile": "linux", "control": socket}})
+	}
 	for name, tt := range map[string]struct {
 		change change
 		want   string
 	}{
+		"relative control": {controlled("slot1.sock"), "absolute control socket"},
+		"control of a user unit": {func(d *deployment) {
+			controlled("/run/zerobill/slot1.sock")(d)
+			d.config["user_units"] = true
+		}, "needs a system unit"},
+		"control of an instance": {func(d *deployment) {
+			d.platform.OS = "darwin"
+			d.config["limactl"], d.config["lima_base"] = "/usr/local/bin/limactl", "zerobill-base"
+			d.config["slots"] = []map[string]any{{"instance": "lane1", "profile": "linux", "control": "/run/zerobill/slot1.sock"}}
+			section(d, "calibration")["disk_mbps"] = map[string]any{"elevated": 100, "severe": 500}
+		}, "needs a system unit"},
+		"shared control": {func(d *deployment) {
+			d.config["host"], d.config["shared_mib"] = "studio", 0
+			d.config["slots"] = []map[string]any{{"unit": unit, "profile": "linux", "control": "/run/zerobill/slot1.sock"},
+				{"unit": "zerobill-slot2.service", "profile": "linux", "control": "/run/zerobill/./slot1.sock"}}
+		}, "control socket of its own"},
 		"disabled":             {set("enabled", false), "disabled"},
 		"disabled by default":  {drop("enabled"), "disabled"},
 		"unknown setting":      {set("fence", "none"), "field fence not found"},

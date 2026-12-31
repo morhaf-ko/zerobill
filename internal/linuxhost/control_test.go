@@ -52,7 +52,7 @@ func newControlRig(t *testing.T) *controlRig {
 		return out, err
 	}}
 	r.reboot("boot-1")
-	if err := initControl(r.c.path, unit); err != nil {
+	if err := InitControl(r.c.path, unit); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -423,13 +423,13 @@ func TestControlDamagedState(t *testing.T) {
 func TestControlInit(t *testing.T) {
 	r := newControlRig(t)
 	r.expect("release 7", "closed")
-	if err := initControl(r.c.path, unit); err == nil {
+	if err := InitControl(r.c.path, unit); err == nil {
 		t.Fatal("init replaced a state")
 	}
 	if st := r.state(); st.Floor != 7 {
 		t.Fatalf("state %+v", st)
 	}
-	if err := initControl(filepath.Join(t.TempDir(), "s.json"), "--all.service"); err == nil {
+	if err := InitControl(filepath.Join(t.TempDir(), "s.json"), "--all.service"); err == nil {
 		t.Fatal("init took an option for a unit")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +28,9 @@ import (
 // runHostMain turns the test binary into zerobill host, so these tests go through
 // main, its arguments and its signal handling. It returns in a normal test run.
 func runHostMain() {
+	if os.Getenv("ZEROBILL_TEST_CONTROL") != "" {
+		runControlMain()
+	}
 	command := os.Getenv("ZEROBILL_TEST_HOST")
 	if command == "" {
 		return
@@ -38,6 +43,117 @@ func runHostMain() {
 	os.Args = []string{"zerobill", "host", command, os.Getenv("ZEROBILL_TEST_HOST_CONFIG")}
 	main()
 	os.Exit(0)
+}
+
+// runControlMain runs the command line as given over a fake systemd, which
+// reports what it is asked to change. LISTEN_PID=self stands for what only the
+// parent that starts a process, like systemd, can name in advance.
+func runControlMain() {
+	hostPlatform = hostagent.Platform{
+		ReadFile: func(string) ([]byte, error) { return []byte("boot-1\n"), nil },
+		Run: func(_ context.Context, _ []byte, path string, args ...string) ([]byte, error) {
+			if args[0] != "show" {
+				fmt.Println("ran", path, strings.Join(args, " "))
+				return nil, nil
+			}
+			return []byte("Id=zerobill-slot1.service\nLoadState=loaded\nActiveState=inactive\nUnitFileState=static\n" +
+				"Restart=no\nNeedDaemonReload=no\nSendSIGKILL=no\n"), nil
+		}}
+	if os.Getenv("LISTEN_PID") == "self" {
+		os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+	}
+	main()
+	os.Exit(0)
+}
+
+// slotControl runs zerobill host control with request on a connection at file
+// descriptor 3, as an Accept=yes socket passes it. It returns the reply, the
+// process output and its exit error.
+func slotControl(t *testing.T, listen []string, request string, args ...string) (reply, output string, err error) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := os.NewFile(uintptr(fds[0]), "client"), os.NewFile(uintptr(fds[1]), "server")
+	defer client.Close()
+	defer server.Close()
+	if _, err := client.WriteString(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Shutdown(fds[0], syscall.SHUT_WR); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], append([]string{"host", "control"}, args...)...)
+	cmd.Env = append(append(os.Environ(), "ZEROBILL_TEST_CONTROL=1"), listen...)
+	cmd.ExtraFiles = []*os.File{server}
+	out, err := cmd.CombinedOutput()
+	server.Close()
+	raw, readErr := io.ReadAll(client)
+	// Closing on an unread request can reset the connection.
+	if readErr != nil && !errors.Is(readErr, syscall.ECONNRESET) {
+		t.Fatal(readErr)
+	}
+	return string(raw), string(out), err
+}
+
+// The privileged end of a slot: state is written once, and one connection from
+// systemd gets one answer about the one unit the service names.
+func TestHostControlCommand(t *testing.T) {
+	const unit = "zerobill-slot1.service"
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, open := filepath.Join(dir, "private"), filepath.Join(dir, "open")
+	for path, mode := range map[string]os.FileMode{private: 0o700, open: 0o755} {
+		if err := errors.Join(os.Mkdir(path, mode), os.Chmod(path, mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := filepath.Join(private, "slot1.json")
+	systemd := []string{"LISTEN_PID=self", "LISTEN_FDS=1"}
+
+	if _, out, err := slotControl(t, nil, "", "init", unit, state); err != nil {
+		t.Fatalf("init: %v: %s", err, out)
+	}
+	first, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tt := range map[string]struct {
+		listen      []string
+		args        []string
+		reply, want string
+	}{
+		"init again":            {nil, []string{"init", unit, state}, "", "file exists"},
+		"state others can read": {nil, []string{"init", unit, filepath.Join(open, "slot1.json")}, "", "mode 0700"},
+		"not from systemd":      {nil, []string{"serve", unit, state}, "", "passed by systemd"},
+		"another process's":     {[]string{"LISTEN_PID=1", "LISTEN_FDS=1"}, []string{"serve", unit, state}, "", "passed by systemd"},
+		"two descriptors":       {[]string{"LISTEN_PID=self", "LISTEN_FDS=2"}, []string{"serve", unit, state}, "", "passed by systemd"},
+		"another unit":          {systemd, []string{"serve", "other.service", state}, "refused\n", "of other.service"},
+		"no state":              {systemd, []string{"serve", unit, filepath.Join(private, "none.json")}, "refused\n", "no such file"},
+	} {
+		reply, out, err := slotControl(t, tt.listen, "start zb-1\n", tt.args...)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || reply != tt.reply || !strings.Contains(out, tt.want) ||
+			strings.Contains(out, "ran ") {
+			t.Errorf("%s: reply %q, %v: %s", name, reply, err, out)
+		}
+	}
+	if got, err := os.ReadFile(state); err != nil || string(got) != string(first) {
+		t.Fatalf("a refusal changed the state: %s, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(private, "none.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("serve made a state: %v", err)
+	}
+
+	reply, out, err := slotControl(t, systemd, "start zb-1\n", "serve", unit, state)
+	if want := "ran /usr/bin/systemctl start --no-block --job-mode=fail " + unit + "\n"; err != nil ||
+		reply != "started\n" || out != want {
+		t.Fatalf("start: reply %q, %v: %q", reply, err, out)
+	}
 }
 
 func hostProcess(command, config string, env ...string) *exec.Cmd {

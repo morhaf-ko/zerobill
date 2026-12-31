@@ -1,11 +1,12 @@
 # Host agent
 
 `zerobill host` is the host's end of the [controller](controller.md). It is
-disabled by default, and **the command starts no guest**: `host run` checks the
-config and then fails, because it sets no guest driver. The driver exists as
+disabled by default, and **`host run` starts no guest**: it checks the config
+and then fails, because it sets no guest driver. The driver exists as
 `hostagent.OpenGuests`, and only tests set it. No
-[listener fence](withdrawal.md) ships. Do not install the command as a service
-yet.
+[listener fence](withdrawal.md) ships. Do not install `host run` as a service
+yet. [`host control serve`](#control-sockets) does start and stop its one unit
+when its socket asks.
 
 ## Commands
 
@@ -30,9 +31,12 @@ file to get past an error.
 A [held repository stays held](testing.md#a-held-repository-stays-held): no
 command clears the hold or rebuilds a record.
 
+`host control init|serve` is the privileged end of one unit slot and reads no
+config. See [control sockets](#control-sockets).
+
 ## Config
 
-Every command requires `enabled: true`. Unknown settings are errors, paths are
+Every command above requires `enabled: true`. Unknown settings are errors, paths are
 absolute and nothing that needs calibration has a default.
 
 ```yaml
@@ -87,6 +91,8 @@ calibration:                   # measure these; the values here are examples
 - The number of slots is the guest cap. A slot takes its memory and CPUs from
   its profile, which must be `profile`. No runner is registered for another size.
   A unit slot names a `.service` unit.
+- A unit slot can also name `control`, the absolute path of its
+  [control socket](#control-sockets). Without it, nothing changes.
 - With `shared_mib`, every profile's `memory_mib` plus `overhead_mib` must fit
   it once for each slot.
 - `label`, `profile` and every owner field except `signing_public_key` are
@@ -133,6 +139,99 @@ The state directory holds `ledger.json`, `slots.json`, `runners.json`,
 `heartbeat`, `drain.sock` and their lock files. The locks allow one `run` and
 one `watchdog` for each directory. Point every host process at the same
 directory: two directories give two writers that do not see each other.
+
+## Control sockets
+
+```yaml
+slots:
+  - {unit: zerobill-slot1.service, profile: standard, control: /run/zerobill-control/slot1.sock}
+```
+
+A slot with `control` is started and released through that socket. The host
+never runs `systemctl start` or `stop` on its unit, but still reads it with
+`systemctl show`. `init` and `run` refuse a control unless the slot names a
+system unit (no `instance`, no `user_units`), the path is absolute and no other
+slot names it. Drain the slot before you add, change or remove `control`.
+
+The other end is two commands on a Linux host, both run as root:
+
+```sh
+zerobill host control init  UNIT STATE   # once, while UNIT is idle
+zerobill host control serve UNIT STATE   # only from the socket's service
+```
+
+`UNIT` is the slot's system unit. `STATE` is a clean absolute path to its state
+file, on storage that survives a reboot, in an existing directory with mode
+`0700` that root owns. `init` refuses to replace the file and `serve` never
+creates it. Losing it forgets every generation seen, so a late start could run.
+
+`serve` takes one connected Unix stream socket as file descriptor 3, checks
+`LISTEN_PID` and `LISTEN_FDS=1`, answers one `start zb-N` or `release zb-N` line
+and exits. It never listens. It exits with status 1 when it refuses or cannot
+tell whether `systemctl` acted. An example for one slot, which ZeroBill does not
+install:
+
+```ini
+# zerobill-control-slot1.socket
+[Socket]
+ListenStream=/run/zerobill-control/slot1.sock
+Accept=yes
+SocketUser=root
+SocketGroup=zerobill-host
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target
+
+# zerobill-control-slot1@.service
+[Unit]
+CollectMode=inactive-or-failed
+[Service]
+ExecStart=/usr/local/bin/zerobill host control serve zerobill-slot1.service /var/lib/zerobill-control/slot1/state.json
+```
+
+```sh
+install -d -m 0700 /var/lib/zerobill-control/slot1
+zerobill host control init zerobill-slot1.service /var/lib/zerobill-control/slot1/state.json
+systemctl daemon-reload
+systemctl enable --now zerobill-control-slot1.socket
+```
+
+Enable only the socket at boot. Keep the job unit disabled. Preserve the host
+ledger and control state together across restarts. A fresh ledger starts at
+`zb-1`, which old control state can refuse. For a replacement, drain every
+slot, stop the old host and sockets, wait for all service instances and
+queued requests to finish and verify the units are idle. Retire the old
+writers and keep their state for rollback. Use a new socket path and fresh
+control state with the new ledger so delayed requests cannot reach it.
+
+These parts are native to systemd:
+
+- **Socket activation.** `Accept=yes` runs one process per connection, so
+  ZeroBill has no listener or long-running root process.
+- **Access control.** The socket's ownership and mode alone decide who may ask.
+  `serve` does not check who connected, and systemd's default `SocketMode` is
+  `0666`. Make `zerobill-host` a dedicated group with only the trusted host
+  agent's user in it. Keep the socket owned by `root`, so that user cannot
+  `chmod` it open to guests, and keep its parent directory owned by `root` and
+  writable by no one else. Never mount the socket or its directory into a guest.
+- **Failed instances.** `CollectMode=inactive-or-failed` unloads an instance
+  that exited with status 1.
+
+systemd's `StopUnit` takes only a unit name and a job mode, so it cannot stop
+one generation of a unit. The command keeps that
+[generation guard](../internal/linuxhost/control.go) in `STATE` instead.
+
+Limits:
+
+- `serve` always runs `/usr/bin/systemctl` and reads
+  `/proc/sys/kernel/random/boot_id`.
+- A `start` or `stop` that `systemctl` never confirmed refuses new starts until
+  the host reboots and the unit is idle.
+- Nothing checks that a slot's `control` is the socket of its own unit. Give
+  each slot its own socket, service and state file.
+- No command sets the guest driver, so nothing in ZeroBill connects to the
+  socket yet. No run on a real host with a CI runner has a recorded result.
 
 ## Casa shares its ceiling
 
