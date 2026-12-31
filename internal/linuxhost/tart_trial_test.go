@@ -5,6 +5,7 @@ package linuxhost_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -84,6 +86,7 @@ func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map
 			t.Fatalf("unexpected VM state for %s: %+v", vm, info)
 		}
 	}
+	var owner int // the clone's VM process, once identified
 	// same requires the baseline processes, and no VM beyond them and more.
 	same := func(more ...hostmeter.VZGuest) error {
 		found, err := census(ctx, more...)
@@ -91,6 +94,7 @@ func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map
 			return err
 		}
 		for _, g := range more {
+			owner = found[g.Instance]
 			delete(found, g.Instance)
 		}
 		if !maps.Equal(found, baseline) {
@@ -106,6 +110,23 @@ func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map
 	run("clone", "proof", name)
 	t.Logf("trial clone %s; inspect on failure", name)
 	check(name, false)
+	disk := filepath.Join(os.Getenv("TART_HOME"), "vms", name, "disk.img")
+	var cloned os.FileInfo
+	// original requires the disk to be the regular file, with one link, that
+	// was there when the clone was made.
+	original := func() {
+		t.Helper()
+		info, err := os.Lstat(disk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || !info.Mode().IsRegular() || stat.Nlink != 1 ||
+			cloned != nil && !os.SameFile(cloned, info) {
+			t.Fatalf("%s is not the clone's own disk", disk)
+		}
+		cloned = info
+	}
+	original()
 	// tart run owns the VM for its lifetime. Never let a readiness timeout
 	// force-kill it or silently retry without the host-side filter.
 	cmd := exec.Command(path, "run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--net-softnet",
@@ -136,6 +157,7 @@ func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map
 	if err := same(hostmeter.VZGuest{Instance: name, Tart: true}); err != nil {
 		t.Fatal(err)
 	}
+	original()
 	run("exec", name, "/bin/sh", "-ec", "! command -v sudo && test \"$(id -nG)\" = admin && test ! -e /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test ! -e /run/zerobill/jitconfig && test ! -e /run/zerobill/.staging")
 	t.Logf("ready after %s", time.Since(start).Round(time.Millisecond))
 	if _, err := linuxhost.Exec(ctx, []byte("dummy"), path, "exec", "-i", name, "/usr/local/libexec/zerobill-handoff"); err != nil {
@@ -165,14 +187,23 @@ func runTartTrial(t *testing.T, path, name string, census vmCensus, baseline map
 		t.Fatal("guest did not power off")
 	}
 	check(name, false)
+	// The kernel must know no process of the identified PID, which a filtered
+	// process list cannot show. Any other answer keeps the clone.
+	gone := func() error {
+		if err := syscall.Kill(owner, 0); !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("the clone's VM process %d is not proven gone: %v", owner, err)
+		}
+		return same()
+	}
 	// Its VM process may outlive tart run for a moment.
-	for err := same(); err != nil; err = same() {
+	for err := gone(); err != nil; err = gone() {
 		select {
 		case <-ctx.Done():
 			t.Fatalf("VM processes did not return to the baseline: %v", err)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+	original()
 	run("delete", name)
 	if _, err := os.Lstat(filepath.Join(os.Getenv("TART_HOME"), "vms", name)); !os.IsNotExist(err) {
 		t.Fatalf("cannot verify deletion of %s: %v", name, err)
