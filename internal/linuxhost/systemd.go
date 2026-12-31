@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ type systemd struct {
 }
 
 const unitProperties = "Id,LoadState,ActiveState,UnitFileState,Restart,WantedBy,RequiredBy,UpheldBy,TriggeredBy," +
-	"BindsTo,StopWhenUnneeded,ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
+	"Wants,BindsTo,StopWhenUnneeded,ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
 	"Slice,MemoryMax,MemoryHigh,StartupMemoryMax,StartupMemoryHigh"
 
 func (s *systemd) systemctl(ctx context.Context, args ...string) ([]byte, error) {
@@ -70,10 +71,29 @@ func unitNative(p map[string]string) native {
 			p["WantedBy"]+p["RequiredBy"]+p["UpheldBy"]+p["TriggeredBy"] != ""}
 }
 
-// helpersRun reports whether a helper of unit still runs: a StopWhenUnneeded=
-// unit that it binds to, at any depth. systemd stops those only after the unit
-// has gone, and refuses a --job-mode=fail start until their stop is done.
-func (s *systemd) helpersRun(ctx context.Context, unit map[string]string) (bool, error) {
+// helpersHold reports whether a helper of unit still keeps its slot. A helper is
+// a StopWhenUnneeded= unit, which systemd stops only after the unit has gone. It
+// refuses a --job-mode=fail start while such a stop is queued.
+//
+// A helper the unit binds to, at any depth, must have stopped. One it only wants
+// must have no job or transition left: a refused start can leave it active for
+// good, which conflicts with no later start.
+func (s *systemd) helpersHold(ctx context.Context, unit map[string]string) (bool, error) {
+	helper := func(name string) (map[string]string, bool, error) {
+		all, err := s.show(ctx, name)
+		return all[name], all[name]["StopWhenUnneeded"] == "yes", err
+	}
+	for _, name := range strings.Fields(unit["Wants"]) {
+		p, ours, err := helper(name)
+		if err != nil {
+			return false, err
+		}
+		settled := slices.Contains([]string{"active", "inactive", "failed"}, p["ActiveState"]) &&
+			(p["Job"] == "" || p["Job"] == "0")
+		if ours && !settled {
+			return true, nil
+		}
+	}
 	seen := map[string]bool{}
 	for next := strings.Fields(unit["BindsTo"]); len(next) > 0; {
 		name := next[0]
@@ -82,12 +102,11 @@ func (s *systemd) helpersRun(ctx context.Context, unit map[string]string) (bool,
 			continue
 		}
 		seen[name] = true
-		all, err := s.show(ctx, name)
+		p, ours, err := helper(name)
 		if err != nil {
 			return false, err
 		}
-		p := all[name]
-		if p["StopWhenUnneeded"] != "yes" {
+		if !ours {
 			continue
 		}
 		if unitNative(p).running {
