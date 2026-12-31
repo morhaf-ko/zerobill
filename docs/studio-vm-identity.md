@@ -96,7 +96,8 @@ Any failure identifies no guest.
   source](https://github.com/cirruslabs/tart/blob/2.43.0/Sources/tart/VMDirectory.swift)
   and ran only against fixtures. No trial has shown that a Tart VM's XPC process
   holds `disk.img` on one numbered descriptor. No command passes a Tart clone to
-  the check.
+  the check. The operator-only [dummy trial](testing.md#studio-linux-handoff-trial)
+  does, and has not run with it.
 - Nothing reads a Tart clone's `config.json`, so the caller must pass only Linux
   clones.
 

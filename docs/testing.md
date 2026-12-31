@@ -550,6 +550,15 @@ Studio guest recipe and a fake runner. The unprivileged guest agent runs as
 read the original, writes exactly `passed` and a newline as `runner` to
 `/tmp/handoff-passed` with mode 0644, then waits eight seconds.
 
+Every VM process on the Mac must belong to a guest the trial can identify.
+List the name of each running Lima VZ instance in `ZEROBILL_TART_TRIAL_LIMA`,
+separated by spaces, or leave it unset when none runs. The names are looked up
+in `~/.lima` only, and each instance needs its disk at `<name>/disk`. Any other
+VM, including another Tart VM, stops the trial. The test reads the named guests'
+processes and open disks with `ps` and `lsof` and sends them no command. Set
+`TART_HOME` to a resolved path, as `pwd -P` prints it: a symbolic link is
+refused.
+
 Use reviewed binaries on a trusted PATH. The trial used Tart 2.43.0, Softnet
 0.26.0 and Tart Guest Agent 0.16.0. Obtain operator approval for the guest
 and privileged networking first. Softnet changes the Mac's Internet Sharing
@@ -560,8 +569,15 @@ use this test to qualify public host addresses or IPv6.
 
 ```sh
 TART_HOME=/absolute/path/to/trial-home ZEROBILL_TART_TRIAL=dummy \
+  ZEROBILL_TART_TRIAL_LIMA="instance-one instance-two" \
   go test -tags tarttrial -count=1 -run '^TestTartHandoff$' -v ./internal/linuxhost
 ```
+
+The test [identifies the VM processes](studio-vm-identity.md) before each clone,
+while the clone runs and before deleting it. The named Lima guests must keep the
+same PIDs, the running clone's disk must be open in exactly one more VM process,
+and that process must be gone before the delete. A mismatch before the input
+leaves the clone running without it.
 
 The test checks the result before shutdown because both success and failure
 power off the guest. It deletes each successful clone after Tart reports it
