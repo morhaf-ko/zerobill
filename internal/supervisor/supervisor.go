@@ -253,6 +253,9 @@ func Open(cfg Config, path string, host Host) (*Supervisor, error) {
 	if cfg.ConservativeAccounting && (cfg.Host != "studio" || cfg.SharedMiB > 0) {
 		return nil, errors.New("supervisor: conservative accounting is for studio, which has no shared ceiling")
 	}
+	// A guest keeps the size it was started with, so a profile must not change
+	// under a running supervisor.
+	cfg.Profiles = maps.Clone(cfg.Profiles)
 	for name, p := range cfg.Profiles {
 		if cfg.SharedMiB > 0 && !p.MacOS && cfg.Linux > 0 && p.RAMMiB+p.OverheadMiB > cfg.SharedMiB/cfg.Linux {
 			return nil, fmt.Errorf("supervisor: profile %s does not fit the shared ceiling with all %d slots full", name, cfg.Linux)

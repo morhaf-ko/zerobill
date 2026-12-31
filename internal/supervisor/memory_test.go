@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -179,4 +180,63 @@ func TestARestartNeedsTheRequirementAgain(t *testing.T) {
 	if r := h.tick(); r.Started != "zb-1" {
 		t.Fatalf("%+v", r)
 	}
+}
+
+// runningSmallProfile has zb-1 on a job and zb-2 listening, both started with a
+// 4096 MiB profile. The caller then grows that profile in the map it gave Open,
+// keeping the total charge.
+func runningSmallProfile(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, func(c *Config) { c.Profiles["linux"] = Profile{RAMMiB: 4096, CPUs: 2, OverheadMiB: 4096} })
+	h.host.obs.AvailableMiB = 1 << 20
+	h.running(2)
+	h.cfg.Profiles["linux"] = Profile{RAMMiB: 8064, CPUs: 2, OverheadMiB: 128}
+	return h
+}
+
+// onlyTheIdleGuestWent checks that zb-2 was withdrawn and zb-1 keeps its job,
+// with both still charged in full.
+func (h *harness) onlyTheIdleGuestWent() {
+	h.t.Helper()
+	g := h.s.state.Guests
+	if !slices.Equal(h.host.withdrew, []string{"zb-2"}) || len(g) != 2 || g[0].Phase != assigned ||
+		g[0].RAMMiB != 8192 || g[1].RAMMiB != 8192 {
+		h.t.Fatalf("withdrew %v, guests %+v", h.host.withdrew, h.s.state)
+	}
+}
+
+func TestChangingTheCallersProfilesDoesNotEnlargeAGuest(t *testing.T) {
+	h := runningSmallProfile(t)
+	l := h.lease(1)
+	l.JobMemoryMiB = 4097
+	if err := h.accept(l); err == nil || !strings.Contains(err.Error(), "guarantees less than 4097 MiB") {
+		t.Fatalf("lease with jobs: %v", err)
+	}
+	l = h.lease(1)
+	l.JobMemoryMiB, l.Jobs = 4097, nil
+	if err := h.accept(l); err != nil {
+		t.Fatal(err)
+	}
+	h.advance()
+	if _, err := h.s.Tick(context.Background(), h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.onlyTheIdleGuestWent()
+}
+
+// A restart does read the grown profile. No lease is accepted before the first
+// Tick, and that Tick withdraws every unused guest.
+func TestARestartWithdrawsAnUnusedGuestBeforeAnyLease(t *testing.T) {
+	h := runningSmallProfile(t)
+	h.restart()
+	l := h.lease(1)
+	l.JobMemoryMiB = 4097
+	if err := h.accept(l); err == nil || !strings.Contains(err.Error(), "stale boot session") {
+		t.Fatalf("lease before the first Tick: %v", err)
+	}
+	h.advance()
+	if _, err := h.s.Tick(context.Background(), h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.onlyTheIdleGuestWent()
 }
