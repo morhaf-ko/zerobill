@@ -111,3 +111,44 @@ verification commands. A release candidate is not a published release or deploym
 
 Remote-client profiles and automatic hosted-outage failover are
 outside this release's periodic-routing scope.
+
+## Apple guest gates
+
+No Apple host driver ships, and no command starts an Apple guest. The tests in
+`internal/supervisor` run against a fake host. They check admission, memory and
+CPU charges, clone names and discard requests. They cannot show that a real guest
+is isolated, clean or able to run a simulator.
+
+Before activating Apple jobs, the operator runs these on the Studio host with a
+private test repository. Record each as passed, failed or unrun. Activation needs
+separate approval after all of them pass.
+
+- **Image:** record the trusted image's digest, macOS, Xcode and simulator
+  runtime versions.
+- **Clean clone:** run two jobs in a row. The first writes markers to the home
+  directory, workspace, DerivedData, caches and keychain. The second finds none.
+  Its registration runs one job only. If the driver reports a second job on a
+  clone, the supervisor alerts, lets it finish and then discards the clone. That
+  alert fails this gate.
+- **Leftovers:** with no job running or queued, create an isolated disposable
+  clone under an unused managed guest name, idle and without a runner
+  registration. The inventory lists it, the supervisor alerts, leaves it in place
+  and starts nothing, and the driver refuses to start a guest under that name.
+  Delete only that clone, then confirm that admission resumes. Do not interrupt a
+  job or force a restart to make a leftover.
+- **Isolation:** from inside a job, host files, shared folders, broker and GitHub
+  credentials, signing keys, management sockets, the LAN and the host are all
+  unreachable.
+- **Builds and simulator:** an unsigned build and the simulator tests pass with
+  10 GiB, then with 8 GiB. No signing identity is present.
+- **Sizing:** measure VM overhead, peak memory, time until the runner listens
+  (limit 5 minutes) and time until it takes a job (idle limit 60 seconds).
+  Compare success rate, throughput and p95 completion time with 12 GiB on
+  identical jobs.
+- **Sharing:** run Apple and Linux guests together. Both stay within the host
+  budget, and deleting a clone returns its memory.
+- **Rollback:** set the macOS guest cap to 0 and restart the supervisor process,
+  not the host or a guest. Keep the `apple` profile defined: a lease that names
+  an unknown profile is rejected whole, Linux jobs included. Running jobs
+  finish, unused Linux listeners are replaced after a fresh lease, and queued
+  Apple jobs wait without paid fallback.

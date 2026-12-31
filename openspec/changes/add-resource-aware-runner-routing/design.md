@@ -46,7 +46,11 @@ Both paths must enforce scope before registration and reconcile actual assignmen
 
 ### Budget the host once
 
-Compute a total CI budget from physical memory less verified non-CI use, OS safety margin and forecast local growth. Subtract full charges for starting, idle, assigned, draining and uncertain guests once. When starting from available memory, add back only proven resident guest use already deducted, never a guest's configured size. If attribution is unsafe, withhold additional starts. Apply the same rule to CPU. Include per-guest overhead exactly once. Re-read state after every transition.
+Compute a total CI budget from physical memory less verified non-CI use, OS safety margin and forecast local growth. Charge each starting, idle, assigned, draining or uncertain guest in full, including its overhead. Add back only measured resident guest memory already deducted from available memory. Apply the same rule to CPU. Recheck after each transition.
+
+By default, block additional starts when guest memory attribution is missing. Studio may opt into conservative accounting for known running guests only. Use a fresh lower bound on available memory and give no credit for a guest whose residency is unknown. Its resident pages may reduce available memory while the ledger still charges the guest in full. This can admit fewer jobs. Never record unknown residency as zero or use the conservative estimate as proof of release.
+
+Require a fresh, complete inventory that matches the ledger. A missing or unrelated VM, invalid measurement, uncertain shutdown, pressure or exclusive local demand blocks new starts. Keep accepted jobs running. Release a charge only after confirmed shutdown and fresh evidence that the slot has returned its memory.
 
 | Studio trial profile | Guest RAM | Guest CPUs | Conditions |
 | --- | --- | --- | --- |

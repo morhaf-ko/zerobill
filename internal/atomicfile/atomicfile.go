@@ -2,9 +2,25 @@
 package atomicfile
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// Lock makes this process the only writer of path until the returned file is
+// closed. It fails at once if another holds it.
+func Lock(path string) (*os.File, error) {
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("another process holds %s: %w", path, err)
+	}
+	return f, nil
+}
 
 // Write replaces path with raw, readable only by its owner, through a temporary
 // file in the same directory, syncing the file and directory before returning.
