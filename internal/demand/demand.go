@@ -1,8 +1,8 @@
 // Package demand turns one owner's verified polling into dispatch demand.
 //
 // Only the opt-in controller command runs it, through package controller, and it
-// reads GitHub there. Periodic routing does not use it. No command runs a host,
-// so its demand starts no guest.
+// reads GitHub there. Periodic routing does not use it. Its demand starts
+// a guest only on a host whose config sets start_guests.
 package demand
 
 import (

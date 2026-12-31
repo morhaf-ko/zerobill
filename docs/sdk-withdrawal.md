@@ -2,7 +2,7 @@
 
 An opt-in way to take an idle runner away from a running Linux guest, without a [`linuxhost.Fence`](withdrawal.md). It removes the registration with `RemoveRunner` from `github.com/actions/scaleset` v0.5.0, which answers `JobStillRunningError` while a job holds the runner.
 
-It is off by default. The [host agent's](host-agent.md) guest driver, `hostagent.OpenGuests`, turns it on, and no command sets that driver. Nothing here runs against GitHub.
+It is off by default. The [host agent's](host-agent.md) guest driver, `hostagent.OpenGuests`, turns it on, and runs only for a host config that sets `start_guests`. Nothing here runs against GitHub.
 
 ## What it rests on
 
@@ -62,4 +62,4 @@ Each needs operator approval and a disposable scope:
 - A job queued around a successful removal stays queued and runs on the next runner.
 - A guest whose registration was removed, with the answer dropped, exits by itself.
 - The [live checks](testing.md#before-activation) for stop behaviour and memory return on each real host.
-- A reviewed change that sets `hostagent.OpenGuests` in `cmd/zerobill`.
+- `start_guests` in the host's config.

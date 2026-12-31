@@ -12,7 +12,7 @@ import (
 	"github.com/morhaf-ko/zerobill/internal/hostagent"
 )
 
-// The zero value reads this host and has no guest driver. Tests point it at
+// The zero value reads this host and uses the shipped guest driver. Tests point it at
 // synthetic fixtures; no flag, file or environment sets it.
 var hostPlatform hostagent.Platform
 

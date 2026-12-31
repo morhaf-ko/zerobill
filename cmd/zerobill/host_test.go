@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -38,7 +39,10 @@ func runHostMain() {
 	// A watchdog that must not read the machine running the test.
 	if os.Getenv("ZEROBILL_TEST_HOST_FAKE_BOOT") != "" {
 		hostPlatform = hostagent.Platform{OS: "linux", Interval: 10 * time.Millisecond,
-			ReadFile: func(string) ([]byte, error) { return []byte("boot-1\n"), nil }}
+			ReadFile: func(string) ([]byte, error) { return []byte("boot-1\n"), nil },
+			Run: func(context.Context, []byte, string, ...string) ([]byte, error) {
+				return nil, errors.New("no systemd in this test")
+			}}
 	}
 	os.Args = []string{"zerobill", "host", command, os.Getenv("ZEROBILL_TEST_HOST_CONFIG")}
 	main()
@@ -243,7 +247,7 @@ func TestHostCommandIsDisabledByDefault(t *testing.T) {
 	}
 }
 
-// The command sets no guest driver: init prepares state, run refuses.
+// Without start_guests, init prepares state and run refuses.
 func TestHostCommandRunIsUnavailable(t *testing.T) {
 	config, state := hostConfig(t)
 	path := writeHostConfig(t, state, config)
@@ -265,6 +269,54 @@ func TestHostCommandRunIsUnavailable(t *testing.T) {
 	}
 	if want := []string{"ledger.json", "runners.json", "slots.json"}; !slices.Equal(names, want) {
 		t.Fatalf("state %v, want %v", names, want)
+	}
+}
+
+// With start_guests, run opens the shipped driver and its three records. This
+// machine cannot be measured, so it starts nothing and reaches no GitHub.
+func TestHostCommandRunOpensTheGuestDriver(t *testing.T) {
+	config, state := hostConfig(t)
+	config["host"], config["start_guests"], config["shared_mib"] = "casa", true, 2560
+	config["profiles"] = map[string]any{"standard": map[string]any{"memory_mib": 2304, "cpus": 2, "overhead_mib": 256}}
+	config["slots"] = []map[string]any{{"unit": "zerobill-slot1.service", "profile": "standard"}}
+	config["systemctl"], config["credential_dir"] = "/usr/bin/systemctl", state
+	calibration := config["calibration"].(map[string]any)
+	calibration["memory_stall"] = map[string]any{"elevated": 5, "severe": 20}
+	calibration["io_stall"] = map[string]any{"elevated": 10, "severe": 40}
+	path := writeHostConfig(t, state, config)
+	if out, err := hostProcess("init", path, "ZEROBILL_TEST_HOST_FAKE_BOOT=1").CombinedOutput(); err != nil {
+		t.Fatalf("init: %v: %s", err, out)
+	}
+	cmd := hostProcess("run", path, "ZEROBILL_TEST_HOST_FAKE_BOOT=1")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	lines := bufio.NewScanner(stdout)
+	if !lines.Scan() || lines.Text() != `{"event":"running","held":0}` {
+		_ = cmd.Wait()
+		t.Fatalf("run: %q: %s", lines.Text(), stderr.String())
+	}
+	// Only the shipped driver's registrar locks this record.
+	if _, err := os.Stat(filepath.Join(state, "runners.json.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for lines.Scan() {
+		if strings.Contains(lines.Text(), "started") {
+			t.Error(lines.Text())
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("unclean exit: %v: %s", err, stderr.String())
 	}
 }
 

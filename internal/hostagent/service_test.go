@@ -98,7 +98,7 @@ func newDeployment(t *testing.T) *deployment {
 		t.Fatal(err)
 	}
 	d.config = map[string]any{
-		"enabled": true, "host": "casa", "controller": listener.Addr().String(), "state": d.state,
+		"enabled": true, "start_guests": true, "host": "casa", "controller": listener.Addr().String(), "state": d.state,
 		"controller_certificate": certificate("controller.crt", controllerCert),
 		"certificate":            certificate("host.crt", hostCert),
 		"key":                    d.write("host.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600),
@@ -445,8 +445,10 @@ func TestHostWithoutLauncherOpensNoSocket(t *testing.T) {
 	}
 }
 
-func TestServeWithoutADriverTouchesNothing(t *testing.T) {
+// The platform has a driver here, so only the setting holds it back.
+func TestServeWithoutStartGuestsTouchesNothing(t *testing.T) {
 	d := newDeployment(t)
+	delete(d.config, "start_guests")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -458,9 +460,10 @@ func TestServeWithoutADriverTouchesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadDir(d.state)
-	d.platform.Guests = nil
 	var out lines
-	if err := c.Serve(context.Background(), &out, d.platform); !errors.Is(err, ErrUnavailable) || out.String() != "" {
+	bounded, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Serve(bounded, &out, d.platform); !errors.Is(err, ErrUnavailable) || out.String() != "" {
 		t.Fatalf("error %v, output %q", err, out.String())
 	}
 	after, _ := os.ReadDir(d.state)
@@ -479,6 +482,7 @@ func TestConservativeAccountingIsOptIn(t *testing.T) {
 	for name, set := range map[string]any{"unset": nil, "false": false, "true": true} {
 		d := newDeployment(t)
 		d.config["host"], d.config["shared_mib"] = "studio", 0
+		delete(d.config, "start_guests")
 		delete(d.config, "systemctl")
 		d.config["slots"] = []map[string]any{{"instance": "lane1", "profile": "linux"}}
 		d.config["limactl"], d.config["lima_base"] = "/opt/lima/bin/limactl", "zerobill-base"
@@ -522,6 +526,7 @@ func runningMac(_ context.Context, _ []byte, path string, _ ...string) ([]byte, 
 func TestStudioIsNotHeldToTheCasaShare(t *testing.T) {
 	d := newDeployment(t)
 	d.config["host"], d.config["shared_mib"] = "studio", 0
+	delete(d.config, "start_guests")
 	d.config["slots"] = []map[string]any{{"unit": unit, "profile": "linux"}, {"unit": "zerobill-slot2.service", "profile": "linux"}}
 	if err := d.load().Init(d.platform); err != nil {
 		t.Fatal(err)
@@ -618,6 +623,9 @@ func TestConfigRejects(t *testing.T) {
 		"conservative on Linux": {func(d *deployment) {
 			d.config["host"], d.config["shared_mib"], d.config["conservative_accounting"] = "studio", 0, true
 		}, "needs darwin"},
+		"guests on Studio": {func(d *deployment) {
+			d.config["host"], d.config["shared_mib"] = "studio", 0
+		}, "start_guests is only for casa"},
 		"no Casa ceiling":       {drop("shared_mib"), "between 1 and 2560"},
 		"zero Casa ceiling":     {set("shared_mib", 0), "between 1 and 2560"},
 		"Casa above its half":   {set("shared_mib", 2561), "between 1 and 2560"},

@@ -36,8 +36,8 @@ func (g guests) Close() error {
 // through the scale set SDK and never asks for the REST DELETE, which forces a
 // removal. Opening contacts nothing and starts nothing.
 //
-// No command sets this driver. Setting it is the activation step, which needs
-// the operator's approval; see docs/host-agent.md.
+// Serve uses it only for a config that sets start_guests. Setting that is the
+// activation step, which needs the operator's approval; see docs/host-agent.md.
 func OpenGuests(d Driver) (Guests, error) {
 	r, err := registration.Open(d.Registration, d.Runners)
 	if err != nil {

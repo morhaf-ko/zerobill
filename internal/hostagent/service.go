@@ -23,9 +23,9 @@ import (
 	"github.com/morhaf-ko/zerobill/internal/supervisor"
 )
 
-// ErrUnavailable is Serve's answer without a guest driver.
-var ErrUnavailable = errors.New("host: the guest lifecycle is unavailable: this command sets no guest driver, " +
-	"so it takes no lease and starts no guest; see docs/host-agent.md")
+// ErrUnavailable is Serve's answer to a config without start_guests.
+var ErrUnavailable = errors.New("host: the guest lifecycle is unavailable: the config does not set start_guests, " +
+	"so this host takes no lease and starts no guest; see docs/host-agent.md")
 
 // Guests drives this host's guests and holds its records until Close.
 type Guests interface {
@@ -34,15 +34,16 @@ type Guests interface {
 }
 
 // Platform is what a host command reaches the machine through. The zero value
-// reads the real host and has no guest driver, so Serve refuses. Only tests
-// set it; no flag, file or environment does.
+// reads the real host and drives its guests with OpenGuests. Only tests set it;
+// no flag, file or environment does.
 type Platform struct {
 	OS       string // runtime.GOOS if empty
 	Run      linuxhost.Run
 	ReadFile func(path string) ([]byte, error)
 	Now      func() time.Time
 	// Guests opens the only part of a host that can register a runner or start
-	// a guest. OpenGuests is the driver that does both.
+	// a guest. Nil is OpenGuests. Serve calls it only if the config sets
+	// start_guests.
 	Guests func(Driver) (Guests, error)
 	// Interval replaces the five seconds between ticks and heartbeats.
 	Interval time.Duration
@@ -158,21 +159,25 @@ func (o *output) write(e event) {
 
 // Serve supervises the host, answers the controller and, with a launcher key,
 // the local drain socket, until ctx ends. It then returns nil and leaves every
-// guest as it is. Without a guest driver it checks the config and returns
+// guest as it is. Without start_guests it checks the config and returns
 // ErrUnavailable before it opens state, a socket or a connection.
 func (c *Config) Serve(ctx context.Context, out io.Writer, p Platform) (err error) {
 	h, err := c.check(p)
 	if err != nil {
 		return err
 	}
-	if p.Guests == nil {
+	if !c.f.StartGuests {
 		return ErrUnavailable
+	}
+	open := p.Guests
+	if open == nil {
+		open = OpenGuests
 	}
 	// The record and ledger locks come first: a second process must reach
 	// nothing.
 	d := h.driver
 	d.Slots, d.Runners, d.Meter, d.Run = c.state(slotsFile), c.state(runnersFile), h.meter, p.readers().Run
-	guests, err := p.Guests(d)
+	guests, err := open(d)
 	if err != nil {
 		return err
 	}

@@ -4,9 +4,8 @@
 // It drives the host only through the Host interface. Package linuxhost
 // implements it for Linux guests; no Apple driver ships. The opt-in controller
 // and drain commands use this package's lease, status and drain types. zerobill
-// host links this package and linuxhost through package hostagent, but sets no
-// guest driver, so it opens no Supervisor and nothing here starts a guest on a
-// real machine. A driver must prove what this package can only assume: guest
+// host links this package and linuxhost through package hostagent, and opens a
+// Supervisor only for a config that sets start_guests. A driver must prove what this package can only assume: guest
 // isolation from credentials, the LAN and the host, one-job registration scoped
 // to a single repository, real memory return and an independent watchdog.
 // A host whose guests share one memory ceiling, as Casa's containers do, sets

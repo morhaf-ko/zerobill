@@ -161,8 +161,9 @@ synchronization and a frozen rollback.
 `internal/linuxhost` drives Lima instances and systemd container units for the
 supervisor, `internal/registration` is its GitHub registrar and
 [`internal/hostmeter`](hostmeter.md) takes its measurements.
-`hostagent.OpenGuests` connects them, and no command sets that driver, so
-[`zerobill host run`](host-agent.md) refuses. The adapter's config is disabled
+`hostagent.OpenGuests` connects them, and
+[`zerobill host run`](host-agent.md) refuses unless its config sets
+`start_guests`. The adapter's config is disabled
 unless set and no listener fence ships. [SDK withdrawal](sdk-withdrawal.md), also
 off by default, replaces the fence. The `linuxhost` tests replace
 `systemctl`, `limactl`, GitHub, the measurements and the fence with fakes. They

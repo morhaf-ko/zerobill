@@ -27,7 +27,7 @@ connection. It collects and ticks whether or not the controller answers, ticks
 after a failed collection too, and never overlaps ticks. A tick has 10 seconds
 for its host and GitHub calls. On cancellation the loop finishes the tick in
 progress and leaves every guest as it is, so idle listeners stay registered with
-nothing watching the host. No command calls it.
+nothing watching the host. `zerobill host run` calls it only with `start_guests`.
 
 `Sample` returns an error until there are 30 seconds of unbroken history, after
 a collection that could not read something, and once a collection is 15 seconds

@@ -4,8 +4,9 @@
 hosts. It is disabled by default and separate from `zerobill run`: it reads its
 own config, writes no GitHub variable and does not change periodic routing.
 
-[`zerobill host`](host-agent.md) is the host's end, but it sets no guest driver,
-so the controller cannot start a guest on a real machine yet. Treat this page as
+[`zerobill host`](host-agent.md) is the host's end. It starts no guest unless its
+config sets `start_guests`, which only Casa accepts, and the controller offers
+nothing [until both hosts report](#job-memory). Treat this page as
 the contract for that work and for review, not as a deployment guide. Running it
 against a real owner needs operator approval.
 
@@ -350,10 +351,10 @@ Removing `freeze` thaws the state at the next start.
 
 Each of these is open:
 
-- A `zerobill host run` with its guest driver set, which needs a reviewed code
-  change.
-- A verified way to withdraw an idle runner safely. Only the unset driver turns
-  on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
+- A `zerobill host run` with `start_guests` on both hosts, or a reviewed way to
+  offer jobs to Casa alone. Studio rejects the setting.
+- A verified way to withdraw an idle runner safely. Only the host's guest driver
+  turns on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
 - The live checks in [the Linux guest gates](testing.md#linux-guest-gates).
 - Calibrated host profiles and thresholds, including Casa's VM overhead.
 - For [one managed Casa slot](#one-managed-casa-slot), the infrastructure runner
