@@ -30,8 +30,7 @@ a finished launch, an online runner and no stop or withdrawal under way.
 ## Observed
 
 One session on macOS 27.3.1 with Lima 2.3.2 and lsof 4.91 ran two empty VZ
-guests under Colima. The code and its tests were written from that report and ran
-only against fixtures.
+guests under Colima. The code and its tests were written from that report.
 
 - Each guest had its own `com.apple.Virtualization.VirtualMachine` XPC process.
 - Each process had its own `<instance dir>/disk` open on a numbered descriptor.
@@ -52,7 +51,8 @@ A later trial on macOS 27.3.1 with Lima 2.3.2, on a disposable local VM, ran
 
 `limactl` 2.3.2 also printed `LimaHome` with a linked `LIMA_HOME` resolved, for a
 stopped instance in a throwaway home. The wired meter has not run against a real
-VM, and no trial has identified two or three running guests with this code.
+VM. The [Tart dummy trial](testing.md#studio-linux-handoff-trial) identified four
+running Lima VZ guests and one Tart clone together with this code.
 
 This adds to the `lsof` row in
 [Studio memory attribution](studio-attribution.md#mechanisms-checked). The `lsof`
@@ -99,8 +99,8 @@ Any failure identifies no guest.
   disposable Debian 13 Linux clones with dummy input. Each running clone had
   exactly one additional Apple VM process holding its `disk.img`, and that
   process was gone before the clone was deleted. The PIDs of four existing Lima
-  VZ guests stayed the same throughout. The trial is no production use, as no
-  command passes a Tart clone to the check, and it attributed no memory.
+  VZ guests stayed the same throughout. The production meter still passes Lima
+  guests only, and the trial measured no guest memory.
 - Nothing reads a Tart clone's `config.json`, so the caller must pass only Linux
   clones.
 
