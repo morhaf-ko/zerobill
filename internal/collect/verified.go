@@ -50,9 +50,9 @@ type Queue struct {
 }
 
 // Statuses in the order a run moves through them, so one that advances between
-// reads is still seen. A run waiting on an approval or a concurrency group can
-// still hold queued and running jobs.
-var liveStatuses = []string{"pending", "waiting", "queued", "in_progress"}
+// reads is still seen. A run that is requested, or waiting on an approval or a
+// concurrency group, can still hold queued and running jobs.
+var liveStatuses = []string{"requested", "pending", "waiting", "queued", "in_progress"}
 
 var jobStatuses = []string{"queued", "in_progress", "completed", "waiting", "pending", "requested"}
 
@@ -66,7 +66,8 @@ var defaultLabels = []string{"self-hosted", "linux", "x64", "arm64"}
 //
 // GitHub gives a listener any queued job in its repository whose labels it has,
 // so one unverified job, or a queue that could not be read whole, withholds the
-// whole repository.
+// whole repository. A waiting, pending or requested job can be queued right
+// after the poll, so it is verified too, but only queued jobs are returned.
 //
 // It needs Metadata, Actions and Contents read. Poll with conditional reads
 // enabled, or the request budget will not last, and leave the client to this call
@@ -241,7 +242,7 @@ func (c *Collector) liveQueue(repo string) (repoQueue, error) {
 					gap("run %d job %d is from another attempt or has none", run.ID, j.ID)
 				case !slices.Contains(jobStatuses, j.Status):
 					gap("run %d job %d has no known status", run.ID, j.ID)
-				case (j.Status == "queued" || j.Status == "in_progress") && len(j.Labels) == 0:
+				case j.Status != "completed" && len(j.Labels) == 0:
 					gap("run %d job %d has no labels", run.ID, j.ID)
 				}
 			}
@@ -287,7 +288,7 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 	blobs := map[string]string{}
 	for _, run := range live.runs {
 		for _, j := range run.jobs {
-			if j.Status != "queued" || j.RunnerID != 0 || j.RunnerName != "" {
+			if j.Status == "completed" || j.Status == "in_progress" || j.RunnerID != 0 || j.RunnerName != "" {
 				continue
 			}
 			shared := hasJobLabel(j.Labels, label)
@@ -310,6 +311,7 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 			case !shared:
 			case hasJobLabel(j.Labels, "x64") || hasJobLabel(j.Labels, "arm64"):
 				skip("the shared label cannot promise an architecture")
+			case j.Status != "queued": // verified above, but not demand yet
 			case j.CreatedAt.IsZero():
 				skip("job creation time is missing")
 			default:
@@ -345,7 +347,8 @@ func (c *Collector) untrusted(t TrustedRepo, run workflowRun, blobs map[string]s
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(reviewed, sha) {
+	// A missing file has no SHA, which must not match an empty roster element.
+	if sha == "" || !slices.Contains(reviewed, sha) {
 		return "a run's workflow differs from the reviewed revisions", nil
 	}
 	return "", nil

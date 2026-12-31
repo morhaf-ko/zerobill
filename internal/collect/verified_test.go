@@ -3,6 +3,7 @@ package collect
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,7 @@ func TestVerifiedQueue(t *testing.T) {
 		"manual":                      {change: func(e *enrolledQueue) { e.run["event"] = "workflow_dispatch" }, jobs: 1},
 		"default labels and any case": {change: labels("Self-Hosted", "linux", "SHARED"), jobs: 1},
 		"a run waiting on a sibling":  {change: func(e *enrolledQueue) { e.run["status"] = "waiting" }, jobs: 1},
+		"a run still requested":       {change: func(e *enrolledQueue) { e.run["status"] = "requested" }, jobs: 1},
 		"a label no listener has":     {change: labels("shared", "gpu"), alert: "no shared listener has"},
 		"an architecture":             {change: labels("shared", "ARM64"), alert: "architecture"},
 		"another pool":                {change: labels("other")},
@@ -371,6 +373,77 @@ func TestAValidJobCannotOutweighAnUnknownSibling(t *testing.T) {
 			if (q.Infrastructure == 3) != tt.counted || (q.Infrastructure == -1) == tt.counted {
 				t.Errorf("%s: infrastructure %d", name, q.Infrastructure)
 			}
+		}
+	}
+}
+
+// A job that is not queued yet can be queued right after the poll and go to an
+// idle listener, so it is checked like a queued one but is not demand.
+func TestBlockedJobsAreCheckedButNotDemand(t *testing.T) {
+	const runs = "/repos/acme/app/actions/runs"
+	for _, status := range []string{"waiting", "pending", "requested"} {
+		for name, tt := range map[string]struct {
+			labels   []string
+			sha      string // the blocked run's workflow blob
+			withheld string
+			alert    string
+		}{
+			"reviewed":                        {labels: []string{"shared"}, sha: "reviewed"},
+			"unreviewed":                      {labels: []string{"shared"}, sha: "edited", withheld: "reviewed revisions"},
+			"unreviewed on default labels":    {labels: []string{"self-hosted"}, sha: "edited", withheld: "reviewed revisions"},
+			"unreviewed on another pool":      {labels: []string{"other"}, sha: "edited"},
+			"unreviewed, no listener matches": {labels: []string{"shared", "gpu"}, sha: "edited", alert: "no shared listener has"},
+			"architecture":                    {labels: []string{"shared", "x64"}, sha: "reviewed", alert: "architecture"},
+			"no labels":                       {sha: "reviewed", withheld: "no labels"},
+		} {
+			e := newEnrolledQueue()
+			e.blobs["def"] = tt.sha
+			f := e.serve(t)
+			blocked := m{"id": 6, "run_attempt": 1, "status": status, "event": "push", "path": ciPath, "head_sha": "def",
+				"head_repository": m{"id": 10}}
+			f.routes[runs] = func(w http.ResponseWriter, r *http.Request) {
+				page := verifiedListing[m]("workflow_runs")
+				switch r.URL.Query().Get("status") {
+				case "queued":
+					page = verifiedListing("workflow_runs", e.run)
+				case status:
+					page = verifiedListing("workflow_runs", blocked)
+				}
+				_ = json.NewEncoder(w).Encode(page)
+			}
+			// No creation time: only a queued job needs one, to be ordered.
+			reply(f, runs+"/6/jobs", verifiedListing("jobs", m{"id": 5, "run_attempt": 1, "status": status, "labels": tt.labels}))
+			q, err := f.collector("acme").VerifiedQueue(sharedScope)
+			if err != nil {
+				t.Fatalf("%s %s: %v", status, name, err)
+			}
+			want := []QueuedJob{{Repo: 10, RunID: 7, JobID: 8, Attempt: 2, CreatedAt: now}}
+			if tt.withheld != "" {
+				want = nil
+			}
+			if got := q.Withheld[10]; !slices.Equal(q.Jobs, want) || (got == "") != (tt.withheld == "") || !strings.Contains(got, tt.withheld) {
+				t.Errorf("%s %s: jobs %+v, withheld %q", status, name, q.Jobs, got)
+			}
+			if got := strings.Join(q.Alerts, "\n"); (got == "") != (tt.alert == "") || !strings.Contains(got, tt.alert) {
+				t.Errorf("%s %s: alerts %q", status, name, got)
+			}
+		}
+	}
+}
+
+// A missing file has no blob SHA, which an empty roster element must not match.
+func TestAMissingWorkflowNeverMatchesAnEmptyReviewedSHA(t *testing.T) {
+	for name, change := range map[string]func(*enrolledQueue){
+		"missing file": func(e *enrolledQueue) { delete(e.blobs, "abc") },
+		"no SHA":       func(e *enrolledQueue) { e.blobs["abc"] = "" },
+	} {
+		e := newEnrolledQueue()
+		change(e)
+		scope := sharedScope
+		scope.Repos = []TrustedRepo{{ID: 10, Name: "acme/app", Workflows: map[string][]string{ciPath: {"", "reviewed"}}}}
+		q, err := e.serve(t).collector("acme").VerifiedQueue(scope)
+		if err != nil || len(q.Jobs) != 0 || !strings.Contains(q.Withheld[10], "reviewed revisions") {
+			t.Errorf("%s: %+v %v", name, q, err)
 		}
 	}
 }
