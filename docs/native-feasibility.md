@@ -1,8 +1,8 @@
 # Milestone 1 decision
 
-Keep existing production routing for both scopes. The disabled milestone 2 controller uses verified polling. The timing trial favored the [native listener](https://github.com/actions/scaleset/tree/v0.5.0), but the SDK provides no way to return an acquired job or recover individual assignments on reconnect. Both matter when Studio needs its memory back or the controller restarts. Reconsider the listener when it supports both operations.
+Keep existing production routing for both scopes. For milestone 2, keep verified polling in the disabled pilot. The [lifecycle review](native-lifecycle.md#decision) supersedes the timing trial's recommendation to repeat the native comparison. GitHub's v0.5.0 listener was faster in these batches, but its session cannot return an acquired job or reconstruct individual assignments on reconnect. A faster start cannot resolve either gap.
 
-Before switching schedulers, repeat the comparison on dedicated slots under normal service. GitHub reported [runner startup delays](https://www.githubstatus.com/incidents/7tc25rmr251l) during measurement and one local cleanup interrupted provisioning. This evaluation authorizes no live change.
+Revisit the native listener when those capabilities can be verified. First repeat the comparison on dedicated slots under normal service. GitHub reported [runner startup delays](https://www.githubstatus.com/incidents/7tc25rmr251l) during measurement and one local cleanup interrupted provisioning. The separate [SDK withdrawal experiment](sdk-withdrawal.md) does not switch schedulers or authorize activation.
 
 ## Two installation trials on 2026-12-30 UTC
 

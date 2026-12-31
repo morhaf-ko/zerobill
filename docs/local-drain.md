@@ -99,7 +99,7 @@ may answer a read with a sample it finished before the drain, and after the cloc
 is set back that sample can be stamped later than the drain. Timestamps therefore
 cannot order the two, but counting can: the first sample read may have been
 finished before the drain and the second begun before it. This needs a host driver that takes one sample at a
-time and answers with the latest one it finished. No driver ships.
+time and answers with the latest one it finished. The Linux driver still needs a host measurement probe.
 
 Counting shows that a sample is newer than the drain, not how old it is. Ages
 still come from timestamps, so a clock set back between a sample and the
@@ -205,7 +205,7 @@ load a model. Activation needs separate approval and these steps.
 
 Still to do:
 
-- Add a command that runs a host supervisor with a guest driver and serves the
+- Connect the Linux driver to a host supervisor and serve the
   drain socket, which needs a reviewed code change.
 - Create the launcher key, and put its public half in that supervisor's config.
 

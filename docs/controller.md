@@ -4,11 +4,9 @@
 hosts. It is disabled by default and separate from `zerobill run`: it reads its
 own config, writes no GitHub variable and does not change periodic routing.
 
-The host's end is not shipped: no command runs a host supervisor and there is no
-guest driver, so the controller cannot start a guest on a real machine. The
-supervisor and the control connection run only in tests, over fake guests. Treat
-this page as the contract for the host work and for review, not as a deployment
-guide. Running it against a real owner needs operator approval.
+No command runs the host supervisor or opens the [Linux guest driver](testing.md#linux-guest-gates)
+and registrar. The controller cannot start a guest. Tests use simulated guests.
+Running the controller against a real owner needs operator approval.
 
 ## Commands
 
@@ -353,8 +351,8 @@ Each of these is open:
 
 - A command that runs a host's supervisor and its end of the control connection,
   which needs a reviewed code change.
-- A Linux guest driver, one-job runner registration, host measurements with an
-  independent watchdog, and a way to withdraw an idle runner safely. None ships.
+- Host measurements with an independent watchdog and a verified way to withdraw
+  an idle runner safely. [SDK withdrawal](sdk-withdrawal.md) remains disabled.
 - Calibrated host profiles and thresholds, including Casa's VM overhead.
 - For [one managed Casa slot](#one-managed-casa-slot), the infrastructure runner
   outside the supervisor with its label scope and memory limit.

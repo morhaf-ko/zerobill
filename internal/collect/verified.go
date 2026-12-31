@@ -325,7 +325,7 @@ func (c *Collector) enrolled(label string, t TrustedRepo, live repoQueue, q *Que
 				}
 				continue
 			}
-			reason, err := c.untrusted(t, run.workflowRun, blobs)
+			reason, err := c.untrusted(t, run.work(j.Labels), blobs)
 			if err != nil || reason != "" {
 				return reason, err
 			}
@@ -381,10 +381,10 @@ func warnAging(label, repo string, live repoQueue, now time.Time, q *Queue) {
 
 // untrusted reports why a run's workflow cannot be shown to be one the operator
 // reviewed.
-func (c *Collector) untrusted(t TrustedRepo, run workflowRun, blobs map[string]string) (string, error) {
+func (c *Collector) untrusted(t TrustedRepo, run Work, blobs map[string]string) (string, error) {
 	reviewed := t.Workflows[run.Path]
 	switch {
-	case run.HeadRepository.ID != t.ID:
+	case run.HeadRepo != t.ID:
 		return "a run comes from a fork or an unknown repository", nil
 	case run.Event == "pull_request":
 		// The run used a merge commit that its record does not name, and the
@@ -392,7 +392,7 @@ func (c *Collector) untrusted(t TrustedRepo, run workflowRun, blobs map[string]s
 		return "a pull_request run uses a merge commit GitHub does not report, so its workflow cannot be proved", nil
 	case run.Event != "push" && run.Event != "workflow_dispatch":
 		return fmt.Sprintf("a run was started by %q, and only push and workflow_dispatch are supported", run.Event), nil
-	case len(run.Referenced) != 0:
+	case run.Referenced != 0:
 		return "a run calls a reusable workflow, which is not verified", nil
 	case len(reviewed) == 0:
 		return "a run uses a workflow that was not reviewed", nil
