@@ -633,6 +633,14 @@ func TestACallThatNeverReturnedIsDatedAtTheNextTick(t *testing.T) {
 	}
 	h.open()
 	h.host.cached = &during
+	// No shutdown succeeds yet, so nothing but the restart itself has dated the
+	// ledger when the first Tick reads the sample.
+	h.host.withdrawErr = errors.New("synthetic")
+	h.tick()
+	if st, err := h.s.Status(); err != nil || !st.Unverified {
+		t.Fatalf("a sample from during the lost call was verified: %+v %v", st, err)
+	}
+	h.host.withdrawErr = nil
 	// Without a lease the restarted process shuts the unused guest down. The
 	// sample does not show that it is gone, so the charge stays.
 	for range 2 {
@@ -701,5 +709,159 @@ func TestAResumeThatFailsAfterTheRenameLeavesTheDrainOnDisk(t *testing.T) {
 	h.tick()
 	if !h.s.Released(h.now, "ai") {
 		t.Fatal("no receipt for a drain that still holds")
+	}
+}
+
+// A clock set back an hour must not leave the ledger's cutoff ahead of every
+// sample for that hour. Samples still have to be newer than the new cutoff.
+func TestAClockSetBackDoesNotHoldChargesOrReceipts(t *testing.T) {
+	for _, mode := range []string{"running", "restart", "reboot"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t)
+			h.running(2) // zb-1 has a job, zb-2 listens
+			h.demand[1] = h.demand[1][:1]
+			h.finish("zb-2")
+			h.tick() // zb-2 is shut down and still charged
+			h.now = h.now.Add(-time.Hour)
+			switch mode {
+			case "restart":
+				h.restart()
+			case "reboot":
+				h.restart()
+				h.host.obs.Boot, h.host.guests = "boot-2", map[string]*GuestState{}
+			}
+			// Neither a sample taken just before the next Tick nor one stamped by
+			// the earlier clock proves anything.
+			sample := h.host.obs
+			h.host.cached = &sample
+			for i, at := range []time.Time{h.now.Add(4 * time.Second), h.now.Add(4 * time.Second), h.now.Add(time.Hour)} {
+				sample.At, sample.Watchdog = at, h.now.Add(sampleStep)
+				h.tick()
+				if len(h.s.state.Guests) != 2 {
+					t.Fatalf("stale sample %d released: %+v", i, h.s.state.Guests)
+				}
+			}
+			h.host.cached = nil
+			h.ticks(2)
+			if mode == "reboot" { // every VM went with the boot
+				if len(h.s.state.Guests) != 0 {
+					t.Fatalf("%+v", h.s.state.Guests)
+				}
+			} else {
+				if g := h.s.state.Guests; len(g) != 1 || g[0].Name != "zb-1" || g[0].Phase != assigned ||
+					slices.Contains(h.host.withdrew, "zb-1") {
+					t.Fatalf("%+v %v", g[0], h.host.withdrew)
+				}
+				h.finish("zb-1")
+			}
+			h.demand[1] = nil
+			if err := h.drain("ai", false); err != nil {
+				t.Fatal(err)
+			}
+			h.ticks(3)
+			if !h.s.Released(h.now, "ai") {
+				t.Fatalf("no receipt: %+v", h.s.state)
+			}
+		})
+	}
+}
+
+// A caller's time read long ago is not the clock going back, so it must not
+// move the drain's cutoff back with it. A small step back moves nothing either.
+func TestAnOldCallerTimeDoesNotMoveTheCutoffBack(t *testing.T) {
+	for name, past := range map[string]func(*harness) time.Time{
+		"read a minute ago": func(*harness) time.Time { return time.Now().Add(-time.Minute) },
+		"set back a little": func(h *harness) time.Time { return h.now.Round(0).Add(-ClockSkew) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.now = time.Now()
+			if err := h.drain("ai", false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.s.Tick(context.Background(), past(h)); err != nil {
+				t.Fatal(err)
+			}
+			if l, err := loadLedger(h.path); err != nil || !l.Cutoff.Equal(h.now) {
+				t.Fatalf("cutoff %v, want %v: %v", l.Cutoff, h.now, err)
+			}
+		})
+	}
+}
+
+// An expired lease stays expired, and one the clock has run backwards past is
+// not believed. Only a new signed lease restores authority, and a job already
+// running is left alone throughout.
+func TestSettingTheClockBackRevivesNoLease(t *testing.T) {
+	for name, back := range map[string]time.Duration{"an hour": time.Hour, "to well before it expired": 65 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.running(1)
+			queued := []Job{h.demand[1][0], linux(10, 2)}
+			h.demand = map[int64][]Job{}
+			h.advance()
+			old := h.lease(1)
+			old.Jobs = queued
+			if err := h.accept(old); err != nil {
+				t.Fatal(err)
+			}
+			h.now = h.now.Add(time.Minute)
+			h.ticks(2)
+			h.now = h.now.Add(-back)
+			for range 4 {
+				if r := h.tick(); r.Started != "" {
+					t.Fatalf("started %s on an expired lease", r.Started)
+				}
+			}
+			if h.s.state.Guests[0].Phase != assigned || len(h.host.withdrew) != 0 {
+				t.Fatalf("%+v %v", h.s.state.Guests[0], h.host.withdrew)
+			}
+			if err := h.accept(old); err == nil {
+				t.Fatal("the old lease was accepted again")
+			}
+			h.demand[1] = queued
+			if r := h.tick(); r.Started != "zb-2" {
+				t.Fatalf("a new lease: %+v", r)
+			}
+		})
+	}
+}
+
+// No Tick need have seen the expiry: the lease also ends on the supervisor's own
+// clock, whatever the caller's says.
+func TestALeaseEndsAfterItsLifetimeWhateverTheCallersTimeSays(t *testing.T) {
+	h := newHarness(t)
+	clock := time.Unix(5_000_000, 0)
+	h.s.clock = func() time.Time { return clock }
+	if err := h.accept(h.lease(1)); err != nil {
+		t.Fatal(err)
+	}
+	l := h.lease(1)
+	l.Jobs = []Job{linux(10, 1)}
+	if err := h.accept(l); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(MaxLease)
+	// The caller's time says nearly the whole lease remains.
+	h.advance()
+	r, err := h.s.Tick(context.Background(), h.now)
+	if err != nil || r.Started != "" || r.Reason != "lease" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A lease that has not expired, seen from a clock set back an hour, ends at once
+// rather than running out its lifetime.
+func TestALeaseDatedFurtherOffThanAnyAcceptedOneEndsAtOnce(t *testing.T) {
+	h := newHarness(t)
+	l := h.lease(1)
+	l.Jobs = []Job{linux(10, 1)}
+	if err := h.accept(l); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(-time.Hour)
+	h.ticks(1) // the first sample of the earlier time is a new baseline
+	if r := h.tick(); r.Started != "" || r.Reason != "lease" {
+		t.Fatalf("%+v", r)
 	}
 }

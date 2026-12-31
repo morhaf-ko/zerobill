@@ -382,6 +382,13 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 		s.state.Calling = false
 		s.mark(now)
 	}
+	// A clock set back leaves Cutoff ahead of every sample for as long as it went
+	// back, so start again from this Tick. A caller's time that is itself old is
+	// not that: only one read from the clock can tell its age.
+	old := now != now.Round(0) && began.Sub(now) > ClockSkew
+	if at := current().Round(0); !old && s.state.Cutoff.Sub(at) > ClockSkew {
+		s.state.Cutoff = at
+	}
 	var r Report
 	var o Observation
 	var err error
@@ -397,6 +404,7 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	// An inventory that lists a name twice contradicts itself, so it is not one
 	// to admit, release or give a receipt on.
 	o.Complete = o.Complete && distinct(o.Guests)
+	s.lapse(arrived)
 
 	// hold blocks new starts; shut also withdraws every unused listener.
 	hold, resident, attributed, lendable := "", 0, false, false
@@ -481,6 +489,19 @@ func (s *Supervisor) mutate(current func() time.Time, call func()) {
 func (s *Supervisor) mark(t time.Time) {
 	if t = t.Round(0); t.After(s.state.Cutoff) {
 		s.state.Cutoff = t
+	}
+}
+
+// lapse ends for good the authority of each lease that no longer holds at now:
+// one past its expiry or its lifetime, or one expiring further off than any
+// accepted lease can, as after the clock is set back. Only a new signed lease
+// restores it.
+func (s *Supervisor) lapse(now time.Time) {
+	for owner, l := range s.leases {
+		if !now.Before(l.Expires) || l.Expires.Sub(now) > MaxLease+ClockSkew || !s.clock().Before(l.until) {
+			l.Expires = time.Time{}
+			s.leases[owner] = l
+		}
 	}
 }
 
@@ -675,6 +696,7 @@ func (s *Supervisor) shed(ctx context.Context, arrived time.Time, current func()
 	eligible := map[*Guest]bool{}
 	for {
 		s.closed = s.shut(arrived, o, valid)
+		s.lapse(current())
 		var unchecked *Guest
 		for _, g := range slices.Backward(s.state.Guests) {
 			if !g.unassigned() {
@@ -814,6 +836,7 @@ func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Obse
 	verified, ineligible := map[string]bool{}, map[string]bool{}
 	for {
 		now := current()
+		s.lapse(now)
 		if closed := s.shut(now, o, usable(now, o)); closed != "" {
 			return closed, nil
 		}

@@ -63,6 +63,9 @@ type Lease struct {
 	// verified. Their unused listeners go on the next Tick, without idle grace,
 	// and none starts. Assigned jobs finish.
 	Withheld []int64 `json:"withheld,omitempty"`
+	// until ends the accepted lease on the supervisor's own clock, which a wall
+	// clock set back does not extend.
+	until time.Time
 }
 
 // DrainRequest is how a local AI or render launcher takes the host, or hands it
@@ -176,6 +179,7 @@ func (s *Supervisor) Accept(now time.Time, raw, sig []byte) error {
 		}
 		return err
 	}
+	l.until = s.clock().Add(l.Expires.Sub(now))
 	s.leases[l.Owner] = l
 	return nil
 }
