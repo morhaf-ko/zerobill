@@ -535,3 +535,37 @@ separate approval after all of them pass.
   an unknown profile is rejected whole, Linux jobs included. Running jobs
   finish, unused Linux listeners are replaced after a fresh lease, and queued
   Apple jobs wait without paid fallback.
+
+### Studio Linux handoff trial
+
+This operator-only test exercises two fresh Linux clones without connecting
+to GitHub Actions. It leaves the Studio driver disabled. It cannot prove job
+assignment, safe withdrawal, AI priority or the release of a memory charge.
+
+Use a dedicated temporary Tart home containing only a stopped local Debian 13
+arm64 base named `proof` with two CPUs and 4096 MiB RAM. Prepare it with the
+Studio guest recipe and a fake runner. The unprivileged guest agent runs as
+`admin`. The helper at `/usr/local/libexec/zerobill-handoff` accepts
+`dummy` on standard input. The fake runner checks its input and that it cannot
+read the original, writes exactly `passed` and a newline as `runner` to
+`/tmp/handoff-passed` with mode 0644, then waits eight seconds.
+
+Use reviewed binaries on a trusted PATH. The trial used Tart 2.43.0, Softnet
+0.26.0 and Tart Guest Agent 0.16.0. Obtain operator approval for the guest
+and privileged networking first. Softnet changes the Mac's Internet Sharing
+DHCP preferences. Record the original settings and plan restoration before
+running. Use an isolated test host with no other VM manager controlling the
+test guests. The filter assumes private host and LAN addresses. Do not
+use this test to qualify public host addresses or IPv6.
+
+```sh
+TART_HOME=/absolute/path/to/trial-home ZEROBILL_TART_TRIAL=dummy \
+  go test -tags tarttrial -count=1 -run '^TestTartHandoff$' -v ./internal/linuxhost
+```
+
+The test checks the result before shutdown because both success and failure
+power off the guest. It deletes each successful clone after Tart reports it
+stopped. On failure, inspect the logged clone and its processes before
+cleanup. Never send a second input to that clone. Remove temporary privileges
+and restore the recorded DHCP settings even on failure. Keep the existing
+runner pool in service until the separate admission and isolation checks pass.
