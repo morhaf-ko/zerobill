@@ -432,6 +432,23 @@ On the same Mac, a temporary Go test called the Linux adapter against
 stopped 4 GiB clone and rejected its 2 GiB base. The adapter discarded just
 the clone and verified its absence. Neither instance booted in this check.
 
+On 2026-12-31 a disposable Debian 13 ARM64 VM ran systemd 257.13 and
+slirp4netns 1.2.1. `systemd-analyze verify` accepted all nine pilot units.
+The credential socket delivered a synthetic marker. The start checks rejected
+missing, empty and linked inputs. Neither link to a protected marker returned
+data. Three host command tests and four host agent tests passed with simulated
+GitHub responses.
+
+A temporary Go test exposed the Linux adapter's fixed-unit control to a
+systemd socket in that VM. Two simultaneous starts for one generation gave
+one start and one refusal. A delayed release left the newer service running.
+With `SendSIGKILL=no` and a two-second stop timeout, a child ignored SIGTERM
+and held 104,755,200 bytes in the failed service's cgroup. The control refused
+the next start until the child exited and the cgroup disappeared.
+`MemAvailable` measured 1,787 MiB before, 1,676 MiB during and 1,775 MiB
+after. These readings belong to the VM. No CI runner, live GitHub registration
+or production control socket took part. The real host checks remain open.
+
 - **Registration:** confirm GitHub accepts runner group 1 for each owner,
   returns the three requested labels on the new runner and matches the shared
   job to it. Measure check latency and request use.
