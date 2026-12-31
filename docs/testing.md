@@ -112,6 +112,29 @@ verification commands. A release candidate is not a published release or deploym
 Remote-client profiles and automatic hosted-outage failover are
 outside this release's periodic-routing scope.
 
+## Cross-host dispatch
+
+`internal/dispatch` offers each queued attempt to one supervisor, Studio or Casa,
+and `internal/control` carries status reads and signed leases to them over mutual
+TLS. No command uses either package. Their tests run real supervisors over fake
+guests and loopback connections.
+
+An attempt leaves a host only after that host accepts a later lease and holds no
+guest for it. A host that cannot be read, or that refuses new leases, keeps its
+offers, so there is no automatic failover from a host that stays away. Rebooting
+it is not enough: it has to come back and accept a lease.
+
+A host refuses a lease when the controller's clock is more than 5 seconds ahead
+of its own, or 30 seconds or more behind. Keep all three clocks synchronized.
+
+Drain before removing an owner from the config: freeze, then wait until nothing
+is held or unreadable. The dispatcher refuses to open a state that holds offers
+of a missing owner, because only that owner's key can release them.
+
+Still unrun on real hosts, and needed before activation: delivery over the
+private network, a host outage and reboot, a controller restart, clock
+synchronization and a frozen rollback.
+
 ## Apple guest gates
 
 No Apple host driver ships, and no command starts an Apple guest. The tests in
