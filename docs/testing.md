@@ -490,10 +490,10 @@ stayed inactive and the host account received `closed` for `release zb-1`.
   public and interrupt a launch and a shutdown. Nothing new starts, no job is
   stopped and no process or VM is forced to exit.
 - **Isolation:** from inside a job, host files, credentials, management sockets,
-  the LAN and the host are unreachable, by name and by address, over IPv4 and
-  IPv6, including services the host binds to its LAN or wildcard address. Only
-  the egress control can pass this, not the Lima settings, so a Lima slot stays
-  inactive until it does.
+  the LAN and the host are unreachable, by name and by IPv4 address, including
+  services the host binds to its LAN or wildcard address. IPv6 stays blocked.
+  Only the egress control can pass this, not the Lima settings, so a Lima slot
+  stays inactive until it does.
 
 ## Apple guest gates
 
