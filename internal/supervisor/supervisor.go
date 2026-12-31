@@ -3,9 +3,10 @@
 //
 // It drives the host only through the Host interface. Package linuxhost
 // implements it for Linux guests; no Apple driver ships. The opt-in controller
-// and drain commands use this package's lease, status and drain types, but no
-// command opens a Supervisor or imports linuxhost, so nothing here starts a guest
-// on a real machine. A driver must prove what this package can only assume: guest
+// and drain commands use this package's lease, status and drain types. zerobill
+// host links this package and linuxhost through package hostagent, but sets no
+// guest driver, so it opens no Supervisor and nothing here starts a guest on a
+// real machine. A driver must prove what this package can only assume: guest
 // isolation from credentials, the LAN and the host, one-job registration scoped
 // to a single repository, real memory return and an independent watchdog.
 // A host whose guests share one memory ceiling, as Casa's containers do, sets
@@ -259,33 +260,44 @@ type Supervisor struct {
 	sampled time.Time
 }
 
-// Open takes over an initialized ledger. A missing, locked or unreadable one is
-// an error.
-func Open(cfg Config, path string, host Host) (*Supervisor, error) {
-	if cfg.Host == "" || host == nil || cfg.Linux < 0 || cfg.Linux > maxLinux || cfg.MacOS < 0 || cfg.MacOS > maxMacOS {
-		return nil, errors.New("supervisor: host identity, driver and guest caps within three Linux and one macOS required")
+// Validate is Open's check of a config. It reads and changes nothing.
+func (cfg Config) Validate() error {
+	if cfg.Host == "" || cfg.Linux < 0 || cfg.Linux > maxLinux || cfg.MacOS < 0 || cfg.MacOS > maxMacOS {
+		return errors.New("supervisor: host identity and guest caps within three Linux and one macOS required")
 	}
 	if cfg.SharedMiB < 0 || cfg.SharedMiB > 0 && cfg.MacOS > 0 {
-		return nil, errors.New("supervisor: a shared ceiling covers Linux guests only")
+		return errors.New("supervisor: a shared ceiling covers Linux guests only")
 	}
 	if cfg.ConservativeAccounting && (cfg.Host != "studio" || cfg.SharedMiB > 0) {
-		return nil, errors.New("supervisor: conservative accounting is for studio, which has no shared ceiling")
+		return errors.New("supervisor: conservative accounting is for studio, which has no shared ceiling")
 	}
-	// A guest keeps the size it was started with, so a profile must not change
-	// under a running supervisor.
-	cfg.Profiles = maps.Clone(cfg.Profiles)
 	for name, p := range cfg.Profiles {
 		if cfg.SharedMiB > 0 && !p.MacOS && cfg.Linux > 0 && p.RAMMiB+p.OverheadMiB > cfg.SharedMiB/cfg.Linux {
-			return nil, fmt.Errorf("supervisor: profile %s does not fit the shared ceiling with all %d slots full", name, cfg.Linux)
+			return fmt.Errorf("supervisor: profile %s does not fit the shared ceiling with all %d slots full", name, cfg.Linux)
 		}
 	}
 	keys := map[string]bool{string(cfg.Launcher): len(cfg.Launcher) > 0}
 	for id, o := range cfg.Owners {
 		if id <= 0 || len(o.Key) != ed25519.PublicKeySize || keys[string(o.Key)] {
-			return nil, errors.New("supervisor: every owner needs an ID and its own key")
+			return errors.New("supervisor: every owner needs an ID and its own key")
 		}
 		keys[string(o.Key)] = true
 	}
+	return nil
+}
+
+// Open takes over an initialized ledger. A missing, locked or unreadable one is
+// an error.
+func Open(cfg Config, path string, host Host) (*Supervisor, error) {
+	if host == nil {
+		return nil, errors.New("supervisor: a driver is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	// A guest keeps the size it was started with, so a profile must not change
+	// under a running supervisor.
+	cfg.Profiles = maps.Clone(cfg.Profiles)
 	lock, err := atomicfile.Lock(path)
 	if err != nil {
 		return nil, err

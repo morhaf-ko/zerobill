@@ -1,0 +1,365 @@
+package hostmeter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/morhaf-ko/zerobill/internal/linuxhost"
+)
+
+const (
+	sysctl = "/usr/sbin/sysctl"
+	vmStat = "/usr/bin/vm_stat"
+	top    = "/usr/bin/top"
+	iostat = "/usr/sbin/iostat"
+	ps     = "/bin/ps"
+
+	bootSession = "kern.bootsessionuuid"
+)
+
+var (
+	pageSize = regexp.MustCompile(`page size of (\d+) bytes`)
+	swapUsed = regexp.MustCompile(`\bused = (\d+(?:\.\d+)?)M\b`)
+	cpuIdle  = regexp.MustCompile(`(?m)^CPU usage: .*?(\d+(?:\.\d+)?)% idle`)
+	// The kernel's memory pressure levels: normal, warning and critical.
+	memoryLevels = map[string]int{"1": 0, "2": 1, "4": 2}
+)
+
+func (m *Meter) command(ctx context.Context, name string, args ...string) (string, error) {
+	out, err := m.r.Run(ctx, nil, name, args...)
+	switch {
+	case err != nil:
+		return "", err
+	case len(out) > maxRead:
+		return "", fmt.Errorf("%s answered more than %d bytes", name, maxRead)
+	}
+	return string(out), nil
+}
+
+// sysctls returns one value per name.
+func sysctls(ctx context.Context, r Readers, names ...string) ([]string, error) {
+	out, err := r.Run(ctx, nil, sysctl, append([]string{"-n"}, names...)...)
+	if err != nil {
+		return nil, err
+	}
+	values := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(values) != len(names) {
+		return nil, fmt.Errorf("sysctl answered %d values for %d names", len(values), len(names))
+	}
+	for i := range values {
+		if values[i] = strings.TrimSpace(values[i]); values[i] == "" {
+			return nil, fmt.Errorf("sysctl %s is empty", names[i])
+		}
+	}
+	return values, nil
+}
+
+func (m *Meter) darwin(ctx context.Context) (reading, error) {
+	got := reading{resident: map[string]int{}, gaps: map[string]string{}, unmeasured: map[string]bool{}}
+	v, err := sysctls(ctx, m.r, bootSession, "hw.memsize", "hw.logicalcpu", "kern.memorystatus_vm_pressure_level", "vm.swapusage")
+	if err != nil {
+		return got, err
+	}
+	got.boot = v[0]
+	memory, err := strconv.ParseUint(v[1], 10, 64)
+	if err != nil || memory < 1<<20 {
+		return got, errors.New("sysctl hw.memsize is invalid")
+	}
+	got.totalMiB = int(memory >> 20)
+	if got.cores, err = strconv.Atoi(v[2]); err != nil || got.cores <= 0 {
+		return got, errors.New("sysctl hw.logicalcpu is invalid")
+	}
+	level, ok := memoryLevels[v[3]]
+	if !ok {
+		return got, fmt.Errorf("unknown memory pressure level %q", v[3])
+	}
+	swap := swapUsed.FindStringSubmatch(v[4])
+	if swap == nil {
+		return got, fmt.Errorf("unreadable vm.swapusage %q", v[4])
+	}
+	used, err := strconv.ParseFloat(swap[1], 64)
+	if err != nil {
+		return got, err
+	}
+	got.swapMiB = int(used)
+	if used > float64(got.swapMiB) {
+		got.swapMiB++
+	}
+	if got.availableMiB, err = m.available(ctx, memory); err != nil {
+		return got, err
+	}
+	if got.busyCores, err = m.busy(ctx, got.cores); err != nil {
+		return got, err
+	}
+	disk, err := m.disk(ctx)
+	if err != nil {
+		return got, err
+	}
+	got.pressure = max(level, m.cfg.DiskMBps.level(disk))
+	return got, m.instances(ctx, &got)
+}
+
+// available is a lower bound on the memory a new use could take, from a host
+// with memory bytes of RAM: free + max(speculative, file-backed - active) +
+// purgeable pages. vm_stat does not split file-backed pages into active and
+// inactive, so every active page is assumed to be file cache in use.
+// Speculative pages are unused file-backed pages that vm_stat leaves out of its
+// free count. The counters are not one snapshot, so the OS margin still applies.
+func (m *Meter) available(ctx context.Context, memory uint64) (int, error) {
+	out, err := m.command(ctx, vmStat)
+	if err != nil {
+		return 0, err
+	}
+	size := pageSize.FindStringSubmatch(out)
+	if size == nil {
+		return 0, errors.New("vm_stat does not report the page size")
+	}
+	// Intel Macs have 4 KiB pages and Apple silicon 16 KiB.
+	if size[1] != "4096" && size[1] != "16384" {
+		return 0, fmt.Errorf("vm_stat reports an implausible page size of %s", size[1])
+	}
+	bytesPerPage, err := strconv.ParseUint(size[1], 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	counts := map[string]uint64{}
+	for line := range strings.Lines(out) {
+		name, value, _ := strings.Cut(line, ":")
+		// Every count ends in a period, so a cut-off one is not read as smaller.
+		digits, whole := strings.CutSuffix(strings.TrimSpace(value), ".")
+		n, err := strconv.ParseUint(digits, 10, 64)
+		if !whole || err != nil {
+			continue
+		}
+		if _, twice := counts[name]; twice {
+			return 0, fmt.Errorf("vm_stat reports %q twice", name)
+		}
+		counts[name] = n
+	}
+	physical := memory / bytesPerPage
+	for _, name := range []string{"Pages free", "Pages active", "Pages speculative", "Pages purgeable", "File-backed pages"} {
+		n, ok := counts[name]
+		switch {
+		case !ok:
+			return 0, fmt.Errorf("vm_stat does not report %q", name)
+		case n > physical:
+			return 0, fmt.Errorf("vm_stat reports more %q than physical memory", name)
+		}
+	}
+	reclaimable, active, backed := counts["Pages speculative"], counts["Pages active"], counts["File-backed pages"]
+	if reclaimable > backed {
+		return 0, errors.New("vm_stat reports more speculative than file-backed pages")
+	}
+	if backed > active {
+		reclaimable = max(reclaimable, backed-active)
+	}
+	pages := counts["Pages free"] + reclaimable + counts["Pages purgeable"]
+	if pages > physical {
+		return 0, errors.New("vm_stat reports more available pages than physical memory")
+	}
+	return int(pages * bytesPerPage >> 20), nil
+}
+
+// busy takes top's second sample: the first has no interval behind it. It counts
+// guests' own CPU as local, since the OS cannot attribute it.
+func (m *Meter) busy(ctx context.Context, cores int) (float64, error) {
+	out, err := m.command(ctx, top, "-l", "2", "-n", "0", "-s", "1")
+	if err != nil {
+		return 0, err
+	}
+	samples := cpuIdle.FindAllStringSubmatch(out, -1)
+	if len(samples) != 2 {
+		return 0, errors.New("top did not report two CPU samples")
+	}
+	idle, err := strconv.ParseFloat(samples[1][1], 64)
+	if err != nil || idle > 100 {
+		return 0, errors.New("top reported an invalid idle share")
+	}
+	return (100 - idle) * float64(cores) / 100, nil
+}
+
+// disk sums the MB/s of every listed device over one second. The first row of
+// figures averages since boot and is not used.
+func (m *Meter) disk(ctx context.Context) (float64, error) {
+	out, err := m.command(ctx, iostat, "-d", "-c", "2", "-w", "1", "-n", "8")
+	if err != nil {
+		return 0, err
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 4 {
+		return 0, errors.New("iostat did not report one interval")
+	}
+	devices, figures := len(strings.Fields(lines[0])), strings.Fields(lines[3])
+	if devices == 0 || len(figures) != 3*devices {
+		return 0, errors.New("iostat figures do not match its devices")
+	}
+	var total float64
+	for i := 2; i < len(figures); i += 3 {
+		n, err := strconv.ParseFloat(figures[i], 64)
+		if err != nil || !(n >= 0) {
+			return 0, errors.New("iostat reported an invalid throughput")
+		}
+		total += n
+	}
+	return total, nil
+}
+
+type instance struct {
+	Name                  string `json:"name"`
+	Status                string `json:"status"`
+	HostAgentPID          int    `json:"hostAgentPID"`
+	DriverPID             int    `json:"driverPID"`
+	AutoStartedIdentifier string `json:"autoStartedIdentifier"`
+	// Only identify reads these. LimaHome is the home limactl listed from, with
+	// links resolved.
+	Dir      string `json:"dir"`
+	VMType   string `json:"vmType"`
+	LimaHome string `json:"LimaHome"`
+}
+
+func (i instance) stopped() bool {
+	return i.Status == "Stopped" && i.HostAgentPID == 0 && i.DriverPID == 0
+}
+
+// hypervisor reports whether a process holds the memory of a VM that one of
+// Lima's drivers could have started.
+func hypervisor(command string) bool {
+	name := path.Base(strings.TrimSpace(command))
+	return name == "com.apple.Virtualization.VirtualMachine" || name == "krunkit" || strings.HasPrefix(name, "qemu-system-")
+}
+
+func (m *Meter) list(ctx context.Context) (map[string]instance, error) {
+	out, err := m.command(ctx, m.cfg.Limactl, "--tty=false", "list", "--format=json")
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]instance{}
+	for d := json.NewDecoder(bytes.NewReader([]byte(out))); ; {
+		var i instance
+		if err := d.Decode(&i); errors.Is(err, io.EOF) {
+			return all, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("limactl list: %w", err)
+		}
+		if _, twice := all[i.Name]; twice || i.Name == "" || i.Status == "" {
+			return nil, errors.New("limactl list: instances need one name and a status each")
+		}
+		all[i.Name] = i
+	}
+}
+
+// identify ties every VM on the host to a healthy running slot instance, or
+// none. The base must be stopped, every other instance stopped or such a slot,
+// and a second list must show the same instances as all.
+func (m *Meter) identify(ctx context.Context, all map[string]instance) (map[string]int, error) {
+	base, listed := all[m.cfg.LimaBase]
+	if !listed || !base.stopped() {
+		return nil, errors.New("the base instance is not listed as stopped")
+	}
+	var guests []VZGuest
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		i := all[name]
+		slot := slices.ContainsFunc(m.cfg.Slots, func(s linuxhost.Slot) bool { return s.Instance == name })
+		switch {
+		case i.LimaHome != base.LimaHome:
+			return nil, errors.New("limactl list names more than one Lima home")
+		case i.stopped():
+		case !slot || i.Status != "Running" || i.HostAgentPID <= 0 || i.DriverPID <= 0:
+			return nil, fmt.Errorf("instance %q is not a healthy running slot", name)
+		default:
+			guests = append(guests, VZGuest{Instance: name, Dir: i.Dir, VMType: i.VMType})
+		}
+	}
+	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, base.LimaHome, guests)
+	if err != nil {
+		return nil, err
+	}
+	again, err := m.list(ctx)
+	if err == nil && !maps.Equal(all, again) {
+		err = errors.New("the instances changed during the check")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+// instances reports zero for a slot only when its instance does not run and the
+// VM processes match the running instances one for one, so none is left over
+// that could still be its memory. macOS does not say which instance a VM process
+// belongs to, so a running slot is never reported. With ConservativeAccounting a
+// zero also needs no VM process at all.
+//
+// VMsAccounted needs no VM at all, or, with ConservativeAccounting, identify.
+// Matching counts cannot tie a process to an instance: an unrelated VM can take
+// the place of a slot's crashed one. An identified slot is reported Unmeasured.
+// Its memory stays unread and identify plays no part in a release.
+func (m *Meter) instances(ctx context.Context, got *reading) error {
+	all, err := m.list(ctx)
+	if err != nil {
+		return err
+	}
+	processes, err := m.command(ctx, ps, "-axww", "-o", "comm=")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(processes) == "" {
+		return errors.New("ps listed no process")
+	}
+	vms, running, settled := 0, 0, true
+	for command := range strings.Lines(processes) {
+		if hypervisor(command) {
+			vms++
+		}
+	}
+	for _, i := range all {
+		got.autostart = got.autostart || i.AutoStartedIdentifier != ""
+		switch {
+		case i.Status == "Running":
+			running++
+		case !i.stopped():
+			settled = false
+		}
+	}
+	// The base proves this list is the right Lima home, not an empty one.
+	base, based := all[m.cfg.LimaBase]
+	got.vmsAccounted = based && base.stopped() && settled && running == 0 && vms == 0
+	var identified map[string]int
+	var unidentified error
+	if m.cfg.ConservativeAccounting && running > 0 {
+		identified, unidentified = m.identify(ctx, all)
+		got.vmsAccounted = unidentified == nil
+	}
+	for _, s := range m.cfg.Slots {
+		i, listed := all[s.Instance]
+		switch {
+		case !based:
+			got.gaps[s.Instance] = "limactl does not list the base instance, so this may not be its Lima home"
+		case listed && !i.stopped():
+			got.gaps[s.Instance] = "macOS cannot attribute a running VM's memory to its instance"
+			if _, ok := identified[s.Instance]; ok {
+				got.unmeasured[s.Instance] = true
+			} else if unidentified != nil {
+				got.gaps[s.Instance] += "; " + unidentified.Error()
+			}
+		case !settled || vms != running:
+			got.gaps[s.Instance] = fmt.Sprintf("%d VM processes for %d running instances, so its release is unproven", vms, running)
+		case m.cfg.ConservativeAccounting && vms > 0:
+			got.gaps[s.Instance] = fmt.Sprintf("conservative accounting ties no VM process to an instance, so its release waits for none of %d", vms)
+		default:
+			got.resident[s.Instance] = 0
+		}
+	}
+	return nil
+}

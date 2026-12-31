@@ -13,8 +13,8 @@
 // can delay a host, so listen on a private network only.
 //
 // The opt-in controller command runs the Server, with keys and pinned
-// certificates from its own config. No command runs an Agent, the host's end, or
-// loads a host's keys.
+// certificates from its own config. zerobill host loads a host's keys, but its
+// run refuses, so no command runs an Agent, the host's end.
 package control
 
 import (

@@ -4,9 +4,10 @@
 hosts. It is disabled by default and separate from `zerobill run`: it reads its
 own config, writes no GitHub variable and does not change periodic routing.
 
-No command runs the host supervisor or opens the [Linux guest driver](testing.md#linux-guest-gates)
-and registrar. The controller cannot start a guest. Tests use simulated guests.
-Running the controller against a real owner needs operator approval.
+[`zerobill host`](host-agent.md) is the host's end, but it sets no guest driver,
+so the controller cannot start a guest on a real machine yet. Treat this page as
+the contract for that work and for review, not as a deployment guide. Running it
+against a real owner needs operator approval.
 
 ## Commands
 
@@ -101,7 +102,7 @@ it needs both hosts again. One host being down then stops new offers to both.
 ### The requirement in each lease
 
 Status can be out of date by the time a lease arrives, so every signed lease also
-carries `job_memory_mib`. A host's supervisor checks it against its own profiles:
+carries `job_memory_mib`. A host agent checks it against its own profiles:
 
 | When | A profile that guarantees less |
 | --- | --- |
@@ -349,10 +350,11 @@ Removing `freeze` thaws the state at the next start.
 
 Each of these is open:
 
-- A command that runs a host's supervisor and its end of the control connection,
-  which needs a reviewed code change.
-- Host measurements with an independent watchdog and a verified way to withdraw
-  an idle runner safely. [SDK withdrawal](sdk-withdrawal.md) remains disabled.
+- A `zerobill host run` with its guest driver set, which needs a reviewed code
+  change.
+- A verified way to withdraw an idle runner safely. Only the unset driver turns
+  on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
+- The live checks in [the Linux guest gates](testing.md#linux-guest-gates).
 - Calibrated host profiles and thresholds, including Casa's VM overhead.
 - For [one managed Casa slot](#one-managed-casa-slot), the infrastructure runner
   outside the supervisor with its label scope and memory limit.

@@ -2,13 +2,14 @@
 
 A local AI or render launcher uses `zerobill drain` to close CI admission on the
 Studio before it loads a model, and to wait until no CI guest is left. An
-operator drains `casa` or `studio` with the same commands. The other end is a
-host supervisor that serves a Unix socket through `internal/localdrain`.
+operator drains `casa` or `studio` with the same commands. Each
+[host agent](host-agent.md) answers on `drain.sock` in its state directory when
+its config names `launcher_public_key`.
 
-**Nothing listens on a real machine yet.** No command runs a host supervisor or
-serves the socket, so every `drain` command fails. A launcher that follows this
-page then starts no work, so do not put it in front of real work before
-[activation](#before-activation).
+**Nothing listens on a real machine yet.** No command sets the host agent's guest
+driver, so `zerobill host run` refuses and every `drain` command fails. A launcher
+that follows this page then starts no work, so do not put it in front of real work
+before [activation](#before-activation).
 
 ## Commands
 
@@ -25,9 +26,9 @@ zerobill drain resume studio|casa SOCKET KEY HOLDER
 The first argument names the host, `studio` or `casa`. It has no default and is
 not inferred from the machine or the socket. The command signs it into the
 request, and a supervisor refuses a request signed for another host. `SOCKET` is
-the path of that host's drain socket, and `KEY` the absolute path of the private
-key that matches the launcher public key in its supervisor config. Neither
-command takes or prints a key, and neither runs another program.
+that host's `drain.sock`, and `KEY` the absolute path of the private key that
+matches its `launcher_public_key`. Neither command takes or prints a key, and
+neither runs another program.
 
 Only `resume` gives the host back. An `acquire` that fails, times out or is
 interrupted can leave the drain in place.
@@ -67,7 +68,7 @@ zerobill drain acquire studio "$socket" "$key" "$holder" 2h >&2 || exit
   the process group, as Ctrl-C in a terminal does.
 - **Keep the holder line in your logs.** `SIGKILL` or a crash of the script skips
   `resume`. CI then stays drained until you run `resume` with that holder, or the
-  host reboots. The `Holders` list in the supervisor's ledger file names the
+  host reboots. The `Holders` list in the host agent's `ledger.json` names the
   drains that are left.
 
 The script resumes as soon as `COMMAND` exits, whatever its status. `COMMAND`
@@ -94,12 +95,13 @@ is free:
 
 It does not say how much memory is free. Check that the model fits.
 
-An empty host therefore gives the receipt only after it has sampled again. A host
-may answer a read with a sample it finished before the drain, and after the clock
-is set back that sample can be stamped later than the drain. Timestamps therefore
-cannot order the two, but counting can: the first sample read may have been
-finished before the drain and the second begun before it. This needs a host driver that takes one sample at a
-time and answers with the latest one it finished. The Linux driver still needs a host measurement probe.
+The host agent samples every five seconds, so an empty host gives the receipt
+about 10 to 15 seconds after the drain. It may answer a read with a sample it
+finished before the drain, and after the clock is set back that sample can be
+stamped later than the drain. Timestamps therefore cannot order the two, but
+counting can: the first sample read may have been finished before the drain and
+the second begun before it. This needs a host that takes one sample at a time and
+answers with the latest one it finished, as `internal/hostmeter` does.
 
 Counting shows that a sample is newer than the drain, not how old it is. Ages
 still come from timestamps, so a clock set back between a sample and the
@@ -205,9 +207,9 @@ load a model. Activation needs separate approval and these steps.
 
 Still to do:
 
-- Connect the Linux driver to a host supervisor and serve the
-  drain socket, which needs a reviewed code change.
-- Create the launcher key, and put its public half in that supervisor's config.
+- Set the guest driver in the host agent's command, as
+  [the host agent](host-agent.md#before-activation) describes.
+- Create the launcher key, and name its public half in `launcher_public_key`.
 
 Checks on the real host, each recorded as passed, failed or unrun:
 

@@ -1,0 +1,230 @@
+# Host agent
+
+`zerobill host` is the host's end of the [controller](controller.md). It is
+disabled by default, and **the command starts no guest**: `host run` checks the
+config and then fails, because it sets no guest driver. The driver exists as
+`hostagent.OpenGuests`, and only tests set it. No
+[listener fence](withdrawal.md) ships. Do not install the command as a service
+yet.
+
+## Commands
+
+```sh
+zerobill host init     /etc/zerobill-host/host.yaml
+zerobill host watchdog /etc/zerobill-host/host.yaml
+zerobill host run      /etc/zerobill-host/host.yaml
+```
+
+| Command | Today |
+| --- | --- |
+| `init` | Checks the config and every file it names, then writes an empty `ledger.json`, `slots.json` and `runners.json`. It refuses if any of them exists. |
+| `watchdog` | Writes a heartbeat every five seconds until `SIGINT` or `SIGTERM`. It reads this host's boot identity and no key. It exits on the first failed heartbeat. |
+| `run` | Checks the config and each owner's token file, then exits with status 1. It opens no state, socket or connection and sends nothing to GitHub, so the controller sees the host as not connected. |
+
+Run `watchdog` in a process of its own, as the same user as `run`. Its service
+manager should restart it.
+
+`init` checks nothing on the host beyond the named files. Run it only while no
+slot holds a guest and no controller lease is outstanding. Do not delete a state
+file to get past an error.
+A [held repository stays held](testing.md#a-held-repository-stays-held): no
+command clears the hold or rebuilds a record.
+
+## Config
+
+Every command requires `enabled: true`. Unknown settings are errors, paths are
+absolute and nothing that needs calibration has a default.
+
+```yaml
+enabled: true
+host: casa                     # casa or studio
+controller: 10.0.0.2:7443      # literal private IP, named by its certificate
+controller_certificate: /etc/zerobill-host/controller.crt
+certificate: /etc/zerobill-host/casa.crt
+key: /etc/zerobill-host/casa.key
+state: /var/lib/zerobill-host  # mode 0700
+launcher_public_key: /etc/zerobill-host/launcher.pub   # optional, see below
+label: zerobill-shared         # the controller's shared label
+profile: standard              # the one size its jobs get
+credential_dir: /run/zerobill-host   # unit slots; mode 0700, memory-backed
+owners:                        # one or two
+  - id: 12345                  # numeric GitHub owner ID
+    login: example-org
+    token_file: /etc/zerobill-host/example-org.token
+    signing_public_key: /etc/zerobill-host/owner.pub
+    infrastructure_label: example-infra   # optional, must differ from label
+    repositories:
+      - id: 67890              # numeric repository ID
+        name: example-org/example-app
+        workflows:             # reviewed blob SHAs
+          .github/workflows/ci.yml:
+            - 0123456789abcdef0123456789abcdef01234567
+profiles:
+  standard:
+    memory_mib: 2304
+    cpus: 1
+    overhead_mib: 256          # measured cost on top of the guest
+    overhead_cpus: 0
+slots:                         # one on casa; one to three on studio
+  - {unit: zerobill-slot1.service, profile: standard}
+systemctl: /usr/bin/systemctl  # unit slots; add user_units: true for user units
+# limactl: /opt/homebrew/bin/limactl   # instance slots
+# lima_base: zerobill-base
+shared_mib: 2560               # ceiling over all managed guests, required on casa
+# conservative_accounting: true  # studio only, off by default
+calibration:                   # measure these; the values here are examples
+  os_margin_mib: 2048
+  service_url: http://127.0.0.1:8080/healthz   # the protected service
+  service_limit: 500ms
+  service_recover: 250ms
+  horizon: 2m                  # one guest's boot plus drain time
+  declared_growth_mib: 0
+  memory_stall: {elevated: 5, severe: 20}      # Linux
+  io_stall: {elevated: 10, severe: 40}         # Linux
+  # disk_mbps: {elevated: 200, severe: 600}    # macOS
+```
+
+- The number of slots is the guest cap. A slot takes its memory and CPUs from
+  its profile, which must be `profile`. No runner is registered for another size.
+  A unit slot names a `.service` unit.
+- With `shared_mib`, every profile's `memory_mib` plus `overhead_mib` must fit
+  it once for each slot.
+- `label`, `profile` and every owner field except `signing_public_key` are
+  spelled and checked as in the
+  [controller's config](controller.md). Give both the same values, apart from
+  `token_file`. No two owners may share a login, ID, token, signing key or
+  repository.
+- `token_file` holds that owner's token. The driver registers and removes runners
+  with it, so it needs Metadata, Actions and Contents read and Administration
+  write on the enrolled repositories. Give the host its own token, not the
+  controller's.
+- The driver hands each unit its registration as `<credential_dir>/<unit>.jit`,
+  so the installed unit must read it from there. The directory must exist
+  before `init` and `run`, also after a reboot empties `/run`.
+- For instance slots the driver looks for Lima autostart entries in
+  `~/Library/LaunchAgents` and `/Library/LaunchDaemons`. Run the agent as the
+  user that owns the instances.
+- [`conservative_accounting`](studio-attribution.md#what-the-option-does) needs
+  `host: studio`, no `shared_mib` and macOS. It makes the meter run `lsof` to
+  [identify running VZ guests](studio-vm-identity.md#how-the-meter-uses-it). It
+  holds starts with the reason `unaccounted` while the meter cannot tie every VM
+  to a slot, such as while a guest boots or an unrelated VM runs. A guest on its
+  way out holds them too, as `attribution` or `releasing`, until no VM runs. To
+  roll back, remove the setting and restart `run`. Accepted jobs keep running and
+  their charges stay. Idle listeners are withdrawn, as after any restart.
+- [Casa has stricter limits](#casa-shares-its-ceiling), which every command but
+  `watchdog` enforces.
+- `service_url` must use a literal loopback or private IP and a port.
+- `key` and each `token_file` must be mode `0600` or stricter. The config,
+  certificates and public keys must not be writable by others. All belong to this
+  user or root.
+- Public keys are PEM `PUBLIC KEY` blocks with an Ed25519 key, one for each owner
+  and one for the launcher:
+
+  ```sh
+  openssl pkey -in signing.key -pubout -out owner.pub
+  ```
+
+- `state` and `credential_dir` must each be a directory only this user can
+  enter, reached through no symlink. A state or credential file that is a
+  symlink, has a second name or is writable by others is an error.
+
+The state directory holds `ledger.json`, `slots.json`, `runners.json`,
+`heartbeat`, `drain.sock` and their lock files. The locks allow one `run` and
+one `watchdog` for each directory. Point every host process at the same
+directory: two directories give two writers that do not see each other.
+
+## Casa shares its ceiling
+
+Casa has two slots under one 5120 MiB ceiling. In the pilot, `zerobill` manages
+one of them. The other runs infrastructure that no supervisor charges or sees,
+so the config is rejected unless:
+
+- `slots` lists exactly one slot,
+- `shared_mib` is between 1 and 2560, half the ceiling, and
+- every profile's `memory_mib` plus `overhead_mib` fits within `shared_mib`,
+  including a profile no slot uses.
+
+This is conservative on purpose: the managed slot never borrows memory the other
+slot leaves idle. These checks limit only what `zerobill` commits. They do not
+cap the other slot, so the operator has to hold it to the remaining memory.
+`studio` has none of these three limits.
+
+The controller also counts queued and running infrastructure jobs. With exactly
+one configured and open slot and a `shared_mib` between 1 and 2560, it
+[takes the first one to be on the outside runner](controller.md#one-managed-casa-slot),
+so the managed slot stays open. From the second, the managed slot gets nothing
+new and its unused listener is left out of the next lease. While the count is
+unknown, Casa gets nothing new.
+[`TestTheFirstInfrastructureJobLeavesTheOnlyManagedCasaSlot`](../internal/dispatch/dispatch_test.go)
+covers the first and second job. In the pilot, at most four shared jobs can
+therefore overlap, three on Studio and one on Casa, plus one infrastructure job
+outside the supervisor. It cannot run five shared jobs. A job on Casa needs a
+`job_memory_mib` no higher than the profile's `memory_mib`.
+
+## What `run` does with a guest driver
+
+The tests in [`internal/hostagent`](../internal/hostagent) run this path with the
+real supervisor, Linux adapter, meter, watchdog process, controller link and
+drain socket over a fake machine. The `OpenGuests` tests add the real registrar
+and the pinned SDK against a fake GitHub. No command takes this path.
+
+`OpenGuests` connects the config to the
+[registrar](testing.md#registrar-limits) and the Linux adapter:
+
+- One owner entry gives the supervisor, the adapter and the registrar the same
+  repositories.
+- It turns on [SDK withdrawal](sdk-withdrawal.md) for every owner, since no fence
+  ships. No config turns it off, so nothing sends the REST `DELETE` that forces a
+  removal.
+- The registrar
+  [checks the job GitHub assigned](testing.md#check-after-assignment) and holds
+  a repository whose work it cannot verify. It cannot stop that job.
+- Opening it contacts nothing. On exit the adapter ends its background launches
+  before the registrar closes.
+- A registration in flight holds its owner's turn, so a tick, and with it
+  `SIGTERM`, can wait up to 10 seconds.
+- A lost answer to a registration, from a shutdown or the network, can leave a
+  runner that GitHub made and ZeroBill never identified. Its slot stays charged
+  until the operator removes that runner in GitHub.
+
+`run` itself behaves as follows:
+
+- It takes the registrar record, slot record, ledger and socket locks before it
+  reaches anything else.
+- It measures and ticks every five seconds, whether or not the controller
+  answers. It takes no lease and gives no drain receipt before 30 seconds of
+  history.
+- With `launcher_public_key`, it serves `drain.sock` for the
+  [local drain](local-drain.md). Without it, no socket exists. macOS limits the
+  socket path to about 100 bytes.
+- It writes one JSON line when what it reports changes: `running`, `tick`,
+  `controller_lost` and `stopped`, each with `held`, the guests still charged.
+- On `SIGINT` or `SIGTERM` it finishes the tick in progress, closes the socket
+  and exits. **It leaves every guest as it is**, so an idle listener stays
+  registered with nothing watching the host and can still take a job. Drain and
+  check for `held: 0` before you stop it. A second signal ends the process at
+  once.
+
+## Not wired yet
+
+| Missing | What it has to supply |
+| --- | --- |
+| Driver in the command | `cmd/zerobill` sets no `hostagent.Platform.Guests`. Setting it to `hostagent.OpenGuests` is the activation change and needs operator approval. |
+| Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. `OpenGuests` uses [SDK withdrawal](sdk-withdrawal.md) instead, whose live checks are open. |
+| Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
+| Apple guests | No driver exists, so the macOS cap is zero. |
+
+## Before activation
+
+Operator approval is required, and none of these has a recorded result:
+
+- the [SDK withdrawal checks](sdk-withdrawal.md#before-activation),
+- the change that sets the driver in `cmd/zerobill`,
+- the [guest gates](testing.md#linux-guest-gates),
+- the [measurement checks](hostmeter.md#before-activation) and calibration on
+  each host,
+- the [drain checks](local-drain.md#before-activation),
+- service definitions that restart the watchdog and keep guests from starting on
+  their own, and
+- the [controller canary](controller.md#before-a-live-canary).
