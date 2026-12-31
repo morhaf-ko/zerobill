@@ -27,7 +27,7 @@ type systemd struct {
 }
 
 const unitProperties = "Id,LoadState,ActiveState,UnitFileState,Restart,WantedBy,RequiredBy,UpheldBy,TriggeredBy," +
-	"ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
+	"BindsTo,StopWhenUnneeded,ControlGroup,Job,NeedDaemonReload,SendSIGKILL,CPUQuotaPerSecUSec," +
 	"Slice,MemoryMax,MemoryHigh,StartupMemoryMax,StartupMemoryHigh"
 
 func (s *systemd) systemctl(ctx context.Context, args ...string) ([]byte, error) {
@@ -68,6 +68,34 @@ func unitNative(p map[string]string) native {
 	return native{present: running, running: running,
 		autostart: p["Restart"] != "" && p["Restart"] != "no" || strings.HasPrefix(p["UnitFileState"], "enabled") ||
 			p["WantedBy"]+p["RequiredBy"]+p["UpheldBy"]+p["TriggeredBy"] != ""}
+}
+
+// helpersRun reports whether a helper of unit still runs: a StopWhenUnneeded=
+// unit that it binds to, at any depth. systemd stops those only after the unit
+// has gone, and refuses a --job-mode=fail start until their stop is done.
+func (s *systemd) helpersRun(ctx context.Context, unit map[string]string) (bool, error) {
+	seen := map[string]bool{}
+	for next := strings.Fields(unit["BindsTo"]); len(next) > 0; {
+		name := next[0]
+		next = next[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		all, err := s.show(ctx, name)
+		if err != nil {
+			return false, err
+		}
+		p := all[name]
+		if p["StopWhenUnneeded"] != "yes" {
+			continue
+		}
+		if unitNative(p).running {
+			return true, nil
+		}
+		next = append(next, strings.Fields(p["BindsTo"])...)
+	}
+	return false, nil
 }
 
 func (s *systemd) inspect(ctx context.Context) (map[string]native, error) {

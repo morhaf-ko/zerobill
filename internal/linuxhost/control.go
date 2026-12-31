@@ -152,8 +152,12 @@ func (c *control) handle(ctx context.Context, verb string, generation uint64) (s
 	}
 	p := units[c.unit]
 	n := unitNative(p)
+	helpers, err := c.systemd.helpersRun(ctx, p)
+	if err != nil {
+		return replyRefused, err
+	}
 	// A unit systemd does not know as loaded proves nothing.
-	idle := p["LoadState"] == "loaded" && !n.running
+	idle := p["LoadState"] == "loaded" && !n.running && !helpers
 	// Jobs do not survive a reboot, so only one settles an unanswered command.
 	if idle && (st.Run.Unanswered == "" || st.Run.Boot != boot) {
 		st.Run = controlRun{}
@@ -170,7 +174,7 @@ func (c *control) handle(ctx context.Context, verb string, generation uint64) (s
 		case generation <= st.Floor:
 			return replyRefused, fmt.Errorf("linuxhost: zb-%d is not newer than zb-%d", generation, st.Floor)
 		case !idle:
-			return replyRefused, fmt.Errorf("linuxhost: %s is not loaded and idle", c.unit)
+			return replyRefused, fmt.Errorf("linuxhost: %s and its helpers are not loaded and idle", c.unit)
 		case n.autostart || p["NeedDaemonReload"] != "no" || p["SendSIGKILL"] != "no":
 			return replyRefused, fmt.Errorf("linuxhost: %s can start on its own, needs a daemon reload or lacks SendSIGKILL=no", c.unit)
 		}

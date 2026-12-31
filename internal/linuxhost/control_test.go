@@ -234,6 +234,44 @@ func TestControlFailedUnit(t *testing.T) {
 	r.expect("start 2", "started")
 }
 
+// systemd stops the unit's StopWhenUnneeded= helpers only after the unit has gone.
+// A start sent before that conflicts with their stop, and its refusal would hold
+// the slot until a reboot.
+func TestControlWaitsForHelpers(t *testing.T) {
+	const net, netns = "zerobill-net.service", "zerobill-netns.service"
+	r := newControlRig(t)
+	r.set("BindsTo=" + net)
+	helper := func(name, state, group, bindsTo string) {
+		r.native.set(func(f *fakeNative) {
+			f.units[name] = map[string]string{"LoadState": "loaded", "ActiveState": state, "ControlGroup": group,
+				"StopWhenUnneeded": "yes", "BindsTo": bindsTo}
+		})
+	}
+	helper(net, "inactive", "", netns)
+	helper(netns, "inactive", "", "")
+	r.expect("start 1", "started")
+	r.exit()
+	waits := func() {
+		t.Helper()
+		r.expect("release 1", "stopping")
+		r.expect("start 2", "refused")
+		r.commands(1, 0)
+	}
+	helper(net, "deactivating", "/ci.slice/"+net, netns)
+	helper(netns, "active", "", "")
+	waits()
+	// The helper exited and its own dependency is still there.
+	helper(net, "inactive", "", netns)
+	waits()
+	// SendSIGKILL=no can leave a process behind a failed helper.
+	helper(net, "failed", "/ci.slice/"+net, netns)
+	helper(netns, "inactive", "", "")
+	waits()
+	helper(net, "failed", "", netns)
+	r.expect("release 1", "closed")
+	r.expect("start 2", "started")
+}
+
 func TestControlQueuedJob(t *testing.T) {
 	r := newControlRig(t)
 	r.expect("start 1", "started")

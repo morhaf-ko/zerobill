@@ -228,6 +228,9 @@ Limits:
   `/proc/sys/kernel/random/boot_id`.
 - A `start` or `stop` that `systemctl` never confirmed refuses new starts until
   the host reboots and the unit is idle.
+- A unit counts as idle only once every `StopWhenUnneeded=yes` unit it
+  `BindsTo=`, at any depth, has stopped too. A helper that does not stop keeps
+  the slot held.
 - Nothing checks that a slot's `control` is the socket of its own unit. Give
   each slot its own socket, service and state file.
 - No command sets the guest driver, so nothing in ZeroBill connects to the
