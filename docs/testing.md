@@ -499,7 +499,12 @@ stayed inactive and the host account received `closed` for `release zb-1`.
   gateway, and Softnet sends other DNS queries to the host resolver. The
   guest resolver must be `1.1.1.1` and `9.9.9.9`. Host control uses the
   Tart guest agent and `tart exec`. One-job registration uses GitHub's
-  just-in-time configuration.
+  just-in-time configuration. The verified Tart lists are:
+
+  ```
+  --net-softnet-block='@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0'
+  --net-softnet-allow='out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53'
+  ```
 
 ## Apple guest gates
 
