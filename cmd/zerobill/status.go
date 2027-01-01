@@ -168,7 +168,11 @@ func localStatus(w io.Writer, a *app, now time.Time) error {
 		if err := renderCapacity(w, a.providers, nil, false, time.Time{}); err != nil {
 			return err
 		}
-		fmt.Fprintln(w, "\nNo saved check for this owner. Run zerobill status --refresh.")
+		next := "Run zerobill status --refresh."
+		if a.hostedFirst() {
+			next = "With hosted-first only run --apply saves one; zerobill status --refresh prints a live check."
+		}
+		fmt.Fprintln(w, "\nNo saved check for this owner. "+next)
 		return nil
 	}
 	providers, routes := build(a.cfg, s.GitHubMinutes)
@@ -258,6 +262,10 @@ func reportStatus(w io.Writer, a *app) error {
 	if err := render(w, now, a, st.Routes, states, found, r); err != nil {
 		return err
 	}
+	// The saved snapshot would hold claims, and a shadow writes nothing.
+	if a.hostedFirst() {
+		return nil
+	}
 	if err := saveStatus(a.refreshPath(), a.snapshot(now, found.Repos, states)); err != nil {
 		return fmt.Errorf("save status: %w", err)
 	}
@@ -279,6 +287,11 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 
 	if err := renderCapacity(w, a.providers, states, true, now); err != nil {
 		return err
+	}
+	for _, p := range a.providers {
+		if claims := states[p.Name].Claims; claims != nil {
+			fmt.Fprintf(w, "%s: %.0f claimed minutes not in USED; hosted-first routes deduct them.\n", p.Name, claims.Minutes)
+		}
 	}
 	fmt.Fprintln(w, "\nRouting")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -360,7 +373,7 @@ func renderCapacity(w io.Writer, providers []policy.Provider, states map[string]
 		columns += "\tMONTH END AT THIS PACE"
 	}
 	fmt.Fprintln(tw, columns)
-	names := map[string]string{"runner": "Self-hosted", "fallback": "Fallback", "blacksmith": "Blacksmith", "github": "GitHub Actions"}
+	names := map[string]string{"runner": "Self-hosted", "shared": "Dynamic pool", "fallback": "Fallback", "blacksmith": "Blacksmith", "github": "GitHub Actions"}
 	for _, p := range providers {
 		s, ok := states[p.Name]
 		state, used, reserve, free, pace := "Unavailable", "-", "-", "-", "-"
@@ -494,7 +507,7 @@ func workflowSteps(w io.Writer, found discover.Result, source string) {
 // Check inexpensive reads before starting the cold monthly job scan.
 func statusObservations(a *app, progress io.Writer) collect.Result {
 	r := collect.Result{States: map[string]policy.State{}, Errors: map[string]string{}}
-	for _, name := range []string{"github", "runner", "fallback", "blacksmith"} {
+	for _, name := range []string{"github", "runner", "shared", "fallback", "blacksmith"} {
 		for _, p := range a.providers {
 			if p.Name != name {
 				continue

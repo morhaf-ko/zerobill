@@ -2,7 +2,10 @@
 
 `zerobill controller` offers verified queued jobs to your own Studio and Casa
 hosts. It is disabled by default and separate from `zerobill run`: it reads its
-own config, writes no GitHub variable and does not change periodic routing.
+own config and writes no GitHub variable. It changes periodic routing only when
+you also set up
+[hosted-first repositories](reference.md#hosted-first-repositories), which makes
+`run` read this config's enrollment.
 
 [`zerobill host`](host-agent.md) is the host's end. It starts no guest unless its
 config sets `start_guests`. Studio also requires isolated Tart guests. The controller offers
@@ -42,11 +45,14 @@ key: /etc/zerobill-controller/controller.key
 hosts:                       # one certificate per configured host
   studio: /etc/zerobill-controller/studio.crt
   casa: /etc/zerobill-controller/casa.crt
-label: zerobill-shared       # a new label for this pool
+label: zerobill-shared       # a new label for this pool; hosted_first_label
 profile: standard            # must exist in each host's supervisor config
 job_memory_mib: 2048         # memory every job on the label needs
 # poll_interval: 10s         # 5s to 30s
 # freeze: true               # drain for rollback, see below
+# billing_accounts:          # hosted-first only: the one owner that may spend
+#   github:                  # each billing account you confirmed
+#     org-billing: example-org
 owners:                      # one or two
   - login: example-org
     id: 1                    # numeric account ID
@@ -80,7 +86,11 @@ The controller rejects overlapping owners: a repeated account ID, login,
 repository, token or signing key.
 
 `label` must not be a hosted, default or waiting label. Use one that no existing
-runner or route uses.
+runner or route uses. Hosted-first routing sends enrolled repositories here with
+the same value in `hosted_first_label`, and refuses a repository this config
+would not verify. `run` reads the file only; give its user read access to it and
+none to the keys or tokens. The controller ignores `billing_accounts`, which only
+`run` uses; see [billing accounts](reference.md#billing-accounts).
 
 ### Job memory
 
@@ -379,7 +389,10 @@ last:
 
 ## Rollback
 
-1. Wait until queued jobs on the shared label have cleared.
+1. Stop routing jobs to the pool: with hosted-first, run `zerobill pause shared`
+   or [return the repositories to their usual route](reference.md#rolling-back)
+   while this controller keeps running. Then wait until queued jobs on the label
+   have cleared. Nothing cancels them for you.
 2. Stop the controller, set `freeze: true` and start it again. It makes no new
    offers and hosts withdraw unused listeners. Running jobs finish.
 3. Wait for a line with `"held":0` and `"unreadable_hosts":0`. A guest outside a

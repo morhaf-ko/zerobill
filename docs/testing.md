@@ -43,7 +43,8 @@ go run ./cmd/zerobill run
 Press Ctrl+C to stop preview. A configured webhook receives routing changes
 marked `[log only]`. With Blacksmith enabled, both commands can update the
 usage cache in the isolated state directory. A successful `status --refresh`
-also saves a local snapshot. See [preview behavior](reference.md#preview-without-applying-changes).
+also saves a local snapshot. With `hosted_first_repositories` set, neither
+command writes a file or sends a message. See [preview behavior](reference.md#preview-without-applying-changes).
 
 For a local installed command, run `go install ./cmd/zerobill`. This installs the
 checkout, bypassing cached `@main` lookups. Only one applied controller may manage

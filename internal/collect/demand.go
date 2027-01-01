@@ -27,11 +27,11 @@ func (c *Collector) PendingJobs(label string) ([]PendingJob, error) {
 			if !github.InOwnerScope(c.Owner, repo) {
 				return nil, errors.New("repository outside queue scope")
 			}
-			runs, err := c.queueRuns(repo, status)
+			list, err := c.queueRuns(repo, status)
 			if err != nil {
 				return nil, err
 			}
-			for _, r := range runs {
+			for _, r := range list.runs {
 				if r.ID <= 0 || r.RunAttempt <= 0 || (r.Status != "queued" && r.Status != "in_progress") {
 					continue
 				}

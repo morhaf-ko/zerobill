@@ -53,6 +53,8 @@ const (
 	studioSlots = 3
 	casaSlots   = 2
 	casaMiB     = 5120
+	// MaxSharedMiB is the most a job on the shared label may require.
+	MaxSharedMiB = casaMiB / casaSlots
 
 	// patience is how long a host may hold an attempt without a listener for it
 	// before another host gets a turn.
@@ -211,8 +213,8 @@ func (cfg Config) Validate() error {
 		if need <= 0 {
 			return fmt.Errorf("dispatch: profile %s cannot share the label: requires positive job memory", profile)
 		}
-		if !cfg.StudioOnly && need > casaMiB/casaSlots {
-			return fmt.Errorf("dispatch: profile %s cannot share the label: Casa guarantees at most %d MiB with both slots full", profile, casaMiB/casaSlots)
+		if !cfg.StudioOnly && need > MaxSharedMiB {
+			return fmt.Errorf("dispatch: profile %s cannot share the label: Casa guarantees at most %d MiB with both slots full", profile, MaxSharedMiB)
 		}
 	}
 	keys, repos, infrastructure := map[string]bool{}, map[int64]bool{}, false

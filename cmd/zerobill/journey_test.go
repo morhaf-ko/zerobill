@@ -146,7 +146,14 @@ func TestSetupToRoutingJourney(t *testing.T) {
 		return c
 	}
 	c := start(false)
+	// Without hosted-first, preview still saves the usage cache.
+	if err := os.Remove(a.col.StatePath); err != nil {
+		t.Fatal(err)
+	}
 	step(t, c, 0, a.col.Observe(a.providers))
+	if _, err := os.Stat(a.col.StatePath); err != nil {
+		t.Fatalf("legacy preview cache: %v", err)
+	}
 	if _, err := os.Stat(a.statusPath()); !os.IsNotExist(err) {
 		t.Fatalf("preview wrote a controller snapshot: %v", err)
 	}

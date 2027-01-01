@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,85 @@ func TestJobsWaitOnTheFallbackUnlessItIsPaused(t *testing.T) {
 		if d := Decide(rt, map[string]State{"runner": {}, "fallback": state}); d.Label != want {
 			t.Fatalf("%+v: %+v", state, d)
 		}
+	}
+}
+
+// enrolled mirrors the route build gives a hosted-first repository.
+func enrolled(blocked ...string) Route {
+	rt := Route{Variable: "CI_RUNNER", Repository: "acme/app", Fallback: Provider{Name: "waiting", Label: "zerobill-wait"}}
+	for _, p := range []Provider{blacksmith, github, runner} {
+		p.Enrolled, p.SpendingBlocked = true, slices.Contains(blocked, p.Name)
+		rt.Providers = append(rt.Providers, p)
+	}
+	return rt
+}
+
+func accounted(used, claimed float64) State {
+	return State{UsedMinutes: used, Claims: &Claims{Minutes: claimed}}
+}
+
+func TestEnrolledRouteSpendsOnlyProvenFreeMinutes(t *testing.T) {
+	zero := enrolled("blacksmith", "github")
+	zero.Providers[0].ReservePercent, zero.Providers[1].ReservePercent = 0, 0
+	for _, tt := range []struct {
+		name   string
+		rt     Route
+		states map[string]State
+		want   string
+		reason string
+	}{
+		{"hosted before the local pool", enrolled("blacksmith", "github"), map[string]State{"runner": {Online: true}, "blacksmith": accounted(900, 0), "github": accounted(700, 0)}, "blacksmith", "blacksmith 33%, github 39%"},
+		{"claims change the least used tier", enrolled("blacksmith", "github"), map[string]State{"blacksmith": accounted(900, 600), "github": accounted(700, 0), "runner": {}}, "github", "blacksmith 56%, github 39%"},
+		{"no spending block", enrolled("github"), map[string]State{"blacksmith": accounted(0, 0), "github": accounted(700, 0), "runner": {}}, "github", "spending block not confirmed"},
+		{"no accounting", enrolled("github"), map[string]State{"github": {}, "runner": {}}, "runner", "unfinished jobs are not accounted"},
+		{"unverified usage", enrolled("github"), map[string]State{"github": {Claims: &Claims{Unverified: "plan unknown"}}, "runner": {}}, "runner", "plan unknown"},
+		{"failed read", enrolled("blacksmith", "github"), map[string]State{"runner": {}}, "runner", "github: not observed"},
+		{"last minute under a zero reserve", zero, map[string]State{"blacksmith": accounted(3000, 0), "github": accounted(1989, 10), "runner": {}}, "github", "1 free minutes left"},
+		{"claims take the last minute", zero, map[string]State{"blacksmith": accounted(3000, 0), "github": accounted(1990, 10), "runner": {}}, "runner", "no free minutes left"},
+		{"no listener registered", enrolled(), map[string]State{"runner": {}}, "runner", "wait on the shared pool"},
+		{"sleeping and stalled listeners", enrolled(), map[string]State{"runner": {Registered: true, Stalled: true, OldestQueued: time.Hour}}, "runner", "wait on the shared pool"},
+		{"prohibited local pool", enrolled(), map[string]State{"runner": {Online: true, Paused: "paused"}}, "waiting", "zerobill-wait"},
+		{"paused hosted tier", enrolled("github"), map[string]State{"github": {Paused: "paused", Claims: &Claims{}}, "runner": {}}, "runner", "github: paused"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Decide(tt.rt, tt.states)
+			if got.Provider != tt.want || !strings.Contains(got.Reason, tt.reason) {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+// Claims are an enrolled route's deduction; the existing routes keep their numbers.
+func TestClaimsLeaveLegacyRoutesAlone(t *testing.T) {
+	states := map[string]State{"runner": {Registered: true}, "blacksmith": {UsedMinutes: 900, Claims: &Claims{Minutes: 3000}}, "github": {UsedMinutes: 700, Claims: &Claims{Unverified: "plan unknown"}}}
+	if d := Decide(ci, states); d.Provider != "blacksmith" || !strings.Contains(d.Reason, "blacksmith 33%, github 39%") {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestEnrolledRouteHold(t *testing.T) {
+	now := time.Date(2026, 11, 30, 23, 55, 0, 0, time.UTC)
+	rt := enrolled("blacksmith", "github")
+	applied := Applied{Provider: "github", Label: github.Label, Since: now.Add(-5 * time.Minute)}
+	states := map[string]State{"runner": {}, "blacksmith": accounted(0, 0), "github": accounted(1000, 0)}
+	if d, held := Hold(Decide(rt, states), applied, rt, states, now); !held || d.Provider != "github" {
+		t.Fatalf("hosted churn: %+v held %v", d, held)
+	}
+	for name, s := range map[string]State{
+		"claims exhaust it": accounted(1000, 800),
+		"usage unverified":  {Claims: &Claims{Unverified: "stale"}},
+		"not observed":      {},
+	} {
+		states["github"] = s
+		if d, held := Hold(Decide(rt, states), applied, rt, states, now); held || d.Provider != "blacksmith" {
+			t.Fatalf("%s: %+v held %v", name, d, held)
+		}
+	}
+	// The local pool is never held once a hosted tier is free again.
+	states = map[string]State{"runner": {}, "blacksmith": accounted(0, 0), "github": accounted(0, 0)}
+	onLocal := Applied{Provider: "runner", Label: runner.Label, Since: now}
+	if d, held := Hold(Decide(rt, states), onLocal, rt, states, now); held || d.Provider != "blacksmith" {
+		t.Fatalf("local held: %+v held %v", d, held)
 	}
 }

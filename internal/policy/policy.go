@@ -44,6 +44,13 @@ type Provider struct {
 	// LastResort marks a self-hosted pool tried only after every other provider.
 	// A long queue on it beats the waiting label, so only an outage rules it out.
 	LastResort bool
+	// Enrolled marks a hosted-first route's own copy of a provider. A metered one
+	// needs SpendingBlocked and accounted claims. A self-hosted one is the shared
+	// pool, where jobs wait even when no listener is registered.
+	Enrolled bool
+	// SpendingBlocked records the operator's confirmation that the provider
+	// rejects paid usage.
+	SpendingBlocked bool
 }
 
 // Limit is the metered minutes usable before the reserve.
@@ -63,6 +70,25 @@ type State struct {
 	Stalled bool
 	// Paused holds why the user took the provider out of rotation.
 	Paused string
+	// Claims is what enrolled routes deduct on top of UsedMinutes. Nil means
+	// nothing was accounted.
+	Claims *Claims `json:",omitempty"`
+}
+
+// Claims covers minutes a metered provider has not billed yet.
+type Claims struct {
+	// Minutes is what unfinished jobs and unreported completed jobs will bill.
+	Minutes float64
+	// Unverified says why the total cannot support a hosted decision.
+	Unverified string
+}
+
+// used is the metered minutes a route counts against p.
+func used(p Provider, s State) float64 {
+	if p.Enrolled && s.Claims != nil {
+		return s.UsedMinutes + s.Claims.Minutes
+	}
+	return s.UsedMinutes
 }
 
 // Decision is the label to write and why.
@@ -81,8 +107,19 @@ func Usable(p Provider, s State) (bool, string) {
 	switch {
 	case s.Paused != "":
 		return false, s.Paused
+	case p.Enrolled && p.Kind == SelfHosted:
+		if s.Online {
+			return true, "online"
+		}
+		return true, "jobs wait on the shared pool for a listener"
+	case p.Enrolled && !p.SpendingBlocked:
+		return false, "spending block not confirmed"
+	case p.Enrolled && s.Claims == nil:
+		return false, "unfinished jobs are not accounted"
+	case p.Enrolled && s.Claims.Unverified != "":
+		return false, s.Claims.Unverified
 	case p.Kind == Metered:
-		left := p.Limit() - s.UsedMinutes
+		left := p.Limit() - used(p, s)
 		if left <= 0 {
 			if p.ReservePercent == 0 {
 				return false, "no free minutes left"
@@ -164,14 +201,14 @@ func paced(providers []Provider, states map[string]State) (Provider, string) {
 		if usable, _ := Usable(p, s); !usable {
 			continue
 		}
-		share := s.UsedMinutes / p.Limit()
+		share := used(p, s) / p.Limit()
 		shares = append(shares, fmt.Sprintf("%s %.0f%%", p.Name, share*100))
 		if bestShare < 0 || share < bestShare {
 			best, bestShare = p, share
 		}
 	}
 	if len(shares) == 1 {
-		return best, fmt.Sprintf("%.0f free minutes left", best.Limit()-states[best.Name].UsedMinutes)
+		return best, fmt.Sprintf("%.0f free minutes left", best.Limit()-used(best, states[best.Name]))
 	}
 	return best, "least used free tier: " + strings.Join(shares, ", ")
 }

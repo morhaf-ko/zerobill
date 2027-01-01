@@ -185,6 +185,11 @@ ZeroBill uses this order for the shared `CI_RUNNER` route.
    [self-hosted fallback](docs/homelab.md#a-second-machine-as-the-last-resort).
    When no eligible capacity remains, jobs queue on reserved label `zerobill-wait`.
 
+[Hosted-first routing](docs/reference.md#hosted-first-repositories) spends
+confirmed free hosted minutes before the dynamic-capacity controller's pool, for
+one [designated owner per billing account](docs/reference.md#billing-accounts).
+It is off by default and not yet usable on real machines.
+
 Use `fallback_only_repositories` to route selected repositories’ `CI_RUNNER`
 directly to the fallback pool. The [routing reference](docs/reference.md#routing)
 describes the repository overrides.

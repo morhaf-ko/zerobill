@@ -37,10 +37,7 @@ type Enrollments struct {
 
 // CheckLabel rejects a shared label that would reach other runners.
 func CheckLabel(label string) error {
-	l := strings.ToLower(label)
-	if !labelName.MatchString(label) || l == config.WaitingLabel ||
-		slices.Contains([]string{"self-hosted", "linux", "x64", "arm64"}, l) ||
-		slices.ContainsFunc([]string{"ubuntu-", "windows-", "macos-", "blacksmith-"}, func(p string) bool { return strings.HasPrefix(l, p) }) {
+	if !config.SharedLabel(label) {
 		return errors.New("label must be a new self-hosted label, not a hosted, default or waiting label")
 	}
 	return nil
@@ -50,11 +47,23 @@ func CheckLabel(label string) error {
 // credential or repository, so whoever holds the token and the scope it returns
 // acts for this owner alone.
 func (e *Enrollments) Add(label string, o Enrollment) (token string, scope collect.QueueScope, err error) {
-	if e.logins == nil {
-		e.logins, e.tokens, e.owners, e.repos = map[string]bool{}, map[string]bool{}, map[int64]bool{}, map[int64]bool{}
+	if scope, err = e.Scope(label, o); err != nil {
+		return "", collect.QueueScope{}, err
 	}
-	fail := func(format string, args ...any) (string, collect.QueueScope, error) {
-		return "", collect.QueueScope{}, fmt.Errorf(format, args...)
+	if token, err = e.Token(o); err != nil {
+		return "", collect.QueueScope{}, err
+	}
+	return token, scope, nil
+}
+
+// Scope is Add without the token. It opens no file, so reading what a config
+// enrolls needs no credential.
+func (e *Enrollments) Scope(label string, o Enrollment) (collect.QueueScope, error) {
+	if e.logins == nil {
+		e.logins, e.owners, e.repos = map[string]bool{}, map[int64]bool{}, map[int64]bool{}
+	}
+	fail := func(format string, args ...any) (collect.QueueScope, error) {
+		return collect.QueueScope{}, fmt.Errorf(format, args...)
 	}
 	login := strings.ToLower(o.Login)
 	switch {
@@ -68,14 +77,7 @@ func (e *Enrollments) Add(label string, o Enrollment) (token string, scope colle
 		return fail("owner %s enrolls no repository", o.Login)
 	}
 	e.owners[o.ID], e.logins[login] = true, true
-	if token, err = readToken(o.TokenFile); err != nil {
-		return fail("owner %s: token_file: %w", o.Login, err)
-	}
-	if e.tokens[token] {
-		return fail("owner %s: every owner needs its own GitHub credential", o.Login)
-	}
-	e.tokens[token] = true
-	scope = collect.QueueScope{OwnerID: o.ID, Label: label, InfraLabel: o.InfrastructureLabel}
+	scope := collect.QueueScope{OwnerID: o.ID, Label: label, InfraLabel: o.InfrastructureLabel}
 	for _, r := range o.Repositories {
 		_, name, _ := strings.Cut(r.Name, "/")
 		switch {
@@ -97,5 +99,21 @@ func (e *Enrollments) Add(label string, o Enrollment) (token string, scope colle
 		e.repos[r.ID] = true
 		scope.Repos = append(scope.Repos, collect.TrustedRepo{ID: r.ID, Name: r.Name, Workflows: r.Workflows})
 	}
-	return token, scope, nil
+	return scope, nil
+}
+
+// Token reads one owner's credential, which no other owner may share.
+func (e *Enrollments) Token(o Enrollment) (string, error) {
+	token, err := readToken(o.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("owner %s: token_file: %w", o.Login, err)
+	}
+	if e.tokens[token] {
+		return "", fmt.Errorf("owner %s: every owner needs its own GitHub credential", o.Login)
+	}
+	if e.tokens == nil {
+		e.tokens = map[string]bool{}
+	}
+	e.tokens[token] = true
+	return token, nil
 }

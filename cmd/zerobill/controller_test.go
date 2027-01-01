@@ -116,19 +116,26 @@ func (q *queueAPI) serve(t *testing.T) string {
 // guestHost keeps synthetic guests in memory under a real supervisor. Only the
 // test goroutine ticks it.
 type guestHost struct {
-	boot   string
-	guests []supervisor.Guest
-	job    *supervisor.Job // what GitHub gave the guest
-	done   bool
+	boot     string
+	guests   []supervisor.Guest
+	pressure int
+	accepted map[string]supervisor.Job // by guest name, as GitHub assigned it
+	stopped  []string                  // guests asked to withdraw or destroyed
+	job      *supervisor.Job           // what GitHub gave the guest
+	done     bool
 }
 
 func (h *guestHost) Observe(context.Context) (supervisor.Observation, error) {
 	// A sample dated after the tick that reads it is rejected as stale.
 	now := time.Now().Add(-time.Second)
 	o := supervisor.Observation{At: now, Watchdog: now, Boot: h.boot, AvailableMiB: 1 << 16, CPUs: 16,
-		ServiceLatency: time.Millisecond, Complete: true}
+		ServiceLatency: time.Millisecond, Complete: true, Pressure: h.pressure}
 	for _, g := range h.guests {
-		o.Guests = append(o.Guests, supervisor.GuestState{Name: g.Name, Ready: true, Job: h.job, Done: h.done})
+		state := supervisor.GuestState{Name: g.Name, Ready: true, Job: h.job, Done: h.done}
+		if job, ok := h.accepted[g.Name]; ok {
+			state.Job = &job
+		}
+		o.Guests = append(o.Guests, state)
 	}
 	return o, nil
 }
@@ -137,8 +144,14 @@ func (h *guestHost) Start(_ context.Context, g supervisor.Guest) error {
 	h.guests = append(h.guests, g)
 	return nil
 }
-func (*guestHost) Withdraw(context.Context, string) (bool, error) { return false, nil }
-func (*guestHost) Destroy(context.Context, string) error          { return nil }
+func (h *guestHost) Withdraw(_ context.Context, name string) (bool, error) {
+	h.stopped = append(h.stopped, name)
+	return false, nil
+}
+func (h *guestHost) Destroy(_ context.Context, name string) error {
+	h.stopped = append(h.stopped, name)
+	return nil
+}
 
 type testIdentity struct {
 	tls     tls.Certificate

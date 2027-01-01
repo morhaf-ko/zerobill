@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/morhaf-ko/zerobill/internal/apply"
 	"github.com/morhaf-ko/zerobill/internal/collect"
 	"github.com/morhaf-ko/zerobill/internal/config"
+	dynamic "github.com/morhaf-ko/zerobill/internal/controller"
 	"github.com/morhaf-ko/zerobill/internal/discover"
 	"github.com/morhaf-ko/zerobill/internal/github"
 	"github.com/morhaf-ko/zerobill/internal/notify"
@@ -27,6 +29,8 @@ import (
 )
 
 const (
+	// awaitingDiscovery is the expected read failure of a controller's first check.
+	awaitingDiscovery = "waiting for initial workflow discovery"
 	// rediscover is how often run rescans workflows; every interval would spend
 	// the API rate limit on large organizations.
 	rediscover = time.Hour
@@ -47,6 +51,17 @@ func run(args []string) error {
 		default:
 			return fmt.Errorf("unknown argument %q; run takes --apply and --health ADDRESS", args[i])
 		}
+	}
+	if write {
+		stateDir, err := config.StateDir()
+		if err != nil {
+			return err
+		}
+		lock, err := lockState(stateDir)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 	}
 	var requests requestLog
 	defer requests.flushOnSignal(os.Stderr)()
@@ -137,6 +152,8 @@ type controller struct {
 	lastCheck      time.Time
 	foundAt        time.Time
 	scanner        discover.Scanner
+	// refused says why a hosted-first repository gets no CI_RUNNER write this check.
+	refused map[string]string
 }
 
 func newController(a *app, write bool) (*controller, error) {
@@ -151,14 +168,26 @@ func newController(a *app, write bool) (*controller, error) {
 			}
 		}
 	}
+	for repo := range st.HostedVariables {
+		if !github.InOwnerScope(a.cfg.Owner, repo) {
+			return nil, errors.New("hosted-first record outside configured owner; check XDG_STATE_HOME")
+		}
+	}
 	c := &controller{a: a, apply: write, state: st}
 	if write {
+		if a.col != nil {
+			a.col.Cache = nil
+		}
 		c.writer = &apply.Writer{GH: a.gh}
+		c.writer.Admit = c.admit
+		c.writer.Keep = func(r collect.Run) bool { return c.poolLabel(r.Label) }
 		for _, p := range a.providers {
 			if p.Kind == policy.SelfHosted {
 				c.writer.SelfHosted = append(c.writer.SelfHosted, p.Label)
 			}
 		}
+		// A rerun sent to the pool before a rollback still completes its journal.
+		c.writer.SelfHosted = append(c.writer.SelfHosted, slices.Sorted(maps.Keys(st.PoolLabels))...)
 	}
 	return c, nil
 }
@@ -186,7 +215,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 	providers := c.a.providers
 	if c.foundAt.IsZero() {
 		if c.discoverErr == "" {
-			c.discoverErr = "waiting for initial workflow discovery"
+			c.discoverErr = awaitingDiscovery
 		}
 		// Discovery supplies the repository set before the first routing decision.
 		providers = nil
@@ -204,6 +233,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		c.writer.GH = gh.WithContext(writeCtx)
 	}
 	result := collector.Observe(providers)
+	c.refused = c.a.refusals(&collector, c.repos)
 	if err := c.step(w, now, result, collector.Waiting); err != nil {
 		return err
 	}
@@ -266,6 +296,8 @@ type line struct {
 	Rerun     []string          `json:"rerun,omitempty"`
 	Forced    []string          `json:"force_cancel_requested,omitempty"`
 	Recovery  map[string]string `json:"recovery,omitempty"`
+	// Hosted lists hosted-first jobs left on hosted labels, as owner/name#id job.
+	Hosted map[string]string `json:"hosted_runs,omitempty"`
 }
 
 type discoveryCoverage struct {
@@ -290,10 +322,13 @@ type routeLine struct {
 
 // observed is one provider's state in a log line.
 type observed struct {
-	Online       *bool                     `json:"online,omitempty"`
-	UsedMinutes  float64                   `json:"used_minutes,omitempty"`
-	Queue        *collect.QueueDiagnostics `json:"queue,omitempty"`
-	OldestQueued string                    `json:"oldest_queued,omitempty"`
+	Online      *bool   `json:"online,omitempty"`
+	UsedMinutes float64 `json:"used_minutes,omitempty"`
+	// ClaimedMinutes is what hosted-first routes deduct on top of UsedMinutes;
+	// absent when nothing was accounted.
+	ClaimedMinutes *float64                  `json:"claimed_minutes,omitempty"`
+	Queue          *collect.QueueDiagnostics `json:"queue,omitempty"`
+	OldestQueued   string                    `json:"oldest_queued,omitempty"`
 }
 
 func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWaiting func([]string) ([]collect.Run, error)) error {
@@ -325,7 +360,11 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 			continue
 		}
 		o := observed{UsedMinutes: s.UsedMinutes}
-		if p.Kind == policy.SelfHosted {
+		if s.Claims != nil {
+			o.ClaimedMinutes = &s.Claims.Minutes
+		}
+		// Nothing is read about the dynamic pool.
+		if p.Kind == policy.SelfHosted && p.Name != "shared" {
 			o.Online = &s.Online
 			if queue, ok := r.Queues[p.Name]; ok {
 				o.Queue = &queue
@@ -345,12 +384,18 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	if c.state.Routes == nil {
 		c.state.Routes = map[string]policy.Applied{}
 	}
+	if c.apply {
+		c.rememberPool(&l)
+	}
 	// An interval with a failed read writes nothing, so a transient error cannot
 	// move jobs onto a metered provider.
 	readsOK := len(l.Errors) == 0
 	write := c.apply && readsOK
 	if c.apply && !write {
 		l.Errors["write"] = "skipped: a read failed"
+	}
+	for _, repo := range slices.Sorted(maps.Keys(c.refused)) {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%s: hosted-first refused, CI_RUNNER left as it is: %s", repo, c.refused[repo]))
 	}
 	targets := apply.Targets{}
 	stuck := c.stuck(now, states, r)
@@ -377,7 +422,15 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 				if !c.a.routeApplies(rt, repo) {
 					continue
 				}
-				changed, err := c.writer.Reconcile(repo.Name, rt.Variable, d.Label, now, recovery[repo.Name])
+				if why := c.refused[repo.Name]; why != "" && rt.Variable == "CI_RUNNER" {
+					if rl.Failed == nil {
+						rl.Failed = map[string]string{}
+					}
+					rl.Failed[repo.Name] = "refused: " + why
+					l.Errors["write "+repo.Name+"/"+rt.Variable] = rl.Failed[repo.Name]
+					continue
+				}
+				changed, err := c.reconcile(&l, repo.Name, rt.Variable, d.Label, now, recovery[repo.Name])
 				if err != nil {
 					if rl.Failed == nil {
 						rl.Failed = map[string]string{}
@@ -420,6 +473,10 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 				applied.Owner = c.a.cfg.Owner
 			}
 			c.state.Routes[rt.Key()] = applied
+		}
+		if c.apply && c.discoverErr != awaitingDiscovery && c.a.enrolled(rt.Repository) {
+			unverified := c.state.HostedVariables[rt.Repository].Unverified
+			c.warnStale(&l, rt.Key(), c.state.Routes[rt.Key()], unverified, !readsOK || len(rl.Failed) > 0)
 		}
 		l.Routes = append(l.Routes, rl)
 	}
@@ -470,7 +527,10 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 			}
 		}
 	}
-	if len(changes) > 0 && c.a.cfg.Notify != "" {
+	if c.apply && c.discoverErr != awaitingDiscovery {
+		c.reportRollbacks(&l, write)
+	}
+	if len(changes) > 0 && c.a.cfg.Notify != "" && (c.apply || !c.a.hostedFirst()) {
 		msg := "zerobill: " + strings.Join(changes, "; ")
 		if !c.apply {
 			msg += " [log only]"
@@ -479,6 +539,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 			l.Errors["notify"] = err.Error()
 		}
 	}
+	c.reportHosted(&l, now, states, r.Hosted)
 	// Low-capacity warnings need complete reads; failed sends remain eligible next check.
 	if readsOK {
 		l.Alerts = c.capacityAlerts(now, states)
@@ -514,6 +575,246 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	return json.NewEncoder(w).Encode(l)
 }
 
+// reconcile writes one route's variable. A write to a hosted-first repository, and
+// the first one after it leaves the list, succeed only once a fresh read returns
+// the label: GitHub accepting the request is not that evidence.
+//
+// A repository that left the list resumes the usual route. Restoring the value
+// recorded before hosted-first is separate: ZeroBill never writes it, and only
+// reads whether it is back.
+func (c *controller) reconcile(l *line, repo, variable, label string, now time.Time, force bool) (bool, error) {
+	key := strings.ToLower(repo)
+	record, recorded := c.state.HostedVariables[key]
+	enrolled := variable == "CI_RUNNER" && c.a.enrolled(repo)
+	leaving := variable == "CI_RUNNER" && !enrolled && recorded && !(record.Resumed && record.Restored)
+	if !enrolled && !leaving {
+		return c.writer.Reconcile(repo, variable, label, now, force)
+	}
+	if enrolled {
+		// The value to roll back to is saved before the first write replaces it, and
+		// only a verified restoration lets a later enrollment replace it.
+		if !recorded || record.Restored {
+			previous, err := c.writer.Read(repo, variable)
+			if err == nil {
+				if c.state.HostedVariables == nil {
+					c.state.HostedVariables = map[string]apply.HostedVariable{}
+				}
+				c.state.HostedVariables[key] = apply.HostedVariable{Previous: previous}
+				if err = apply.SaveState(c.a.appliedPath(), c.state); err != nil {
+					if recorded {
+						c.state.HostedVariables[key] = record
+					} else {
+						delete(c.state.HostedVariables, key)
+					}
+				}
+			}
+			if err != nil {
+				return false, fmt.Errorf("nothing written, the current value is not recorded: %w", err)
+			}
+			record = c.state.HostedVariables[key]
+		}
+		record.Resumed, record.Restored, record.Notified = false, false, ""
+	} else if record.Resumed {
+		// Read before writing, so a value restored by hand is seen before the usual
+		// route replaces it. Until the route has resumed, the value is hosted-first's.
+		if c.restored(l, key, record) {
+			record.Restored = true
+			l.Warnings = append(l.Warnings, fmt.Sprintf("%s: CI_RUNNER read back as recorded before hosted-first; run keeps writing the usual route, %s", repo, label))
+		}
+	}
+	verify := leaving && !record.Resumed
+	changed, err := c.writer.Reconcile(repo, variable, label, now, force)
+	if err == nil && (verify || enrolled && (changed || record.Unverified != "")) {
+		if err = c.writer.Verify(repo, variable, label); err != nil {
+			err = fmt.Errorf("write not verified: %w", err)
+		}
+	}
+	record.Unverified = ""
+	switch {
+	case err != nil && (enrolled || verify):
+		record.Unverified = label
+	case err == nil && verify:
+		record.Resumed = true
+		if record.Previous != nil && *record.Previous == label {
+			record.Restored = true
+		}
+	}
+	c.state.HostedVariables[key] = record
+	return changed, err
+}
+
+// restored reports whether fresh reads find CI_RUNNER as record.Previous left it.
+func (c *controller) restored(l *line, repo string, record apply.HostedVariable) bool {
+	current, err := c.writer.Read(repo, "CI_RUNNER")
+	if err != nil {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("%s: cannot check the restoration: %v", repo, err))
+		return false
+	}
+	if current == nil || record.Previous == nil {
+		return current == nil && record.Previous == nil
+	}
+	return *current == *record.Previous
+}
+
+// reportRollbacks warns about every repository that left the hosted-first list
+// until the usual route is confirmed and the recorded value has been seen again,
+// and sends each of the two warnings once.
+func (c *controller) reportRollbacks(l *line, write bool) {
+	for _, key := range slices.Sorted(maps.Keys(c.state.HostedVariables)) {
+		record := c.state.HostedVariables[key]
+		if c.a.enrolled(key) {
+			continue
+		}
+		// Without a workflow that reads it ZeroBill writes nothing, so reconcile
+		// never looks for the recorded value.
+		managed := slices.ContainsFunc(c.repos, func(repo discover.Repo) bool {
+			return strings.EqualFold(repo.Name, key) && reads(repo, "CI_RUNNER")
+		})
+		if !managed && !record.Restored && write && c.coverage.State == "complete" {
+			record.Restored = c.restored(l, key, record)
+		}
+		var message string
+		switch {
+		case managed && !record.Resumed:
+			message = key + ": hosted-first rollback not verified, CI_RUNNER may still hold the pool or a hosted label"
+		case record.Restored:
+		case record.Previous == nil:
+			message = key + ": hosted-first exact restoration pending: there was no CI_RUNNER before. ZeroBill does not delete it; keep it while a workflow reads it (docs/reference.md, Restoring a recorded value)"
+		default:
+			message = key + ": hosted-first exact restoration pending: CI_RUNNER has not been read back as the value under hosted_variables in applied.json. ZeroBill does not write that value; check that it is safe before restoring it with run stopped (docs/reference.md, Restoring a recorded value)"
+		}
+		if message == "" {
+			record.Notified = ""
+		} else {
+			l.Warnings = append(l.Warnings, message)
+			if c.a.cfg.Notify != "" && record.Notified != message {
+				if err := notify.Send(c.a.cfg.Notify, "zerobill: "+message); err != nil {
+					l.Errors["notify rollback "+key] = err.Error()
+				} else {
+					record.Notified = message
+				}
+			}
+		}
+		c.state.HostedVariables[key] = record
+	}
+}
+
+// warnStale surfaces a hosted-first variable that is, or may be, on a hosted label
+// after a check that could not update it: its jobs keep spending an allowance
+// nothing verified. It notifies once until the route can be updated again.
+func (c *controller) warnStale(l *line, key string, applied policy.Applied, unverified string, blocked bool) {
+	mayRoute := unverified == githubLabel || unverified == blacksmithLabel
+	if !blocked || (!mayRoute && applied.Provider != "github" && applied.Provider != "blacksmith") {
+		delete(c.state.StaleRoutes, key)
+		return
+	}
+	message := fmt.Sprintf("%s still routes to %s: this check could not update it", key, applied.Label)
+	if mayRoute {
+		message = fmt.Sprintf("%s may route to %s: the write was not verified", key, unverified)
+	}
+	l.Warnings = append(l.Warnings, message)
+	if c.a.cfg.Notify == "" || c.state.StaleRoutes[key] {
+		return
+	}
+	if err := notify.Send(c.a.cfg.Notify, "zerobill: "+message); err != nil {
+		l.Errors["notify stale "+key] = err.Error()
+		return
+	}
+	if c.state.StaleRoutes == nil {
+		c.state.StaleRoutes = map[string]bool{}
+	}
+	c.state.StaleRoutes[key] = true
+}
+
+// maxListed caps the runs named in one notification.
+const maxListed = 5
+
+// reportHosted lists hosted-first jobs that stay where they are: queued for a
+// provider that takes no new work, or finished without ever reaching a runner.
+// It reports each once per attempt and never cancels or reruns them.
+func (c *controller) reportHosted(l *line, now time.Time, states map[string]policy.State, jobs []collect.HostedJob) {
+	type failure struct {
+		key, why, listed string
+		attempt          int
+	}
+	var unsent []failure
+	for _, j := range jobs {
+		var why string
+		switch {
+		case j.Conclusion == "":
+			blocked := c.hostedBlock(j, states)
+			if blocked == "" {
+				continue
+			}
+			why = fmt.Sprintf("queued on %s, which takes no new work (%s); it keeps that label", j.Label, blocked)
+		case j.Label == "":
+			why = fmt.Sprintf("run finished %s without listing a job; cause unproven", j.Conclusion)
+		default:
+			why = fmt.Sprintf("finished %s on %s without reaching a runner; cause unproven: a spending block is one possibility, and nothing ZeroBill reads confirms it", j.Conclusion, j.Label)
+		}
+		why += "; not cancelled or rerun"
+		key := fmt.Sprintf("%s#%d %s", j.Repo, j.RunID, cmp.Or(j.Name, "run"))
+		if c.state.Reported(key, j.Attempt, why, now) {
+			continue
+		}
+		if l.Hosted == nil {
+			l.Hosted = map[string]string{}
+		}
+		l.Hosted[key] = fmt.Sprintf("attempt %d: %s", j.Attempt, why)
+		if j.Conclusion != "" && c.apply && c.a.cfg.Notify != "" {
+			listed := fmt.Sprintf("https://github.com/%s/actions/runs/%d (%s)", j.Repo, j.RunID, cmp.Or(j.Name, j.Conclusion))
+			unsent = append(unsent, failure{key, why, listed, j.Attempt})
+			continue
+		}
+		c.state.Record(key, j.Attempt, why, now)
+	}
+	if len(unsent) == 0 {
+		return
+	}
+	var listed []string
+	for _, f := range unsent[:min(len(unsent), maxListed)] {
+		listed = append(listed, f.listed)
+	}
+	if more := len(unsent) - len(listed); more > 0 {
+		listed = append(listed, fmt.Sprintf("and %d more in the log", more))
+	}
+	message := "zerobill: hosted jobs failed without reaching a runner, cause unproven, not rerun: " + strings.Join(listed, ", ")
+	if err := notify.Send(c.a.cfg.Notify, message); err != nil {
+		l.Errors["notify hosted"] = err.Error()
+		return
+	}
+	for _, f := range unsent {
+		c.state.Record(f.key, f.attempt, f.why, now)
+	}
+}
+
+// hostedBlock is why the repository's hosted-first route gives the label's
+// provider no new work, or empty when it would or the provider was not read.
+func (c *controller) hostedBlock(j collect.HostedJob, states map[string]policy.State) string {
+	name := "github"
+	if strings.HasPrefix(j.Label, "blacksmith-") {
+		name = "blacksmith"
+	}
+	for _, rt := range c.a.routes {
+		if !strings.EqualFold(rt.Repository, j.Repo) || !c.a.enrolled(rt.Repository) {
+			continue
+		}
+		for _, p := range rt.Providers {
+			if p.Name != name {
+				continue
+			}
+			if s, ok := states[name]; ok {
+				if usable, why := policy.Usable(p, s); !usable {
+					return name + ": " + why
+				}
+			}
+			return ""
+		}
+		return name + " is not configured"
+	}
+	return ""
+}
+
 // replacement reports whether the route's pool is usable, and whether it can start a moved
 // run now: moving needs a runner that exists, not one expected on demand.
 func (c *controller) replacement(route routeLine, states map[string]policy.State) (usable, startable bool) {
@@ -521,7 +822,9 @@ func (c *controller) replacement(route routeLine, states map[string]policy.State
 		if p.Name == route.Provider && p.Label == route.Label {
 			if state, ok := states[p.Name]; ok {
 				usable, _ = policy.Usable(p, state)
-				return usable, usable && (p.Kind == policy.Metered || state.Online)
+				// A job queued on the dynamic pool is what makes the controller start a
+				// listener, so waiting for one online would never move a parked job.
+				return usable, usable && (p.Kind == policy.Metered || p.Name == "shared" || state.Online)
 			}
 		}
 	}
@@ -562,17 +865,23 @@ func recentlyOnline(a *app, st *apply.State, name string, now time.Time) bool {
 	return ok && now.Sub(at) < max(onlineGrace, 2*interval)
 }
 
-// adjust adds what zerobill remembers to the observed states: pauses, and a
-// queue stall that keeps the self-hosted runner down until a runner is online
-// again, or until it is retried: after RetryAfter for a pool that only registers
-// runners for jobs, after WarmRetryAfter for a warm pool, whose return shows up
-// without a probe job. Problems are added to errs.
+// adjust adds what zerobill remembers to the observed states: pauses, hosted
+// providers another owner or nobody is designated to spend, and a queue stall
+// that keeps the self-hosted runner down until a runner is online again, or
+// until it is retried: after RetryAfter for a pool that only registers runners
+// for jobs, after WarmRetryAfter for a warm pool, whose return shows up without
+// a probe job. Problems are added to errs.
 func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.State, errs map[string]string) map[string]policy.State {
 	set, err := pauses.Load(a.pausePath())
 	if err != nil {
 		errs["pause"] = err.Error()
 	}
 	paused := set.Active(now)
+	// Read on every check, so moving a designation needs no restart.
+	var unbilled map[string]string
+	if a.hostedFirst() {
+		unbilled = dynamic.Unbilled(a.cfg.HostedFirstController, a.cfg.Owner)
+	}
 	if st.Stalled == nil {
 		st.Stalled = map[string]time.Time{}
 	}
@@ -636,6 +945,12 @@ func adjust(a *app, st *apply.State, now time.Time, observed map[string]policy.S
 			_, s.Stalled = st.Stalled[p.Name]
 		}
 		s.Paused = paused[p.Name]
+		// Only enrolled routes read claims, so every other route keeps the provider.
+		if why := unbilled[p.Name]; why != "" && s.Claims != nil {
+			claims := *s.Claims
+			claims.Unverified = why
+			s.Claims = &claims
+		}
 		states[p.Name] = s
 	}
 	return states
@@ -653,6 +968,10 @@ func (c *controller) stuck(now time.Time, states map[string]policy.State, r coll
 			if usable, _ := policy.Usable(p, s); !usable {
 				online := s.Online || recentlyOnline(c.a, &c.state, p.Name, now)
 				for _, run := range r.Candidates[p.Name] {
+					// A rollback can hand the pool's label to a pool this reads.
+					if c.poolLabel(run.Label) {
+						continue
+					}
 					run.HostedOnly = online
 					runs = append(runs, run)
 				}
@@ -660,6 +979,87 @@ func (c *controller) stuck(now time.Time, states map[string]policy.State, r coll
 		}
 	}
 	return runs
+}
+
+// rememberPool saves the pool's label before any write can route a job to it,
+// so a later rollback cannot expose that job to recovery. A failed save is an
+// error like a failed read: nothing is written.
+func (c *controller) rememberPool(l *line) {
+	label := strings.ToLower(c.a.cfg.HostedFirstLabel)
+	if label == "" || c.state.PoolLabels[label] {
+		return
+	}
+	if c.state.PoolLabels == nil {
+		c.state.PoolLabels = map[string]bool{}
+	}
+	c.state.PoolLabels[label] = true
+	if err := apply.SaveState(c.a.appliedPath(), c.state); err != nil {
+		delete(c.state.PoolLabels, label)
+		l.Errors["state"] = err.Error()
+	}
+}
+
+func (c *controller) poolLabel(label string) bool { return c.state.PoolLabels[strings.ToLower(label)] }
+
+// refusals says why each discovered hosted-first repository may not be routed. A
+// refused repository keeps its CI_RUNNER and no run of it is moved.
+func (a *app) refusals(col *collect.Collector, repos []discover.Repo) map[string]string {
+	refused := map[string]string{}
+	if !a.hostedFirst() {
+		return refused
+	}
+	poolErr := a.recheckPool()
+	for _, repo := range repos {
+		if !a.enrolled(repo.Name) || !reads(repo, "CI_RUNNER") {
+			continue
+		}
+		why := ""
+		if t, ok := a.trusted(repo.Name); poolErr != nil {
+			why = poolErr.Error()
+		} else if !ok {
+			why = "the controller config does not enroll it"
+		} else if reason, err := col.AdmitsRepository(a.pool, t); err != nil {
+			why = "cannot verify it: " + err.Error()
+		} else {
+			why = reason
+		}
+		if why != "" {
+			refused[repo.Name] = why
+		}
+	}
+	return refused
+}
+
+// trusted finds repo in the controller's enrollment.
+func (a *app) trusted(repo string) (collect.TrustedRepo, bool) {
+	for _, t := range a.pool.Repos {
+		if strings.EqualFold(t.Name, repo) {
+			return t, true
+		}
+	}
+	return collect.TrustedRepo{}, false
+}
+
+// admit keeps recovery from rerunning on the dynamic pool a run its controller
+// would not verify.
+func (c *controller) admit(r collect.Run, label string) error {
+	if label != c.a.cfg.HostedFirstLabel {
+		return nil
+	}
+	t, ok := c.a.trusted(r.Repo)
+	if !ok {
+		return fmt.Errorf("%s is not enrolled with the controller", r.Repo)
+	}
+	col := *c.a.col
+	col.GH = c.writer.GH
+	reason, err := col.AdmitsRun(t, r.ID)
+	if err != nil {
+		return fmt.Errorf("cannot verify the run for %s: %w", label, err)
+	}
+	if reason != "" {
+		return fmt.Errorf("the controller would refuse it on %s: %s", label, reason)
+	}
+	return nil
 }
 
 type capacityAlert struct {
