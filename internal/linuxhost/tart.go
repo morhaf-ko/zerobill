@@ -92,7 +92,7 @@ func (t Tart) Inventory(ctx context.Context, run Run, slots []Slot) (map[string]
 // giving it a registration and before discarding it.
 type tartMeter interface {
 	Meter
-	TartOwners(context.Context) (map[string]int, error)
+	TartOwners(ctx context.Context, starting bool) (map[string]int, error)
 }
 
 type tartBackend struct {
@@ -140,7 +140,7 @@ func (b *tartBackend) disk(name string) (os.FileInfo, error) {
 	return info, nil
 }
 
-func (b *tartBackend) check(ctx context.Context, name string) (*tartChild, error) {
+func (b *tartBackend) check(ctx context.Context, name string, starting bool) (*tartChild, error) {
 	value, ok := b.children.Load(name)
 	if !ok {
 		return nil, errors.New("unowned Tart clone requires inspection")
@@ -150,7 +150,7 @@ func (b *tartBackend) check(ctx context.Context, name string) (*tartChild, error
 	if err != nil || !os.SameFile(disk, c.disk) {
 		return nil, errors.New("Tart disk changed")
 	}
-	owners, err := b.meter.TartOwners(ctx)
+	owners, err := b.meter.TartOwners(ctx, starting)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (b *tartBackend) prepare(ctx context.Context, s Slot) error {
 	if _, exists := b.children.Load(name); exists {
 		return errors.New("previous Tart clone not released")
 	}
-	if _, err := b.meter.TartOwners(ctx); err != nil {
+	if _, err := b.meter.TartOwners(ctx, true); err != nil {
 		return err
 	}
 	if _, err := b.run(ctx, nil, b.cfg.Path, "clone", b.cfg.Base, name); err != nil {
@@ -209,12 +209,12 @@ func (b *tartBackend) prepare(ctx context.Context, s Slot) error {
 			if readyErr != nil {
 				continue
 			}
-			owners, err := b.meter.TartOwners(ctx)
+			owners, err := b.meter.TartOwners(ctx, true)
 			if err != nil {
 				return err
 			}
 			c.pid = owners[name]
-			if _, err := b.check(ctx, name); err != nil {
+			if _, err := b.check(ctx, name, true); err != nil {
 				return err
 			}
 			_, err = b.run(ctx, nil, b.cfg.Path, "exec", name, "/bin/sh", "-ec", `! command -v sudo && test "$(id -nG)" = admin && test ! -e /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test ! -e /run/zerobill/jitconfig && test ! -e /run/zerobill/.staging`)
@@ -224,7 +224,7 @@ func (b *tartBackend) prepare(ctx context.Context, s Slot) error {
 }
 
 func (b *tartBackend) launch(ctx context.Context, s Slot, _ string, jit []byte) error {
-	if _, err := b.check(ctx, s.Instance); err != nil {
+	if _, err := b.check(ctx, s.Instance, true); err != nil {
 		return err
 	}
 	_, err := b.run(ctx, jit, b.cfg.Path, "exec", "-i", s.Instance, "/usr/local/libexec/zerobill-handoff")
@@ -232,7 +232,7 @@ func (b *tartBackend) launch(ctx context.Context, s Slot, _ string, jit []byte) 
 }
 
 func (b *tartBackend) stop(ctx context.Context, s Slot) error {
-	c, err := b.check(ctx, s.Instance)
+	c, err := b.check(ctx, s.Instance, false)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (b *tartBackend) discard(ctx context.Context, s Slot) error {
 	if c.pid <= 0 || !errors.Is(syscall.Kill(c.pid, 0), syscall.ESRCH) {
 		return errors.New("Tart VM exit not proven")
 	}
-	owners, err := b.meter.TartOwners(ctx)
+	owners, err := b.meter.TartOwners(ctx, false)
 	if err != nil {
 		return err
 	}

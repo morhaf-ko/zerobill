@@ -26,6 +26,7 @@ type VZGuest struct {
 	Dir      string // dir
 	VMType   string // vmType
 	Tart     bool   // a Tart clone, which has a name only: Dir and VMType are empty
+	home     string // only for a background disk pinned in its own Lima home
 	pin      fileID // when set, the disk must be this file
 }
 
@@ -146,6 +147,9 @@ func IdentifyVZGuests(ctx context.Context, r Readers, lstat func(string) (fs.Fil
 // guestDisk is the one path the guest's layout puts its disk at.
 func guestDisk(limaHome, tartHome string, g VZGuest) (string, error) {
 	if !g.Tart {
+		if g.home != "" {
+			limaHome = g.home
+		}
 		if g.VMType != "vz" {
 			return "", fmt.Errorf("instance %q has VM type %q, not vz", g.Instance, g.VMType)
 		}
