@@ -301,9 +301,12 @@ except for the declared background VM.
 
 The driver uses the [trial’s](testing.md#studio-linux-assignment-trial)
 IPv4 Softnet rules and passes the registration through standard input. It
-charges each running guest in full. A drain stops admitting new guests. For a
-runner already registered or given its configuration, Studio waits for its
-one-job lifecycle to finish without requesting removal. An idle registered
+charges each running guest in full. A drain stops admitting new guests. If a drain interrupts
+registration before handoff, Studio uses the existing SDK withdrawal only
+for an idle, offline runner with no recorded job and a saved unconfigured
+listener. It checks GitHub again before releasing the slot. Once a guest
+may have received its configuration, Studio waits for it to finish and
+deregister. An idle registered
 runner can hold the drain open. Studio checks the original disk, deregistration,
 process exit and a fresh zero reading before deleting the clone. If the agent
 restarts or loses proof, keep the slot unavailable and reconcile the VM and
@@ -318,7 +321,7 @@ verified active-job drain and resume on one slot.
 - One owner entry gives the supervisor, the adapter and the registrar the same
   repositories.
 - Casa uses [SDK withdrawal](sdk-withdrawal.md). Studio Tart guests use
-  completion-only drain. Neither path sends the REST `DELETE` that forces a
+  completion-only drain after handoff. Neither path sends the REST `DELETE` that forces a
   removal.
 - The registrar
   [checks the job GitHub assigned](testing.md#check-after-assignment) and holds

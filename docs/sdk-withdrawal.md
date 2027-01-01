@@ -56,7 +56,7 @@ Drain the host first. A host without withdrawal needs a fence, and none ships. A
 
 ## Before activation
 
-The Studio Tart pilot uses completion-only drain. It leaves registered
+Studio uses SDK withdrawal only for an offline, idle registration that the host proves never reached its guest. After handoff the Tart pilot uses completion-only drain. It leaves registered
 listeners alone and waits for verified exit and deregistration. Keep
 production activation gated on qualification of that driver path. The [GitHub runner scale-set controller issue
 #4736](https://github.com/actions/actions-runner-controller/issues/4736) reports
