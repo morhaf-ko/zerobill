@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/morhaf-ko/zerobill/internal/collect"
 	"github.com/morhaf-ko/zerobill/internal/config"
+	dynamic "github.com/morhaf-ko/zerobill/internal/controller"
 	"github.com/morhaf-ko/zerobill/internal/discover"
 	"github.com/morhaf-ko/zerobill/internal/github"
 	pauses "github.com/morhaf-ko/zerobill/internal/pause"
@@ -44,8 +46,8 @@ usage:
                                         keep CI_RUNNER on available free capacity;
                                         without --apply it
                                         only logs; --health serves /healthz
-  zerobill pause runner|blacksmith|github [duration]
-  zerobill resume runner|blacksmith|github
+  zerobill pause runner|shared|blacksmith|github [duration]
+  zerobill resume runner|shared|blacksmith|github
   zerobill controller init|run CONFIG   separate, disabled by default; offers verified
                                         queued jobs to your own hosts
   zerobill host init|run|watchdog CONFIG
@@ -63,6 +65,8 @@ usage:
 Config: ~/.config/zerobill/config.yaml; run zerobill init for commented options.
 Optional: self_hosted_label, self_hosted_name_prefix, blacksmith, github_reserve_percent,
 blacksmith_reserve_percent, alert_remaining_percent, check_interval, queue_timeout and notify.
+Hosted-first opt-in: hosted_first_repositories, hosted_first_label, hosted_first_controller,
+spending_blocked_providers, hosted_job_minutes.
 Containers can use matching ZEROBILL_* environment variables.
 GitHub access: GITHUB_TOKEN, else the GitHub CLI login (gh auth token).`
 
@@ -115,10 +119,14 @@ func main() {
 // app is what every command needs: the config and the providers and routes it
 // implies, plus GitHub access for commands that read GitHub.
 type app struct {
-	cfg        *config.Config
-	stateDir   string
-	providers  []policy.Provider
-	routes     []policy.Route
+	cfg       *config.Config
+	stateDir  string
+	providers []policy.Provider
+	routes    []policy.Route
+	// pool is the controller's enrollment for hosted-first repositories as read
+	// at start, and poolErr why that read refuses them all.
+	pool       collect.QueueScope
+	poolErr    error
 	gh         *github.Client
 	col        *collect.Collector
 	org        bool
@@ -186,8 +194,39 @@ func (a *app) connect() error {
 		}
 	}
 	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, StatePath: filepath.Join(a.stateDir, "cache.json")}
+	if a.hostedFirst() {
+		// Only run --apply, which holds the state lock, saves the cache.
+		a.col.Cache = &collect.Cache{}
+		a.col.JobMinutes = float64(cfg.HostedJobMinutes)
+		a.col.PlanUnknown = !ownAllowance(acct.Plan.Name)
+		a.col.HostedFirst = a.enrolled
+		a.pool, a.poolErr = a.enrollment()
+	}
 	a.providers, a.routes = build(cfg, includedMinutes(acct.Plan.Name))
 	return nil
+}
+
+// enrollment reads what the controller config enrolls for this owner now. It
+// opens none of the keys or tokens the config names.
+func (a *app) enrollment() (collect.QueueScope, error) {
+	scope, err := dynamic.EnrolledScope(a.cfg.HostedFirstController, a.cfg.Owner)
+	if err == nil && !strings.EqualFold(scope.Label, a.cfg.HostedFirstLabel) {
+		err = fmt.Errorf("the controller's label is %q, not hosted_first_label %q", scope.Label, a.cfg.HostedFirstLabel)
+	}
+	return scope, err
+}
+
+// recheckPool says why pool authorizes nothing now. Only an enrollment unchanged
+// since start does: no edit, wider or narrower, is adopted without a restart.
+func (a *app) recheckPool() error {
+	if a.poolErr != nil {
+		return a.poolErr
+	}
+	current, err := a.enrollment()
+	if err == nil && !reflect.DeepEqual(current, a.pool) {
+		err = errors.New("the controller's enrollment for this owner changed since start; restart the controller and run")
+	}
+	return err
 }
 
 // loadConfig prefers ZEROBILL_* environment variables and falls back to the file.
@@ -270,7 +309,35 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 			Providers: []policy.Provider{fallback}, Fallback: waiting,
 		})
 	}
+	if len(cfg.HostedFirstRepositories) != 0 {
+		// The dynamic pool has its own label, so no other route reaches it and the
+		// existing pools keep theirs.
+		shared := policy.Provider{Name: "shared", Label: cfg.HostedFirstLabel, Kind: policy.SelfHosted, Enrolled: true}
+		first := append(slices.Clone(hosted), shared)
+		for i := range first {
+			first[i].Enrolled = true
+			first[i].SpendingBlocked = slices.Contains(cfg.SpendingBlockedProviders, first[i].Name)
+		}
+		for _, name := range cfg.HostedFirstRepositories {
+			routes = append(routes, policy.Route{
+				Variable: "CI_RUNNER", Repository: strings.ToLower(cfg.Owner + "/" + name),
+				Providers: first, Fallback: waiting,
+			})
+		}
+		ci = append(slices.Clone(ci), shared)
+	}
 	return ci, routes
+}
+
+// hostedFirst reports an enrolled config. Without --apply its checks are a
+// shadow of the applied controller: they write no file and send no message.
+func (a *app) hostedFirst() bool { return len(a.cfg.HostedFirstRepositories) != 0 }
+
+// enrolled reports whether repo, owner/name, opted into hosted-first routing.
+func (a *app) enrolled(repo string) bool {
+	return slices.ContainsFunc(a.cfg.HostedFirstRepositories, func(name string) bool {
+		return strings.EqualFold(a.cfg.Owner+"/"+name, repo)
+	})
 }
 
 // Each repository variable has a single owner, even when a default route exists.
@@ -284,6 +351,12 @@ func (a *app) routeApplies(rt policy.Route, repo discover.Repo) bool {
 	return !slices.ContainsFunc(a.routes, func(scoped policy.Route) bool {
 		return scoped.Variable == rt.Variable && scoped.Repository != "" && strings.EqualFold(scoped.Repository, repo.Name)
 	})
+}
+
+// ownAllowance reports a plan whose included minutes are taken to belong to this
+// account alone. An enterprise or unrecognized plan may share them.
+func ownAllowance(plan string) bool {
+	return slices.Contains([]string{"free", "pro", "team"}, strings.ToLower(plan))
 }
 
 // includedMinutes returns a plan's included Linux minutes: GitHub Free $12, Pro
@@ -303,14 +376,14 @@ func (a *app) appliedPath() string { return filepath.Join(a.stateDir, "applied.j
 // providerArg returns the provider args[0] names, if the config has it.
 func providerArg(a *app, args []string) (string, error) {
 	if len(args) == 0 {
-		return "", errors.New("name a provider: runner, blacksmith, github or fallback")
+		return "", errors.New("name a provider: runner, shared, blacksmith, github or fallback")
 	}
 	for _, p := range a.providers {
 		if p.Name == args[0] {
 			return p.Name, nil
 		}
 	}
-	return "", fmt.Errorf("%s is not configured; providers are runner (with self_hosted_label: set), blacksmith (with blacksmith: true), github and fallback (with self_hosted_fallback_label: set)", args[0])
+	return "", fmt.Errorf("%s is not configured; providers are runner (with self_hosted_label: set), shared (with hosted_first_repositories: set), blacksmith (with blacksmith: true), github and fallback (with self_hosted_fallback_label: set)", args[0])
 }
 
 func pause(args []string, now time.Time) error {

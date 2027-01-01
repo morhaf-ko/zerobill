@@ -21,6 +21,8 @@ Do not run zerobill against a real owner unless the operator asks. Preview is no
 - With Blacksmith enabled, both commands can update the local usage cache (`cache.json`).
 - `status --refresh` can save `status-refresh.json` even with Blacksmith disabled. Isolate config and state as [docs/testing.md](docs/testing.md#local-testing) shows.
 
+With `hosted_first_repositories` set, the last three points do not apply: neither command writes a file or sends a message ([hosted-first shadow](docs/reference.md#hosted-first-shadow)). They still read live GitHub data.
+
 `run --apply` also writes routing variables in connected private repositories, sends low-capacity and recovery warnings, and records applied state. It can cancel or force-cancel an entire eligible workflow run and request a rerun of failed jobs. Only one applied controller may manage an owner.
 
 ## Operator boundaries

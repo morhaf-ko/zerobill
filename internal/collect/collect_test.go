@@ -244,7 +244,7 @@ func TestGitHubHosted(t *testing.T) {
 				}
 				fmt.Fprint(w, billingReport)
 			}
-			s, err := f.collector(tc.owner).gitHubHosted()
+			s, _, err := f.collector(tc.owner).gitHubHosted()
 			if err != nil {
 				t.Fatal(err)
 			}

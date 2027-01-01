@@ -3,12 +3,14 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,8 @@ const (
 	DefaultAlertRemainingPercent    = 20
 	DefaultCheckInterval            = 5 * time.Minute
 	DefaultQueueTimeout             = 2 * time.Minute
+	// MaxHostedJobMinutes is GitHub's default job timeout.
+	MaxHostedJobMinutes = 360
 	// WaitingLabel must never be assigned to a runner; it queues jobs without selecting paid capacity.
 	WaitingLabel = "zerobill-wait"
 )
@@ -32,9 +36,21 @@ type Config struct {
 	Owner                    string   `yaml:"owner"`
 	HostedOnlyRepositories   []string `yaml:"hosted_only_repositories,omitempty"`
 	FallbackOnlyRepositories []string `yaml:"fallback_only_repositories,omitempty"`
-	SelfHostedLabel          string   `yaml:"self_hosted_label,omitempty"`
-	SelfHostedNamePrefix     string   `yaml:"self_hosted_name_prefix,omitempty"`
-	SelfHostedOnDemand       bool     `yaml:"self_hosted_on_demand,omitempty"`
+	// Hosted-first repositories spend confirmed free hosted minutes before the
+	// shared self-hosted label. Nothing changes for a repository that is not listed.
+	HostedFirstRepositories []string `yaml:"hosted_first_repositories,omitempty"`
+	// HostedFirstLabel is the dynamic pool's own label, where enrolled jobs wait
+	// once hosted minutes run out. HostedFirstController is the controller config
+	// that enrolls those repositories.
+	HostedFirstLabel      string `yaml:"hosted_first_label,omitempty"`
+	HostedFirstController string `yaml:"hosted_first_controller,omitempty"`
+	// SpendingBlockedProviders are the hosted providers the operator confirmed reject paid usage.
+	SpendingBlockedProviders []string `yaml:"spending_blocked_providers,omitempty"`
+	// HostedJobMinutes is claimed for each unfinished hosted job; zero is unset.
+	HostedJobMinutes     int    `yaml:"hosted_job_minutes,omitempty"`
+	SelfHostedLabel      string `yaml:"self_hosted_label,omitempty"`
+	SelfHostedNamePrefix string `yaml:"self_hosted_name_prefix,omitempty"`
+	SelfHostedOnDemand   bool   `yaml:"self_hosted_on_demand,omitempty"`
 	// The fallback pool serves pinned CI routes and shared routes with no other free capacity.
 	SelfHostedFallbackLabel      string        `yaml:"self_hosted_fallback_label,omitempty"`
 	SelfHostedFallbackNamePrefix string        `yaml:"self_hosted_fallback_name_prefix,omitempty"`
@@ -90,6 +106,11 @@ func Load(path string) (*Config, error) {
 		Owner                    string        `yaml:"owner"`
 		HostedOnlyRepositories   []string      `yaml:"hosted_only_repositories"`
 		FallbackOnlyRepositories []string      `yaml:"fallback_only_repositories"`
+		HostedFirstRepositories  []string      `yaml:"hosted_first_repositories"`
+		HostedFirstLabel         string        `yaml:"hosted_first_label"`
+		HostedFirstController    string        `yaml:"hosted_first_controller"`
+		SpendingBlockedProviders []string      `yaml:"spending_blocked_providers"`
+		HostedJobMinutes         int           `yaml:"hosted_job_minutes"`
 		SelfHostedLabel          string        `yaml:"self_hosted_label"`
 		SelfHostedNamePrefix     string        `yaml:"self_hosted_name_prefix"`
 		SelfHostedOnDemand       bool          `yaml:"self_hosted_on_demand"`
@@ -117,6 +138,9 @@ func Load(path string) (*Config, error) {
 	c.CheckInterval, c.QueueTimeout = file.CheckInterval, file.QueueTimeout
 	c.HostedOnlyRepositories = file.HostedOnlyRepositories
 	c.FallbackOnlyRepositories = file.FallbackOnlyRepositories
+	c.HostedFirstRepositories = file.HostedFirstRepositories
+	c.HostedFirstLabel, c.HostedFirstController = file.HostedFirstLabel, file.HostedFirstController
+	c.SpendingBlockedProviders, c.HostedJobMinutes = file.SpendingBlockedProviders, file.HostedJobMinutes
 	c.SelfHostedNamePrefix = file.SelfHostedNamePrefix
 	c.SelfHostedOnDemand = file.SelfHostedOnDemand
 	c.SelfHostedFallbackLabel, c.SelfHostedFallbackNamePrefix = file.FallbackLabel, file.FallbackNamePrefix
@@ -161,6 +185,17 @@ func FromEnv() (*Config, bool, error) {
 	c.SelfHostedFallbackNamePrefix = os.Getenv("ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX")
 	c.HostedOnlyRepositories = repositoryList(os.Getenv("ZEROBILL_HOSTED_ONLY_REPOSITORIES"))
 	c.FallbackOnlyRepositories = repositoryList(os.Getenv("ZEROBILL_FALLBACK_ONLY_REPOSITORIES"))
+	c.HostedFirstRepositories = repositoryList(os.Getenv("ZEROBILL_HOSTED_FIRST_REPOSITORIES"))
+	c.HostedFirstLabel = os.Getenv("ZEROBILL_HOSTED_FIRST_LABEL")
+	c.HostedFirstController = os.Getenv("ZEROBILL_HOSTED_FIRST_CONTROLLER")
+	c.SpendingBlockedProviders = repositoryList(os.Getenv("ZEROBILL_SPENDING_BLOCKED_PROVIDERS"))
+	if v := os.Getenv("ZEROBILL_HOSTED_JOB_MINUTES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, true, errors.New("ZEROBILL_HOSTED_JOB_MINUTES must be a whole number of minutes")
+		}
+		c.HostedJobMinutes = n
+	}
 	if os.Getenv("ZEROBILL_RUNNER") != "" {
 		return nil, true, errors.New("rename ZEROBILL_RUNNER to ZEROBILL_SELF_HOSTED_LABEL")
 	}
@@ -228,6 +263,9 @@ func repositoryList(raw string) []string {
 
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
+// HostedRunnerLabel reports whether a runs-on label selects a hosted runner.
+func HostedRunnerLabel(label string) bool { return hostedRunnerLabel.MatchString(label) }
+
 // Hosted runner labels and their versioned variants resolve through runs-on
 // even when ZeroBill has no usable hosted capacity.
 var hostedRunnerLabel = regexp.MustCompile(`(?i)^(?:` +
@@ -253,6 +291,27 @@ func (c *Config) check() error {
 			return errors.New("fallback_only_repositories needs a label distinct from the primary and waiting labels")
 		}
 	}
+	if len(c.HostedFirstRepositories) != 0 {
+		switch {
+		case c.HostedFirstLabel == "":
+			return errors.New("hosted_first_repositories needs hosted_first_label, a new label only the controller's listeners carry")
+		case c.HostedFirstController == "":
+			return errors.New("hosted_first_repositories needs hosted_first_controller, the path of the controller config that enrolls them")
+		case c.HostedJobMinutes == 0:
+			return errors.New("hosted_first_repositories needs hosted_job_minutes, the minutes to claim for each unfinished hosted job")
+		}
+	}
+	if err := c.checkSharedLabel(); err != nil {
+		return err
+	}
+	if c.HostedJobMinutes < 0 || c.HostedJobMinutes > MaxHostedJobMinutes {
+		return fmt.Errorf("hosted_job_minutes must be between 1 and %d", MaxHostedJobMinutes)
+	}
+	for _, name := range c.SpendingBlockedProviders {
+		if name != "github" && name != "blacksmith" {
+			return fmt.Errorf("spending_blocked_providers accepts github and blacksmith, not %q", name)
+		}
+	}
 	seen := map[string]string{}
 	for _, list := range []struct {
 		setting string
@@ -260,6 +319,7 @@ func (c *Config) check() error {
 	}{
 		{"hosted_only_repositories", c.HostedOnlyRepositories},
 		{"fallback_only_repositories", c.FallbackOnlyRepositories},
+		{"hosted_first_repositories", c.HostedFirstRepositories},
 	} {
 		for _, name := range list.names {
 			lower := strings.ToLower(name)
@@ -315,6 +375,41 @@ func (c *Config) check() error {
 	return nil
 }
 
+var labelName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+// SharedLabel reports whether label can name the dynamic pool: a new self-hosted
+// label, not one that hosted runners, every self-hosted runner or waiting jobs use.
+func SharedLabel(label string) bool {
+	l := strings.ToLower(label)
+	return labelName.MatchString(label) && l != WaitingLabel &&
+		!slices.Contains([]string{"self-hosted", "linux", "x64", "arm64"}, l) &&
+		!slices.ContainsFunc([]string{"ubuntu-", "windows-", "macos-", "blacksmith-"}, func(p string) bool { return strings.HasPrefix(l, p) })
+}
+
+// The controller names its listeners studio-zb-N and casa-zb-N.
+var listenerNames = []string{"studio-zb-", "casa-zb-"}
+
+// checkSharedLabel keeps the dynamic pool apart from the existing ones. A job
+// from another route, or a listener counted as another pool's runner, would mix them.
+func (c *Config) checkSharedLabel() error {
+	label := c.HostedFirstLabel
+	if label == "" {
+		return nil
+	}
+	if !SharedLabel(label) || hostedRunnerLabel.MatchString(label) {
+		return errors.New("hosted_first_label must be a new self-hosted label, not a hosted, default or waiting label")
+	}
+	if strings.EqualFold(label, strings.TrimSpace(c.SelfHostedLabel)) || strings.EqualFold(label, strings.TrimSpace(c.SelfHostedFallbackLabel)) {
+		return errors.New("hosted_first_label must differ from self_hosted_label and self_hosted_fallback_label")
+	}
+	for _, prefix := range []string{c.SelfHostedNamePrefix, c.SelfHostedFallbackNamePrefix} {
+		if prefix != "" && slices.ContainsFunc(listenerNames, func(n string) bool { return strings.HasPrefix(n, prefix) || strings.HasPrefix(prefix, n) }) {
+			return fmt.Errorf("runner name prefix %q matches the controller's listeners, which would count as that pool", prefix)
+		}
+	}
+	return nil
+}
+
 func validPercent(n int) bool { return n >= 0 && n <= 99 }
 
 // Create writes a validated config without replacing an existing file or symlink.
@@ -342,6 +437,11 @@ func Create(path string, c Config) error {
 		{"blacksmith", c.Blacksmith, !c.Blacksmith, "Enable only after installing the Blacksmith GitHub App."},
 		{"hosted_only_repositories", repositoryExample(c.HostedOnlyRepositories, "example-app"), len(c.HostedOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to hosted VMs. Use names without the owner."},
 		{"fallback_only_repositories", repositoryExample(c.FallbackOnlyRepositories, "example-infra"), len(c.FallbackOnlyRepositories) == 0, "Private repositories that restrict CI_RUNNER to the fallback label. Use names without the owner."},
+		{"hosted_first_repositories", repositoryExample(c.HostedFirstRepositories, "example-service"), len(c.HostedFirstRepositories) == 0, "Private Linux repositories whose CI_RUNNER spends confirmed free hosted minutes first, then waits on hosted_first_label."},
+		{"hosted_first_label", defaultExample(c.HostedFirstLabel, "zerobill-shared"), c.HostedFirstLabel == "", "The dynamic-capacity controller's label. No other runner or route may use it. Required with hosted_first_repositories."},
+		{"hosted_first_controller", defaultExample(c.HostedFirstController, "/etc/zerobill-controller/controller.yaml"), c.HostedFirstController == "", "The controller config that enrolls those repositories. See docs/controller.md. Required with hosted_first_repositories."},
+		{"spending_blocked_providers", repositoryExample(c.SpendingBlockedProviders, "github"), len(c.SpendingBlockedProviders) == 0, "Hosted providers you confirmed reject paid usage. Hosted-first repositories use no other hosted provider."},
+		{"hosted_job_minutes", cmp.Or(c.HostedJobMinutes, 10), c.HostedJobMinutes == 0, "Minutes claimed for each unfinished hosted job. Required with hosted_first_repositories."},
 		{"github_reserve_percent", c.GitHubReservePercent, c.GitHubReservePercent == DefaultGitHubReservePercent, "Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.\nKeep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5."},
 		{"blacksmith_reserve_percent", c.BlacksmithReservePercent, c.BlacksmithReservePercent == DefaultBlacksmithReservePercent, "Percentage of the Blacksmith allowance to keep in reserve. Zero uses the full allowance."},
 		{"alert_remaining_percent", c.AlertRemainingPercent, c.AlertRemainingPercent == DefaultAlertRemainingPercent, "Warn at this percentage of the full allowance remaining. Zero disables warnings.\nChoose a value above the reserves of enabled providers for advance notice."},

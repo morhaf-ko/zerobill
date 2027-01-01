@@ -90,6 +90,7 @@ zerobill run
 
 Review the completed JSON log. `apply` is false. Check its `errors`, selected
 `label` and `reason`. Leave `notify` unset for a preview without webhook messages.
+A [hosted-first](reference.md#hosted-first-shadow) preview sends none either way.
 The first Blacksmith scan can take several minutes; the controller emits its first
 routing log after collection. Subsequent checks reuse completed-job history from
 its state directory.

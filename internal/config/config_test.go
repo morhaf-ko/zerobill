@@ -381,3 +381,66 @@ func TestFallbackOnlyRepositoryConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedFirstEnrollment(t *testing.T) {
+	const base = "owner: acme\nself_hosted_label: home-ci\nself_hosted_fallback_label: casa-infra\n"
+	load := func(body string) (*Config, error) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	const pool = "hosted_first_label: zb-shared\nhosted_first_controller: /etc/zb/controller.yaml\n"
+	enrolled := base + pool + "hosted_first_repositories: [app]\nhosted_job_minutes: 10\n"
+	c, err := load(enrolled + "spending_blocked_providers: [github]\n")
+	if err != nil || len(c.HostedFirstRepositories) != 1 || c.HostedJobMinutes != 10 || len(c.SpendingBlockedProviders) != 1 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, err = load(base); err != nil || c.HostedFirstRepositories != nil || c.SpendingBlockedProviders != nil || c.HostedJobMinutes != 0 {
+		t.Fatalf("enrollment must be opt-in: %+v %v", c, err)
+	}
+	labelled := func(label string) string {
+		return base + "hosted_first_label: " + label + "\n"
+	}
+	for body, want := range map[string]string{
+		base + "hosted_first_repositories: [app]\nhosted_job_minutes: 10\n":                                "hosted_first_label",
+		base + "hosted_first_label: zb-shared\nhosted_first_repositories: [app]\nhosted_job_minutes: 10\n": "hosted_first_controller",
+		base + pool + "hosted_first_repositories: [app]\n":                                                 "hosted_job_minutes",
+		base + pool + "hosted_first_repositories: [app]\nhosted_job_minutes: 361\n":                        "between 1 and 360",
+		labelled("HOME-CI"):       "must differ",
+		labelled("Casa-Infra"):    "must differ",
+		labelled("ZeroBill-Wait"): "new self-hosted label",
+		labelled("ubuntu-latest"): "new self-hosted label",
+		labelled("xcode-27"):      "new self-hosted label",
+		labelled("Linux"):         "new self-hosted label",
+		labelled("zb-shared") + "self_hosted_name_prefix: studio-\n":                                                      "listeners",
+		labelled("zb-shared") + "self_hosted_fallback_name_prefix: casa-zb-1\n":                                           "listeners",
+		base + "spending_blocked_providers: [self-hosted]\n":                                                              "github and blacksmith",
+		base + pool + "hosted_first_repositories: [infra]\nfallback_only_repositories: [Infra]\nhosted_job_minutes: 10\n": "cannot appear in both",
+		base + pool + "hosted_first_repositories: [vm]\nhosted_only_repositories: [vm]\nhosted_job_minutes: 10\n":         "cannot appear in both",
+		base + pool + "hosted_first_repositories: [acme/app]\nhosted_job_minutes: 10\n":                                   "repository names",
+	} {
+		if _, err := load(body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+	for name, value := range map[string]string{
+		"ZEROBILL_OWNER": "acme", "ZEROBILL_SELF_HOSTED_LABEL": "home-ci", "ZEROBILL_HOSTED_FIRST_REPOSITORIES": "app, api",
+		"ZEROBILL_SPENDING_BLOCKED_PROVIDERS": "github,blacksmith", "ZEROBILL_HOSTED_JOB_MINUTES": "7",
+		"ZEROBILL_HOSTED_FIRST_LABEL": "zb-shared", "ZEROBILL_HOSTED_FIRST_CONTROLLER": "/etc/zb/controller.yaml",
+	} {
+		t.Setenv(name, value)
+	}
+	env, _, err := FromEnv()
+	if err != nil || len(env.HostedFirstRepositories) != 2 || len(env.SpendingBlockedProviders) != 2 || env.HostedJobMinutes != 7 {
+		t.Fatalf("%+v %v", env, err)
+	}
+	created := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Create(created, *env); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(created); err != nil || got.HostedFirstLabel != "zb-shared" || got.HostedFirstController != env.HostedFirstController || got.HostedJobMinutes != 7 || len(got.HostedFirstRepositories) != 2 || len(got.SpendingBlockedProviders) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

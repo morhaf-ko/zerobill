@@ -251,7 +251,16 @@ func (w *Writer) migration(r collect.Run, run remoteRun, affected []recoveryJob,
 			return nil, nil, fmt.Errorf("%w for %s: %v", errUnverifiedRoute, job.Variable, err)
 		}
 		if value != job.Label {
-			return nil, nil, fmt.Errorf("%w: %s currently holds %q, expected %q", errUnverifiedRoute, job.Variable, value, job.Label)
+			return nil, nil, fmt.Errorf("%w: %s no longer holds %q", errUnverifiedRoute, job.Variable, job.Label)
+		}
+		if w.Admit != nil {
+			if err := w.Admit(r, job.Label); err != nil {
+				// An already cancelled run waits for a route that can take it.
+				if previous.Jobs != nil {
+					err = fmt.Errorf("%w: %w", errUnverifiedRoute, err)
+				}
+				return nil, nil, err
+			}
 		}
 		checked[job.Variable] = true
 	}
@@ -544,6 +553,12 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, rerunTargets Targ
 				}
 				continue
 			}
+			if w.Keep != nil && w.Keep(m.Run) {
+				if err := fail(k, m, "force cancellation withheld: hosted-first jobs keep waiting on the shared label; inspect the run"); err != nil {
+					return out, err
+				}
+				continue
+			}
 			if run.Status != "queued" && run.Status != "in_progress" {
 				if err := fail(k, m, "run is not in a runner queue; inspect concurrency or deployment approvals"); err != nil {
 					return out, err
@@ -647,19 +662,10 @@ func (w *Writer) Move(st *State, stuck []collect.Run, targets, rerunTargets Targ
 	reportSkip := func(r collect.Run, why string) {
 		k := key(r)
 		if r.Label != config.WaitingLabel {
-			if st.RecoverySkips == nil {
-				st.RecoverySkips = map[string]recoverySkip{}
-			}
-			skip := st.RecoverySkips[k]
-			if skip.Attempt != r.Attempt || skip.Reasons == nil {
-				skip = recoverySkip{Attempt: r.Attempt, Reasons: map[string]bool{}}
-			}
-			reported := skip.Reasons[why]
-			skip.Seen, skip.Reasons[why] = now, true
-			st.RecoverySkips[k] = skip
-			if reported {
+			if st.Reported(k, r.Attempt, why, now) {
 				return
 			}
+			st.Record(k, r.Attempt, why, now)
 		}
 		out.Recovery[k] = fmt.Sprintf("attempt %d: cancel skipped: %s", r.Attempt, why)
 	}

@@ -1,6 +1,7 @@
 // Package controller runs the dynamic-capacity controller: it polls each owner's
 // verified queue and offers it to the Studio and Casa supervisors over mutual
-// TLS. It only reads GitHub, and shares no config or state with periodic routing.
+// TLS. It only reads GitHub and shares no state with periodic routing, which
+// reads this config's enrollment for hosted-first repositories.
 package controller
 
 import (
@@ -56,6 +57,10 @@ type file struct {
 	PollInterval    *time.Duration    `yaml:"poll_interval"`
 	Freeze          bool              `yaml:"freeze"`
 	Owners          []fileOwner       `yaml:"owners"`
+	// BillingAccounts maps a hosted provider to the billing accounts the
+	// operator confirmed, each to the one owner that may spend it on enrolled
+	// routes. Only periodic routing reads it.
+	BillingAccounts map[string]map[string]string `yaml:"billing_accounts"`
 }
 
 type fileOwner struct {
@@ -102,18 +107,9 @@ func Load(path string) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := ReadFile(path, 0o022)
+	f, err := read(path)
 	if err != nil {
 		return nil, err
-	}
-	var f file
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
-		return nil, fmt.Errorf("%s: only one YAML document is allowed", path)
 	}
 	c, err := f.load(time.Now())
 	if err != nil {
@@ -122,9 +118,143 @@ func Load(path string) (*Controller, error) {
 	return c, nil
 }
 
-func (f file) load(now time.Time) (*Controller, error) {
-	if !f.Enabled {
+func read(path string) (file, error) {
+	var f file
+	raw, err := ReadFile(path, 0o022)
+	if err != nil {
+		return f, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil {
+		return f, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
+		return f, fmt.Errorf("%s: only one YAML document is allowed", path)
+	}
+	return f, nil
+}
+
+// EnrolledScope returns what the config at path enrolls for one owner, so
+// periodic routing sends only those repositories to the shared label. It opens no
+// key, certificate or credential and contacts nothing. Registering runners takes
+// Enrollments.Add, which also reads the owner's credential.
+func EnrolledScope(path, login string) (collect.QueueScope, error) {
+	none := collect.QueueScope{}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return none, err
+	}
+	f, err := read(path)
+	if err != nil {
+		return none, err
+	}
+	scopes, err := f.scopes()
+	if err != nil {
+		return none, fmt.Errorf("%s: %w", path, err)
+	}
+	hasInfra := slices.ContainsFunc(f.Owners, func(o fileOwner) bool { return o.InfrastructureLabel != "" })
+	switch {
+	case f.CasaOnly:
+		return none, fmt.Errorf("%s: casa_only is a dedicated trial pool", path)
+	case f.JobMemoryMiB <= 0 || !f.StudioOnly && f.JobMemoryMiB > dispatch.MaxSharedMiB:
+		return none, fmt.Errorf("%s: job_memory_mib must be positive and at most %d when sharing with Casa", path, dispatch.MaxSharedMiB)
+	case f.StudioOnly && (hasInfra || len(f.Hosts) != 1 || f.Hosts[dispatch.Studio] == ""):
+		return none, fmt.Errorf("%s: studio_only needs only the Studio certificate and no infrastructure_label", path)
+	case !f.StudioOnly && !hasInfra:
+		return none, fmt.Errorf("%s: one owner must set infrastructure_label", path)
+	}
+	for i, o := range f.Owners {
+		if strings.EqualFold(o.Login, login) {
+			return scopes[i], nil
+		}
+	}
+	return none, fmt.Errorf("%s does not enroll owner %s", path, login)
+}
+
+// hostedProviders are the providers billing_accounts can name.
+var hostedProviders = []string{"github", "blacksmith"}
+
+// Unbilled returns why owner login must not spend each hosted provider on
+// enrolled routes, going by the config at path. A provider it may spend has no
+// entry. Missing or contradictory evidence never leaves a provider spendable.
+func Unbilled(path, login string) map[string]string {
+	var f file
+	path, err := filepath.Abs(path)
+	if err == nil {
+		f, err = read(path)
+	}
+	if err == nil {
+		_, err = f.scopes()
+	}
+	why := map[string]string{}
+	for _, provider := range hostedProviders {
+		if err != nil {
+			why[provider] = "billing accounts not read: " + err.Error()
+		} else if reason := f.unbilled(provider, login); reason != "" {
+			why[provider] = reason
+		}
+	}
+	return why
+}
+
+func (f file) unbilled(provider, login string) string {
+	designated := map[string][]string{} // account to owner logins
+	var mine []string
+	for name, owner := range f.BillingAccounts[provider] {
+		account := strings.ToLower(strings.TrimSpace(name))
+		designated[account] = append(designated[account], owner)
+		if strings.EqualFold(owner, login) {
+			mine = append(mine, account)
+		}
+	}
+	// Map order must not change the reason from one check to the next.
+	slices.Sort(mine)
+	switch {
+	case len(mine) == 0:
+		return "billing_accounts designates no " + provider + " billing account to this owner"
+	case slices.ContainsFunc(mine, func(account string) bool { return len(designated[account]) > 1 }):
+		return "billing_accounts lists this owner's " + provider + " billing account twice"
+	case len(mine) > 1:
+		return "billing_accounts designates this owner for more than one " + provider + " billing account"
+	case mine[0] == "":
+		return "billing_accounts has a blank " + provider + " billing account"
+	}
+	return ""
+}
+
+// scopes checks the settings that name no file, and returns each owner's
+// enrollment in config order.
+func (f file) scopes() ([]collect.QueueScope, error) {
+	switch {
+	case !f.Enabled:
 		return nil, errors.New("the controller is disabled; set enabled: true to opt in")
+	case CheckLabel(f.Label) != nil:
+		return nil, CheckLabel(f.Label)
+	case len(f.Owners) == 0 || len(f.Owners) > maxOwners:
+		return nil, fmt.Errorf("owners must list one to %d owners", maxOwners)
+	}
+	for provider := range f.BillingAccounts {
+		if !slices.Contains(hostedProviders, provider) {
+			return nil, fmt.Errorf("billing_accounts accepts github and blacksmith, not %q", provider)
+		}
+	}
+	var scopes []collect.QueueScope
+	var enrolled Enrollments
+	for _, o := range f.Owners {
+		scope, err := enrolled.Scope(f.Label, o.Enrollment)
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
+}
+
+func (f file) load(now time.Time) (*Controller, error) {
+	scopes, err := f.scopes()
+	if err != nil {
+		return nil, err
 	}
 	c := &Controller{state: f.State, profile: f.Profile, freeze: f.Freeze, poll: defaultPoll, hosts: map[string]*x509.Certificate{},
 		cfg: dispatch.Config{Writer: f.Writer, Owners: map[int64]dispatch.Owner{}, Needs: map[string]int{f.Profile: f.JobMemoryMiB}, CasaOnly: f.CasaOnly, StudioOnly: f.StudioOnly}}
@@ -136,10 +266,6 @@ func (f file) load(now time.Time) (*Controller, error) {
 		return nil, fmt.Errorf("poll_interval must be between %s and %s", minPoll, maxPoll)
 	case f.Writer == "" || f.Profile == "":
 		return nil, errors.New("writer and profile are required")
-	case CheckLabel(f.Label) != nil:
-		return nil, CheckLabel(f.Label)
-	case len(f.Owners) == 0 || len(f.Owners) > maxOwners:
-		return nil, fmt.Errorf("owners must list one to %d owners", maxOwners)
 	case f.CasaOnly && f.StudioOnly:
 		return nil, errors.New("studio_only and casa_only conflict")
 	case f.StudioOnly && (len(f.Hosts) != 1 || f.Hosts[dispatch.Studio] == ""):
@@ -152,16 +278,15 @@ func (f file) load(now time.Time) (*Controller, error) {
 	if err := StatePath(f.State); err != nil {
 		return nil, fmt.Errorf("state: %w", err)
 	}
-	var err error
 	if c.listen, err = f.listenAddress(); err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
 	if err := c.identities(f, now); err != nil {
 		return nil, err
 	}
-	var enrolled Enrollments
-	for _, o := range f.Owners {
-		token, scope, err := enrolled.Add(f.Label, o.Enrollment)
+	var credentials Enrollments
+	for i, o := range f.Owners {
+		token, err := credentials.Token(o.Enrollment)
 		if err != nil {
 			return nil, err
 		}
@@ -170,11 +295,11 @@ func (f file) load(now time.Time) (*Controller, error) {
 			return nil, fmt.Errorf("owner %s: signing_key: %w", o.Login, err)
 		}
 		d := dispatch.Owner{Key: key, Infrastructure: o.InfrastructureLabel != ""}
-		for _, r := range scope.Repos {
+		for _, r := range scopes[i].Repos {
 			d.Repos = append(d.Repos, r.ID)
 		}
 		c.cfg.Owners[o.ID] = d
-		c.owners = append(c.owners, owner{id: o.ID, login: o.Login, token: token, org: o.Organization, scope: scope})
+		c.owners = append(c.owners, owner{id: o.ID, login: o.Login, token: token, org: o.Organization, scope: scopes[i]})
 	}
 	return c, nil
 }

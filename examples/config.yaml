@@ -21,6 +21,17 @@ owner: your-org
 # Private repositories whose CI_RUNNER uses only the configured fallback label.
 # fallback_only_repositories: [example-infra]
 
+# Opt-in: private Linux repositories whose CI_RUNNER spends confirmed free hosted
+# minutes first, then waits on hosted_first_label. Read docs/reference.md first.
+# hosted_first_repositories: [example-service]
+# The dynamic-capacity controller's label, and its config that enrolls them.
+# hosted_first_label: zerobill-shared
+# hosted_first_controller: /etc/zerobill-controller/controller.yaml
+# Hosted providers you confirmed reject paid usage. zerobill does not check this.
+# spending_blocked_providers: [github]
+# Minutes claimed for each unfinished hosted job. Required with hosted-first.
+# hosted_job_minutes: 10
+
 # Percentage of the GitHub Actions allowance to keep in reserve. Zero uses the full allowance.
 # Keep a reserve, such as 5, unless a GitHub budget blocks paid usage. Unset means 5.
 github_reserve_percent: 0

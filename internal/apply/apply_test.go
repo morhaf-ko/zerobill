@@ -139,3 +139,101 @@ func TestReconcileRetriesFailedVariableAndRepairsDrift(t *testing.T) {
 	values["BOT_RUNNER"] = "drift"
 	check("BOT_RUNNER", 2*time.Minute, true, true, false)
 }
+
+// Reconcile remembers a write for five minutes, so Verify must read regardless and
+// forget the memory when the value differs.
+func TestVerifyReadsPastARememberedWrite(t *testing.T) {
+	value, reads := "home-ci", 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			var in struct{ Value string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			value = in.Value
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reads++
+		fmt.Fprintf(w, `{"value":%q}`, value)
+	}))
+	defer srv.Close()
+	gh := github.New("t")
+	gh.BaseURL = srv.URL
+	writer := &Writer{GH: gh}
+	at := time.Date(2026, 11, 7, 0, 0, 0, 0, time.UTC)
+	reconcile := func() bool {
+		changed, err := writer.Reconcile("acme/app", "CI_RUNNER", "ubuntu-latest", at, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
+	}
+	reconcile()
+	value = "home-ci"
+	if before := reads; reconcile() || reads != before {
+		t.Fatalf("expected the remembered write to skip the read")
+	}
+	if err := writer.Verify("acme/app", "CI_RUNNER", "ubuntu-latest"); err == nil {
+		t.Fatal("verified a value that is not there")
+	}
+	if !reconcile() || writer.Verify("acme/app", "CI_RUNNER", "ubuntu-latest") != nil {
+		t.Fatalf("value %q was not repaired", value)
+	}
+}
+
+func TestReadNeedsAListingToCallAVariableAbsent(t *testing.T) {
+	type answer struct {
+		status int
+		body   string
+	}
+	missing := answer{http.StatusNotFound, ""}
+	for name, tt := range map[string]struct {
+		get    answer
+		pages  []answer
+		want   string
+		absent bool
+	}{
+		"present":            {get: answer{200, `{"value":"x"}`}, want: "x"},
+		"read fails":         {get: answer{500, ""}},
+		"confirmed absent":   {get: missing, pages: []answer{{200, `{"total_count":1,"variables":[{"name":"OTHER"}]}`}}, absent: true},
+		"no access":          {get: missing, pages: []answer{missing}},
+		"listing forbidden":  {get: missing, pages: []answer{{403, ""}}},
+		"listed after all":   {get: missing, pages: []answer{{200, `{"total_count":1,"variables":[{"name":"ci_runner"}]}`}}},
+		"short listing":      {get: missing, pages: []answer{{200, `{"total_count":2,"variables":[{"name":"OTHER"}]}`}}},
+		"no count":           {get: missing, pages: []answer{{200, `{"variables":[]}`}}},
+		"on the second page": {get: missing, pages: []answer{{200, `{"total_count":2,"variables":[{"name":"A"}]}`}, {200, `{"total_count":2,"variables":[{"name":"CI_RUNNER"}]}`}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := tt.get
+				if r.URL.Path == "/repos/o/r/actions/variables" {
+					page := 0
+					if r.URL.Query().Get("page") == "2" {
+						page = 1
+					} else if len(tt.pages) > 1 {
+						w.Header().Set("Link", "<"+srv.URL+r.URL.Path+`?page=2>; rel="next"`)
+					}
+					reply = tt.pages[page]
+				}
+				w.WriteHeader(reply.status)
+				fmt.Fprint(w, reply.body)
+			}))
+			defer srv.Close()
+			gh := github.New("t")
+			gh.BaseURL = srv.URL
+			got, err := (&Writer{GH: gh}).Read("o/r", "CI_RUNNER")
+			switch {
+			case tt.want != "":
+				if err != nil || got == nil || *got != tt.want {
+					t.Fatal(got, err)
+				}
+			case tt.absent:
+				if err != nil || got != nil {
+					t.Fatal(got, err)
+				}
+			case err == nil:
+				t.Fatalf("guessed %v", got)
+			}
+		})
+	}
+}

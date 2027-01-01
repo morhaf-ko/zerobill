@@ -28,16 +28,21 @@ comments out optional defaults and leaves existing configs untouched. It does no
 | `self_hosted_fallback_name_prefix` | Optional. Like `self_hosted_name_prefix`, for the fallback label. The two prefixes must not overlap. |
 | `hosted_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` may use only hosted VMs. |
 | `fallback_only_repositories` | Private repository names under `owner` whose `CI_RUNNER` uses only the fallback pool. Requires `self_hosted_fallback_label`. |
+| `hosted_first_repositories` | Opt-in. Private Linux repository names whose `CI_RUNNER` prefers free hosted minutes. Requires `hosted_first_label`, `hosted_first_controller` and `hosted_job_minutes`. See [hosted-first repositories](#hosted-first-repositories). |
+| `hosted_first_label` | The [dynamic-capacity controller](controller.md)'s `label`. Only hosted-first repositories are routed to it. It must differ from both self-hosted labels and from hosted, default and waiting labels. |
+| `hosted_first_controller` | Path of the controller config that enrolls the hosted-first repositories. ZeroBill reads its enrollment and [billing accounts](#billing-accounts), and opens none of the keys or tokens it names. |
+| `spending_blocked_providers` | `github`, `blacksmith` or both: the providers you confirmed reject paid usage. Hosted-first repositories use no other hosted provider. |
+| `hosted_job_minutes` | Minutes claimed for each unfinished hosted job, or its elapsed time if longer. Integer from 1 to 360, with no default. |
 | `blacksmith` | `true` to use Blacksmith's free minutes too. |
 | `github_reserve_percent` | Percentage kept back from the GitHub Actions allowance. Integer from 0 to 99. `zerobill init` writes 0, which uses the full allowance; when unset, it is 5. Keep 5 unless a GitHub budget blocks paid usage, because usage reports can lag. See [blocked jobs near the limit](../README.md#routing-and-spending-protection). |
 | `blacksmith_reserve_percent` | Percentage kept back from the Blacksmith allowance. Integer from 0 to 99. Defaults to 0, which uses the full allowance. |
 | `check_interval` | Availability and usage polling interval, default `5m`; accepts `1m` to `1h`. Restart the service after config changes. |
 | `queue_timeout` | Treat a self-hosted pool as unavailable once a job waits longer, default `2m`; accepts `1m` to `1h`. |
 | `alert_remaining_percent` | Warn at this percentage of each full hosted allowance remaining. Default 20; integer 0–99; 0 disables warnings. Choose a value above the reserves of enabled providers for advance notice. |
-| `notify` | An [ntfy](https://ntfy.sh/) topic, Discord or Slack webhook, or other URL that accepts a plain-text POST. Routing changes trigger messages even in preview, where they end in `[log only]`. Zerobill logs failed deliveries of routing messages without retrying them. It sends low-capacity warnings only with `--apply` and complete reads. Zerobill records each successful warning once per provider, owner and UTC month and retries failed warnings on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
+| `notify` | An [ntfy](https://ntfy.sh/) topic, Discord or Slack webhook, or other URL that accepts a plain-text POST. Routing changes trigger messages even in preview, where they end in `[log only]`, except in a [hosted-first shadow](#hosted-first-shadow). Zerobill logs failed deliveries of routing messages without retrying them. It sends low-capacity warnings only with `--apply` and complete reads. Zerobill records each successful warning once per provider, owner and UTC month and retries failed warnings on the next successful check. Changing the threshold or webhook does not reset a sent warning. |
 
-Use unqualified repository names in both lists. Names are case-insensitive, and
-a repository can appear in only one list. For `fallback_only_repositories`, use
+Use unqualified repository names in all three lists. Names are case-insensitive,
+and a repository can appear in only one list. For `fallback_only_repositories`, use
 a label unique to your fallback pool. ZeroBill rejects built-in hosted runner
 label patterns, Blacksmith runner labels, and case-insensitive matches for the
 primary or waiting label. Use a label distinct from any custom hosted runner
@@ -47,7 +52,9 @@ Containers can set `ZEROBILL_OWNER`, `ZEROBILL_SELF_HOSTED_LABEL`,
 `ZEROBILL_SELF_HOSTED_NAME_PREFIX`, `ZEROBILL_BLACKSMITH` (`true`),
 `ZEROBILL_SELF_HOSTED_ON_DEMAND` (`true`), `ZEROBILL_SELF_HOSTED_FALLBACK_LABEL`,
 `ZEROBILL_SELF_HOSTED_FALLBACK_NAME_PREFIX`, `ZEROBILL_HOSTED_ONLY_REPOSITORIES` and
-`ZEROBILL_FALLBACK_ONLY_REPOSITORIES` (both comma-separated lists),
+`ZEROBILL_FALLBACK_ONLY_REPOSITORIES`, `ZEROBILL_HOSTED_FIRST_REPOSITORIES`,
+`ZEROBILL_SPENDING_BLOCKED_PROVIDERS` (comma-separated lists),
+`ZEROBILL_HOSTED_JOB_MINUTES`, `ZEROBILL_HOSTED_FIRST_LABEL`, `ZEROBILL_HOSTED_FIRST_CONTROLLER`,
 `ZEROBILL_GITHUB_RESERVE_PERCENT`, `ZEROBILL_BLACKSMITH_RESERVE_PERCENT`, `ZEROBILL_ALERT_REMAINING_PERCENT`,
 `ZEROBILL_CHECK_INTERVAL`, `ZEROBILL_QUEUE_TIMEOUT` and `ZEROBILL_NOTIFY` instead; when `ZEROBILL_OWNER` is set
 the file is not read. Reserve defaults and ranges are the same in both forms.
@@ -64,6 +71,9 @@ State lives in `~/.local/state/zerobill` (`$XDG_STATE_HOME/zerobill`): a cache o
 month's jobs, the latest status snapshot, the last applied decision per variable,
 and pauses. Give each owner its own XDG_STATE_HOME, credential, API quota,
 billing allowance and notification destination. Run one writer per owner.
+`run --apply` locks `apply.lock` in that directory and exits if another process
+holds it. The lock cannot see a controller with another state directory or on
+another host.
 The controller rejects a recovery journal or repository list that names another
 owner. On a mismatch, restore the original state directory for each owner.
 Preserve pending recovery records until their original controller reconciles them.
@@ -110,6 +120,428 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 | Sharing | Among usable free tiers, the one with the smallest share used, so all last the month |
 | Nothing usable | With a fallback pool, jobs wait on its label and start when it is free or back online. Without one, or while it is paused, they queue on reserved label `zerobill-wait`. Never assign this label to a runner. |
 | Interval | `check_interval`, default 5 minutes |
+
+## Hosted-first repositories
+
+Hosted-first is off unless you list repositories. It needs the
+[dynamic-capacity controller](controller.md). The [host](host-agent.md) can
+start isolated Linux guests on Studio when you enable `start_guests` and configure
+Tart. Verify billing protection and fallback together in a private trial before
+enrolling additional repositories.
+
+```yaml
+hosted_first_repositories: [example-service]
+hosted_first_label: zerobill-shared
+hosted_first_controller: /etc/zerobill-controller/controller.yaml
+spending_blocked_providers: [github]
+hosted_job_minutes: 10
+```
+
+Enrollment changes one variable, `CI_RUNNER`, in the listed repositories:
+
+1. The least used eligible hosted provider, with the same reserves, pauses and
+   15-minute hold as other hosted choices.
+2. Otherwise `hosted_first_label`, even with no listener. A job queued there is
+   what makes the controller start one.
+3. `zerobill-wait` only while the pool, provider name `shared`, is paused.
+
+`self_hosted_label` and the fallback pool are never used for these repositories.
+Every other repository and variable keeps its existing order and numbers. Public
+repositories are ignored.
+
+### Verified writes
+
+After a write to an enrolled repository, ZeroBill reads `CI_RUNNER` again. Until
+a read returns the label it wrote, the log reports `write not verified`, the
+route is not recorded as applied or written, and no run is recovered on that
+variable. The next check writes and reads again. If the unconfirmed label is a
+hosted one, the log warns that the repository `may route to` it, and `notify`
+receives that once.
+
+Before its first write, ZeroBill saves the value it found in `applied.json`,
+under `hosted_variables` as `previous`. `null` means the repository had no
+variable. GitHub also answers `404` when the token cannot see a repository, so
+absence counts only when listing the repository's variables succeeds without
+`CI_RUNNER`. If ZeroBill cannot read or save the value, it writes nothing.
+Anyone who can write the variable chooses that string, so ZeroBill never copies it
+into the log or a `notify` message, and never writes a label because it was
+recorded.
+
+### What the controller must be able to verify
+
+Before each write, ZeroBill checks that the controller would accept the
+repository's jobs. A repository that fails gets no `CI_RUNNER` write and no
+recovery. It keeps the value it has, the log reports `refused` with the reason,
+and other repositories route as usual. It must pass all of these:
+
+- The controller config at `hosted_first_controller` is enabled, its `label` is
+  `hosted_first_label`, and it enrolls the owner and the repository.
+- Studio-only routing requires a positive `job_memory_mib`, only the Studio
+  certificate pin and no `infrastructure_label`. The two-host pool allows at
+  most 2560 MiB and requires an infrastructure label distinct from the pool
+  label. The dedicated Casa trial cannot receive hosted overflow.
+- The repository has the enrolled numeric ID and owner ID, and is private and not
+  archived.
+- On the default branch, no job calls a reusable workflow.
+- Every workflow with a job that could queue on the pool is triggered only by
+  `push` or `workflow_dispatch` and is at a reviewed blob SHA. A job could queue
+  there unless `runs-on` has a literal label no listener has, or is exactly
+  `${{ vars.BOT_RUNNER }}` or `${{ vars.HOSTED_VM_RUNNER }}`. Runner groups and
+  other expressions count.
+
+So a repository whose pull request checks read `CI_RUNNER` cannot enroll. Give
+those jobs a fixed hosted label first, or leave the repository on its usual route.
+
+Before recovery moves a run onto the pool, ZeroBill also applies the controller's
+[run rules](#queue-bridge-for-the-shared-label) to that run. A run that fails
+them stays parked.
+
+ZeroBill cannot check these, so check them yourself:
+
+- every enrolled job runs on Linux and fits in `job_memory_mib`;
+- the hosts guarantee `job_memory_mib` with every slot full. Only the running
+  controller sees that, and offers nothing while it cannot prove it;
+- no other runner or workflow uses the pool's label;
+- the controller is running. ZeroBill reads its config file, not its state;
+- the hosted tiers can run these jobs.
+
+A check of the default branch cannot see other branches. The controller verifies
+each run at its own commit and withholds the whole repository if one run fails,
+so a branch that adds an unsupported trigger delays that repository's jobs on the
+pool until the run ends.
+
+`run` adopts the enrollment it reads when it starts, and reads the config again
+on every check. It refuses every hosted-first repository while the file cannot be
+read or is invalid, or while it enrolls this owner differently than at start: its
+label, IDs, infrastructure label, repositories or reviewed SHAs, with reordering
+counted as a change. Undoing the edit resumes routing on the next
+check. To adopt it, restart the controller and `run`. Only
+[`billing_accounts`](#billing-accounts) changes without a restart. An edit made
+during a check takes effect on the next one.
+
+### Billing accounts
+
+An allowance belongs to a billing account. Two owners can share one, and two
+logins do not prove two accounts. The controller config therefore names, for each
+hosted provider, the billing accounts you confirmed and the one owner that may
+spend each on hosted-first routes:
+
+```yaml
+billing_accounts:
+  github:
+    org-billing: example-org        # billing account: designated owner's login
+    personal-billing: example-person
+  blacksmith:
+    org-billing: example-org
+```
+
+The account name is your own. GitHub's billing usage report names organizations,
+not the account that pays, so ZeroBill cannot look it up. It ignores case and
+surrounding spaces, and cannot tell that two different names are one account.
+
+A provider takes no new hosted-first work for an owner, and the log gives a
+`billing_accounts` reason, when:
+
+- no account designates that owner, as for every further owner of a shared one;
+- the owner is designated for two accounts of that provider;
+- the owner's account is listed twice under two spellings, or is blank.
+
+The route then takes another eligible provider or `hosted_first_label`. A config
+that `run` cannot read, or that fails its checks,
+[refuses the repositories](#what-the-controller-must-be-able-to-verify) instead,
+at start and on any later check, so they keep their current value, which can be a
+hosted label. Providers are independent of each other, and
+`spending_blocked_providers` is still required.
+
+Before you designate an account, confirm these yourself:
+
+1. On each owner's GitHub billing page, which account pays. Give one account one
+   name. A budget with
+   [stop usage](https://docs.github.com/en/billing/how-tos/set-up-budgets), or no
+   payment method, is what blocks paid GitHub usage.
+2. For Blacksmith, which serves
+   [organizations only](https://docs.blacksmith.sh/introduction/quickstart), the
+   organization's billing, and a GitHub Actions
+   [spend limit](https://docs.blacksmith.sh/blacksmith-administration/spend-limits)
+   set to `Block new work`. A new limit only notifies.
+3. That every owner's `run` reads the same file. Two copies can designate two
+   owners for one account.
+4. With `run` without `--apply` for each owner, that only the designated one
+   lacks the `billing_accounts` reason for that provider.
+
+To move a designation, remove the old entry, wait for a check of the old owner's
+`run` to show the reason, then add the new one.
+
+The designation limits hosted-first routes and nothing else:
+
+- every owner's other routes, including unlisted `CI_RUNNER` repositories,
+  `hosted_only_repositories`, `BOT_RUNNER` and `HOSTED_VM_RUNNER`, still choose
+  hosted providers, and fixed hosted labels in workflows still spend them;
+- a `run` without hosted-first repositories never reads the file;
+- the designated owner counts only its own jobs and billing report. It does not
+  see what another owner spends on a shared account. To stop that spending, run
+  `zerobill pause github` or `pause blacksmith` for the other owner, and check
+  its fixed labels. The reserve and the provider's spending block are the
+  remaining protection.
+
+### Hosted usage
+
+A hosted provider is eligible only if you list it in
+`spending_blocked_providers` and the owner is designated for its
+[billing account](#billing-accounts). That list is your confirmation: ZeroBill
+does not read provider budgets. To withdraw a confirmation, remove it and
+restart. The credential must see every private repository of the owner, or their
+queued and running jobs go unclaimed.
+
+ZeroBill counts finished jobs plus a claim for each billable queued or running
+hosted job across the owner's repositories: `hosted_job_minutes`, or the elapsed
+time if longer, scaled by vCPU/2 for Blacksmith. For GitHub it takes the larger
+of the billing report and the finished job history, then adds the claims.
+
+In the log, `observed.github.claimed_minutes` and
+`observed.blacksmith.claimed_minutes` are what hosted-first routes deduct on top
+of `used_minutes` for unfinished and not yet billed jobs. Their sum is what those
+routes compare with the allowance. A zero is reported, and the field is absent
+when nothing was accounted. While the provider is ineligible because its usage cannot be proven, treat it as
+a lower bound. `status --refresh` prints the same figure under its capacity table.
+
+Jobs from earlier runs that finish this month count too, in full. GitHub
+[cancels a run after 35 days](https://docs.github.com/en/actions/reference/limits),
+approval waits included, and
+[allows a rerun for 30 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs),
+so ZeroBill reads the runs created since the first of last month, and those of any
+status created up to 65 days before this month. It also reads older runs still
+queued or running. Each check therefore lists the runs from before last month once
+per repository, or day by day when that range holds more than 1,000, and reads the
+jobs of the unfinished ones. The first check of a month also reads the jobs of
+earlier runs that were unfinished or unseen when the old month ended.
+
+A hosted provider is ineligible while its usage cannot be proven:
+
+- for GitHub, a private job ran this month, or is waiting, on a hosted runner
+  other than standard Linux, such as Windows, macOS or ARM;
+- for Blacksmith, a job did the same on a Windows or macOS runner;
+- for GitHub, the billing report lists Actions minutes under another SKU than
+  `Actions Linux` outside your public repositories, or any Actions minutes with a
+  net amount above zero;
+- for GitHub, the plan cannot be read during the current check, or is not `free`, `pro` or `team`: an
+  enterprise or unrecognized plan may share its allowance with other
+  organizations;
+- a job that ran has no start or end time;
+- GitHub cannot list a run's jobs, or lists fewer runs or jobs than it counts.
+
+A failed read still blocks every write. A variable can then stay on a hosted
+label, so the log warns that it `still routes to` that label, and `notify`
+receives the warning once until the route can be updated again.
+
+Claims cannot cover jobs GitHub has not created yet, such as those waiting on
+`needs`, or a `requested`, `pending` or `waiting` run that lists no job. Nothing
+says how many there will be or where they will run. A run deleted before ZeroBill
+read it is missed, and one created or rerun during a check may count only from the
+next. The provider's spending block is what stops charges.
+
+`hosted_runs` in the log lists, once per run attempt, jobs of enrolled
+repositories on hosted labels that ZeroBill leaves alone:
+
+- a queued job whose provider takes no new work, with the reason;
+- a job that finished without reaching a runner and was not skipped or cancelled;
+- a run that failed without listing any job.
+
+ZeroBill cannot tell why the last two failed. A spending block is one
+possibility, and nothing it reads confirms that. It never reruns them. With
+`run --apply` and `notify`, it also sends them once. Only failures from the last
+48 hours are listed. If the provider did block them, pause it, and rerun the jobs
+yourself once `CI_RUNNER` shows capacity.
+
+### Recovery
+
+ZeroBill never cancels, force-cancels or reruns a run with a job waiting or
+running on `hosted_first_label`, whether the pool is full, asleep, withdrawn or
+offline, and whether or not the repository is still enrolled. GitHub cancels a job
+that waits 24 hours for a self-hosted runner.
+
+`run --apply` records each pool label in `applied.json` before it routes anything
+there, and keeps the record with no expiry. A later config that drops the label,
+or gives it to `self_hosted_label` or the fallback, still recovers nothing queued
+on it. A recovery already in progress finishes: a rerun sent to the pool is
+confirmed there, and a run only cancelled so far restarts on the route the new
+config selects. Deleting the state directory removes this protection.
+
+Runs parked on `zerobill-wait` recover as described below, including onto the pool
+when no listener is registered. Runs stalled on `self_hosted_label` recover as
+before. During a hosted incident, run `zerobill pause github` or
+`pause blacksmith`: later jobs take another tier or the pool, and queued jobs
+keep theirs.
+
+### Cutover
+
+1. Pick a new label. Check that no runner or workflow uses it.
+2. Enroll the repositories in the controller config with their reviewed blob
+   SHAs, add your confirmed [billing accounts](#billing-accounts), then start the
+   controller ([commands](controller.md#commands)).
+3. Note each repository's `CI_RUNNER` value (see
+   [restoring a recorded value](#restoring-a-recorded-value)).
+4. Add the settings above and run `zerobill run` without `--apply`. This is a
+   [shadow check](#hosted-first-shadow): it writes no file and sends no message.
+   From the second check, after workflow discovery, each repository that would be
+   refused appears in `warnings` with the reason.
+5. Restart `run --apply` with the same state directory, with one repository first.
+
+In a container, mount the controller config read-only at
+`hosted_first_controller`. Like the controller, ZeroBill requires it to belong to
+its own user or root and not be writable by others.
+
+### Rolling back
+
+Move routing first and keep the controller running until the pool's queue is
+empty, then [freeze and stop it](controller.md#rollback). Removing a repository
+from the list returns it to the usual routing. Restoring a recorded value puts
+back what `CI_RUNNER` held before, and only lasts while `run` stays stopped.
+
+#### Returning to the usual routing
+
+Remove the repository from the list and restart `run --apply` with the same state
+directory. A rollback has two parts, tracked separately:
+
+1. **The usual route resumes.** ZeroBill writes what the usual order selects now
+   and reads it back. Until that read returns the label, each check warns
+   `hosted-first rollback not verified`, across restarts, `notify` receives it
+   once and no run is recovered on the variable. After it, the repository routes
+   like any other.
+2. **The recorded value is restored.** This is complete only when a read after
+   part 1 finds the recorded value, or confirms there is no variable if there was
+   none. It completes at once when the usual route selects the recorded value.
+   Otherwise each check warns `hosted-first exact restoration pending` and
+   `notify` receives it once. The warning changes no route and does not mark the
+   check incomplete. ZeroBill does not write the recorded value or delete the
+   variable: [restore it yourself](#restoring-a-recorded-value) if you want it
+   back. No setting dismisses the warning.
+
+Enrolling the repository again while restoration is pending keeps the recorded
+value. Once restoration is verified, the next enrollment records the value found
+then.
+
+If no workflow on the default branch reads `CI_RUNNER` any more, ZeroBill writes
+nothing there, so only the second part applies.
+
+Jobs already queued on the pool keep that label and are never recovered, so leave
+the repository enrolled in the controller until they finish. To stop new jobs from
+reaching the pool while keeping the enrollment, run `zerobill pause shared`
+instead.
+
+#### Older releases
+
+A release without these settings does not fail on them when the config comes from
+the environment: it ignores `ZEROBILL_HOSTED_FIRST_*`,
+`ZEROBILL_SPENDING_BLOCKED_PROVIDERS` and `ZEROBILL_HOSTED_JOB_MINUTES`, applies
+the usual routing to the enrolled repositories, which can select a hosted label
+with no confirmed spending block, and recovers their parked jobs on that basis. It
+does not read `hosted_first_label`, so it leaves runs queued there alone unless
+you name that label as one of its self-hosted labels. A YAML config fails to load
+on the unknown keys, but `ZEROBILL_OWNER` replaces the file.
+
+An older release also ignores the recorded pool labels and previous values, and
+can drop them when it saves `applied.json`.
+
+Before you downgrade, follow the rollback above with the current release, stop
+`run`, and remove the `ZEROBILL_HOSTED_FIRST_*` settings.
+
+#### Restoring a recorded value
+
+ZeroBill records the value under `hosted_variables` in `applied.json`, in the
+state directory. Deleting that directory loses it, so also note it yourself before
+you enroll, and check that a job ran on that label:
+
+```sh
+gh variable get CI_RUNNER --repo OWNER/REPO
+```
+
+To have ZeroBill verify the restoration, first remove the repository from
+`hosted_first_repositories` and let `run` confirm the usual route: the
+`rollback not verified` warning is gone. A value restored before that is replaced
+without counting. Then read the record, using the repository name in lower case:
+
+```sh
+recorded=$(jq -er '.hosted_variables["owner/repo"].previous' applied.json) &&
+  printf '%q\n' "$recorded"
+```
+
+Treat the value as untrusted: look at it before you use it, and keep it quoted.
+The command prints nothing when the record is `null`. There was no variable then:
+keep it while a workflow reads it, and delete it yourself only if none does.
+
+To restore it:
+
+1. Check the log and the `cancelled` entries in `applied.json` for pending
+   recoveries. Stopping the
+   controller between a cancellation and its rerun leaves that run cancelled, so
+   let them finish or take them over yourself.
+2. Stop the applied controller and confirm the process has exited, for example
+   with `systemctl --user status zerobill` or `docker compose ps`. You are now the
+   only writer. Every repository of this owner keeps its last value until the
+   controller runs again, including hosted labels that keep spending.
+3. Check that the recorded value is still safe today. Do not write it otherwise:
+
+   | Recorded value | Write it only if |
+   | --- | --- |
+   | Your self-hosted label | A runner with that label is online, and this repository may use it. The fallback label stays with the repositories already allowed. |
+   | `hosted_first_label` | The controller is running and still enrolls this repository. |
+   | `ubuntu-latest` or a Blacksmith label | The provider's spending block is on, the provider has free minutes left and has no open incident. |
+   | `zerobill-wait` | Always free of charge. Jobs queued on it do not start while the controller is stopped. |
+   | Anything else | You can name the runners that serve it and what they cost. |
+
+   If it is not safe, write `zerobill-wait` instead. The restoration then stays
+   pending.
+4. Write it and read it back. The read must return the value you wrote:
+
+   ```sh
+   gh variable set CI_RUNNER --repo OWNER/REPO --body "$recorded"
+   gh variable get CI_RUNNER --repo OWNER/REPO
+   ```
+
+5. Start `run` again. Its first check after workflow discovery reads the variable
+   before writing and logs `read back as recorded`. It then writes the usual
+   route, as described below.
+
+These commands need the variable access that `run --apply` already uses. Queued
+jobs keep their labels, and nothing is cancelled. Keep the controller running for
+jobs on the pool: GitHub cancels a job that waits 24 hours for a self-hosted
+runner.
+
+Starting `run` again replaces the recorded value: with the usual routing
+if you removed the repository from `hosted_first_repositories`, and with
+hosted-first routing if it is still listed. ZeroBill has no setting that keeps one
+repository's literal value while it routes the others.
+
+The repository tests rehearse both rollbacks against recorded responses. They
+cannot show these, which need your own evidence on a private canary:
+
+- a job ran on the recorded value before you enrolled;
+- `run` and any other writer are stopped;
+- runners, spending block, free minutes and incidents at the time you restore;
+- GitHub's read after your write, and that the queued jobs later ran.
+
+### Not verified against a real bill
+
+Tests serve recorded responses. No real account has confirmed that:
+
+- the billing report names standard Linux minutes `Actions Linux`, names a
+  repository as `name` or `owner/name`, or reports zero `netAmount` for included
+  and public usage. GitHub documents the fields, not these values;
+- the plan is reported as `free`, `pro` or `team` for every account with its own
+  allowance, or how enterprise organizations share theirs. GitHub's REST and
+  billing pages do not say;
+- how far the report lags behind finished jobs;
+- a budget that stops usage rejects the next job. ZeroBill reads no budget;
+- Blacksmith bills the minutes ZeroBill estimates, or shares its free tier the way
+  your confirmation assumes;
+- the report leaves out self-hosted minutes. A separate minutes SKU for them would
+  keep GitHub ineligible;
+- GitHub's run and job counts always match what it lists. If they do not, hosted
+  tiers stay ineligible and jobs wait on the pool's label.
+
+Check these on a private canary with a spending block in place before relying on
+hosted-first routing.
 
 ## Hosted balancing and outages
 
@@ -297,7 +729,9 @@ not understand the new request phases. Do not delete the journal to retry recove
 
 ## Dynamic-capacity status
 
-None of this is activated in production, and none of it changes periodic routing.
+None of this is activated in production. Only
+[hosted-first repositories](#hosted-first-repositories) connect it to periodic
+routing.
 
 | Part | State | Details |
 | --- | --- | --- |
@@ -311,7 +745,8 @@ for the controller or a host, so treat each one as unrun.
 
 ## Queue bridge for the shared label
 
-Only the opt-in [controller](controller.md) runs this. `internal/demand` turns one
+The opt-in [controller](controller.md) runs this, and hosted-first routing applies
+its trust rules before it writes. `internal/demand` turns one
 owner's polled queue into demand for the admission supervisors, built from the
 repositories and workflow SHAs enrolled in the controller's config.
 
@@ -358,8 +793,8 @@ The registrar can only [check it afterwards](testing.md#check-after-assignment).
 
 `zerobill run` logs decisions, holds and low-capacity warnings as JSON lines.
 It leaves GitHub variables and jobs unchanged. Preview starts from the last
-applied routes and keeps new decisions in memory, so a restart can repeat a
-routing notification. It saves no decisions, alert records or status snapshot.
+applied routes and keeps new decisions in memory. It saves no decisions, alert
+records or status snapshot. A restart can repeat a routing notification.
 
 To avoid webhook messages, leave `notify` or its environment equivalent
 `ZEROBILL_NOTIFY` unset. Otherwise, routing changes trigger real messages
@@ -367,8 +802,25 @@ marked `[log only]`. Zerobill sends low-capacity and recovery warnings only
 with `--apply`.
 
 With Blacksmith enabled, both preview and `status --refresh` can update the
-local usage cache (`cache.json`). A successful `status --refresh` also saves
-`status-refresh.json` and sends no notifications.
+local usage cache (`cache.json`). The first check after upgrading fetches completed attempts again if the cache predates pricing verification. A successful `status --refresh` also saves
+`status-refresh.json` and sends no notifications. A hosted-first config does
+neither, as below.
+
+### Hosted-first shadow
+
+With `hosted_first_repositories` set, `run` without `--apply` and
+`status --refresh` write no file and send no message, for every route and not
+only the enrolled ones. They write no `cache.json`, `applied.json`,
+`status.json` or `status-refresh.json`, so their claims exist only in their
+output. A set `notify` receives nothing, and no variable or job changes on
+GitHub. You can run them with the applied controller's state directory: they
+read its routes, pauses and usage cache.
+
+The shadow reads `cache.json` and keeps what it adds in memory, so later checks
+reuse it. Without a cache from `run --apply`, each start of `run` and each
+`status --refresh` reads this month's job history again, which costs GitHub API
+requests and can take several checks. A bare `zerobill status` shows only what
+`run --apply` or an earlier non-hosted-first refresh saved.
 
 ## Running it as a service
 
