@@ -490,10 +490,21 @@ stayed inactive and the host account received `closed` for `release zb-1`.
   public and interrupt a launch and a shutdown. Nothing new starts, no job is
   stopped and no process or VM is forced to exit.
 - **Isolation:** from inside a job, host files, credentials, management sockets,
-  the LAN and the host are unreachable, by name and by address, over IPv4 and
-  IPv6, including services the host binds to its LAN or wildcard address. Only
-  the egress control can pass this, not the Lima settings, so a Lima slot stays
-  inactive until it does.
+  the LAN and the host are unreachable, by name and by IPv4 address, including
+  services the host binds to its LAN or wildcard address. IPv6 stays blocked.
+  Only the egress control can pass this, not the Lima settings, so a Lima slot
+  stays inactive until it does. A Tart guest uses `--net-softnet` for that
+  control, with Softnet lists that block the guest gateway and allow DNS
+  only to `1.1.1.1` and `9.9.9.9`. Bare `--net-softnet` still allows the
+  gateway, and Softnet sends other DNS queries to the host resolver. The
+  guest resolver must be `1.1.1.1` and `9.9.9.9`. Host control uses the
+  Tart guest agent and `tart exec`. One-job registration uses GitHub's
+  just-in-time configuration. The verified Tart lists are:
+
+  ```
+  --net-softnet-block='@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0'
+  --net-softnet-allow='out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53'
+  ```
 
 ## Apple guest gates
 
