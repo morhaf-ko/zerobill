@@ -1,7 +1,7 @@
 # Host measurements
 
 `internal/hostmeter` implements `linuxhost.Meter` for a Linux host with systemd
-unit slots and a Mac with Lima instance slots. It reads files, runs listing
+unit slots and a Mac with Lima or Tart slots. It reads files, runs listing
 commands and sends one request to the protected service. It starts, stops and
 changes nothing. It has only run against fixtures.
 
@@ -124,6 +124,11 @@ The counters are not one atomic snapshot, so the supervisor's OS margin still
 applies. [Studio memory attribution](studio-attribution.md) has the sources.
 
 ## When a slot's memory is reported
+
+With [Tart](host-agent.md#what-run-does-with-start_guests), the meter checks
+the VM inventory before and after matching open disks. A running clone
+costs its full profile. An unknown VM invalidates the sample. The following
+Lima rules apply when no Tart home is configured.
 
 On Linux, a unit reads zero only when systemd reports it loaded under that name,
 inactive or failed, with no control group and no queued job. A unit with a

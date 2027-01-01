@@ -5,7 +5,6 @@ package linuxhost_test
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -114,21 +113,12 @@ func (h *trialSlot) run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (h *trialSlot) check(ctx context.Context, name string, running bool) error {
-	var info struct {
-		OS, State   string
-		CPU, Memory int
-		Running     bool
-	}
-	state := "stopped"
-	if running {
-		state = "running"
-	}
-	data, err := h.run(ctx, "get", name, "--format", "json")
+	observed, err := linuxhost.TartRunning(ctx, linuxhost.Exec, h.tart, name, trialCPUs, trialRAMMiB)
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, &info); err != nil || info.OS != "linux" || info.State != state || info.Running != running || info.CPU != trialCPUs || info.Memory != trialRAMMiB {
-		return fmt.Errorf("unexpected VM state for %s: %+v", name, info)
+	if observed != running {
+		return fmt.Errorf("unexpected running state for %s", name)
 	}
 	return nil
 }
@@ -346,10 +336,7 @@ func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
 	}
 	// tart run owns the VM for its lifetime. Never let a readiness timeout
 	// force-kill it or silently retry without the host-side filter.
-	cmd := exec.Command(h.tart, "run", name, "--no-graphics", "--no-audio", "--no-clipboard", "--net-softnet",
-		"--net-softnet-block=@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0",
-		"--net-softnet-allow=out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53")
-	cmd.Stderr = os.Stderr
+	cmd := linuxhost.TartCommand(h.tart, name)
 	// The host may have changed while cloning. A denial keeps the stopped clone.
 	if _, err := preflight(ctx); err != nil {
 		return err

@@ -72,7 +72,7 @@ func (m *Meter) darwin(ctx context.Context) (reading, error) {
 		return got, err
 	}
 	got.boot = v[0]
-	if m.cfg.Background != nil {
+	if m.cfg.Background != nil || m.cfg.Tart != nil {
 		// A failed census lists no process, so nothing is verified against it.
 		got.census, _ = vzProcesses(ctx, m.r)
 	}
@@ -366,6 +366,33 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 	if err != nil {
 		return err
 	}
+	if m.cfg.Tart != nil {
+		found, err := m.tartOwners(ctx, all)
+		if err != nil {
+			return err
+		}
+		for _, pid := range found {
+			if !slices.Contains(got.census, pid) {
+				return errors.New("VM changed during sampling")
+			}
+		}
+		if len(got.census) != len(found) {
+			return errors.New("VM exited during sampling")
+		}
+		if b := m.cfg.Background; b != nil {
+			got.background = found[b.Name]
+		}
+		got.vmsAccounted = true
+		for _, slot := range m.cfg.Slots {
+			if found[slot.Instance] > 0 {
+				got.unmeasured[slot.Instance] = true
+				got.gaps[slot.Instance] = "Tart guest charged in full"
+			} else {
+				got.resident[slot.Instance] = 0
+			}
+		}
+		return nil
+	}
 	processes, err := m.command(ctx, ps, "-axww", "-o", "comm=")
 	if err != nil {
 		return err
@@ -430,4 +457,62 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 		}
 	}
 	return nil
+}
+
+// TartOwners rechecks the kernel's open disks at handoff and release. A
+// previous sample cannot certify a clone created since that sample.
+func (m *Meter) TartOwners(ctx context.Context) (map[string]int, error) {
+	if m.cfg.Tart == nil {
+		return nil, errors.New("no Tart inventory configured")
+	}
+	all, err := m.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.tartOwners(ctx, all)
+}
+
+func (m *Meter) tartOwners(ctx context.Context, all map[string]instance) (map[string]int, error) {
+	var guests []VZGuest
+	home := "/"
+	b := m.cfg.Background
+	if b != nil {
+		g, err := b.guest(all[b.Name])
+		if err != nil {
+			return nil, err
+		}
+		home = b.LimaHome
+		guests = append(guests, g)
+	}
+	for name, i := range all {
+		if b != nil && name == b.Name {
+			continue
+		}
+		if !i.stopped() || i.AutoStartedIdentifier != "" {
+			return nil, fmt.Errorf("unexpected active or autostart Lima guest %q", name)
+		}
+	}
+	t := m.cfg.Tart
+	slots, err := t.Inventory(ctx, m.r.Run, m.cfg.Slots)
+	if err != nil {
+		return nil, err
+	}
+	for name, running := range slots {
+		if running {
+			guests = append(guests, VZGuest{Instance: name, Tart: true})
+		}
+	}
+	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, home, t.Home, guests)
+	if err != nil {
+		return nil, err
+	}
+	after, err := t.Inventory(ctx, m.r.Run, m.cfg.Slots)
+	if err != nil || !maps.Equal(slots, after) {
+		return nil, errors.Join(errors.New("Tart inventory changed"), err)
+	}
+	again, err := m.list(ctx)
+	if err != nil || !maps.Equal(all, again) {
+		return nil, errors.Join(errors.New("Lima inventory changed"), err)
+	}
+	return found, nil
 }

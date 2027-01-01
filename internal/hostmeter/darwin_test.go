@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -435,5 +436,48 @@ func TestDarwinWatchdog(t *testing.T) {
 	f.set(func() { f.commands["sysctl"] = "\n" })
 	if err := w.Beat(context.Background()); err == nil {
 		t.Fatal("beat without a boot identity")
+	}
+}
+
+func TestTartChargeUntilExit(t *testing.T) {
+	v := newVZFixture(t)
+	t.Setenv("TART_HOME", v.tart)
+	v.must(os.Mkdir(filepath.Join(v.tart, "vms", "clean"), 0700))
+	cfg := darwinConfig(t.TempDir())
+	cfg.ConservativeAccounting, cfg.LimaBase = true, ""
+	cfg.Tart = &linuxhost.Tart{Home: v.tart, Base: "clean", Path: "/opt/bin/tart"}
+	cfg.Slots = []linuxhost.Slot{{Instance: clone, CPUs: 2, MemoryMiB: 4096}}
+	f := darwinFixture()
+	f.commands["ps"], f.commands["lsof"] = vzCensus(303), v.openPath(303, v.tartDisk())
+	readers := f.readers()
+	run := readers.Run
+	running := true
+	readers.Run = func(ctx context.Context, in []byte, path string, args ...string) ([]byte, error) {
+		if path != cfg.Tart.Path {
+			return run(ctx, in, path, args...)
+		}
+		state := "stopped"
+		if args[1] == clone && running {
+			state = "running"
+		}
+		return []byte(fmt.Sprintf(`{"OS":"linux","State":"%s","CPU":2,"Memory":4096,"Running":%t}`, state, state == "running")), nil
+	}
+	m, err := New(cfg, readers)
+	v.must(err)
+	ctx := context.Background()
+	got, err := m.darwin(ctx)
+	v.must(err)
+	if _, zero := got.resident[clone]; zero || !got.vmsAccounted || !got.unmeasured[clone] {
+		t.Fatalf("expected full charge: %+v", got)
+	}
+	running = false
+	if _, err = m.darwin(ctx); err == nil {
+		t.Fatal("released while kernel still lists VM")
+	}
+	f.commands["ps"] = vzCensus()
+	got, err = m.darwin(ctx)
+	v.must(err)
+	if held, ok := got.resident[clone]; !ok || held != 0 {
+		t.Fatal("missing exit evidence")
 	}
 }

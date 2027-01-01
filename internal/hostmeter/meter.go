@@ -103,6 +103,7 @@ type Config struct {
 	UserUnits bool
 	Limactl   string
 	LimaBase  string
+	Tart      *linuxhost.Tart
 
 	Heartbeat string // the file the watchdog process writes
 
@@ -202,7 +203,9 @@ func New(cfg Config, r Readers) (*Meter, error) {
 		return fail("linux needs a file reader and an absolute systemctl path")
 	case cfg.OS == "linux" && (!ordered(cfg.MemoryStall) || !ordered(cfg.IOStall)):
 		return fail("linux needs calibrated memory and IO stall limits")
-	case cfg.OS == "darwin" && (!filepath.IsAbs(cfg.Limactl) || cfg.LimaBase == ""):
+	case cfg.Tart != nil && (cfg.OS != "darwin" || !cfg.ConservativeAccounting || cfg.LimaBase != "" || !filepath.IsAbs(cfg.Limactl)):
+		return fail("Tart needs conservative Darwin accounting, Lima inventory and no Lima base")
+	case cfg.OS == "darwin" && cfg.Tart == nil && (!filepath.IsAbs(cfg.Limactl) || cfg.LimaBase == ""):
 		return fail("darwin needs an absolute limactl path and the base instance")
 	case cfg.OS == "darwin" && !ordered(cfg.DiskMBps):
 		return fail("darwin needs calibrated disk throughput limits")
@@ -214,6 +217,9 @@ func New(cfg Config, r Readers) (*Meter, error) {
 		return fail("slots required")
 	}
 	seen := map[string]bool{cfg.LimaBase: true}
+	if cfg.Tart != nil {
+		seen[cfg.Tart.Base] = true
+	}
 	for _, s := range cfg.Slots {
 		name := s.Unit
 		if cfg.OS == "darwin" {
