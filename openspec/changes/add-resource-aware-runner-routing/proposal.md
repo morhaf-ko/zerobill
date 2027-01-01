@@ -4,6 +4,8 @@
 
 An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. Studio is the only local CI host in this rollout. An unrecognized background VM can block a start even when the Mac has spare memory.
 
+The first rollout covers fixed-size Linux CI and safe return of Studio capacity to local work. Qualify it with a real workload before adding repositories. Milestones 4 and 5 retain the follow-up requirements for learned sizing, SQLite and Apple guests. They stay disabled and do not gate the initial Linux rollout.
+
 ## What Changes
 
 - Cover private personal and organization repositories without moving ownership. Give each owner independent authority and billing state. Keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
