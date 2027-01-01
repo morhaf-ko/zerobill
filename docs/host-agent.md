@@ -326,6 +326,11 @@ verified active-job drain and resume on one slot.
 - The registrar
   [checks the job GitHub assigned](testing.md#check-after-assignment) and holds
   a repository whose work it cannot verify. It cannot stop that job.
+  To find assignments it reads one page of workflow runs first. If fewer than
+  100 distinct runs account for the entire history, it checks the unfinished
+  runs directly. Otherwise it also reads the five status lists so an older
+  rerun cannot disappear behind newer runs. Queue admission still checks all
+  five lists.
 - Opening it contacts nothing. On exit the adapter ends its background launches
   before the registrar closes.
 - A registration in flight holds its owner's turn, so a tick, and with it

@@ -81,7 +81,7 @@ func newGitHub(t *testing.T) *gitHub {
 				"owner": map[string]any{"id": 1}})
 		case "GET " + repo + "/actions/runs":
 			runs := []any{}
-			if g.job != "" && r.URL.Query().Get("status") == g.job {
+			if status := r.URL.Query().Get("status"); g.job != "" && (status == "" || status == g.job) {
 				runs = append(runs, map[string]any{"id": 100, "run_attempt": 1, "status": g.job, "event": "push",
 					"path": ".github/workflows/ci.yml", "head_sha": "abc", "head_repository": map[string]any{"id": 10}})
 			}
