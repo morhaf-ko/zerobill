@@ -1576,3 +1576,25 @@ func TestHostedFirstStudioOnlyColdStart(t *testing.T) {
 		t.Fatalf("no hosted minutes or live listener: got %q, want %q, errors %v", got, sharedPool, line.Errors)
 	}
 }
+
+func TestHostedVariablesOnly(t *testing.T) {
+	h := newHostedFirst(t)
+	writer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer writer" || !strings.HasPrefix(r.URL.Path, "/repos/acme/app/actions/variables") {
+			t.Errorf("unexpected writer request %s", r.URL.Path)
+			w.WriteHeader(403)
+			return
+		}
+		h.g.ServeHTTP(w, r)
+	}))
+	defer writer.Close()
+	h.c.variables = github.New("writer")
+	h.c.variables.BaseURL = writer.URL
+	h.want("only enrolled variable", map[string]string{"acme/app": githubLabel})
+	h.g.billed = 2850
+	h.queue("acme/app", "zerobill-wait", 30*time.Minute)
+	h.want("future jobs switch to the pool", map[string]string{"acme/app": sharedPool})
+	if len(h.g.posts) != 0 || len(h.g.writes) != 2 {
+		t.Fatalf("job requests %v, variable writes %v", h.g.posts, h.g.writes)
+	}
+}

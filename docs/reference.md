@@ -149,6 +149,20 @@ Enrollment changes one variable, `CI_RUNNER`, in the listed repositories:
 Every other repository and variable keeps its existing order and numbers. Public
 repositories are ignored.
 
+### Limit writes to enrolled variables
+
+Use `zerobill run --apply-hosted-variables` for a hosted-first pilot. The normal
+GitHub credential reads usage across the owner. Give `ZEROBILL_VARIABLES_TOKEN`
+Variables write access only to the enrolled repositories. The flag requires
+that token and hosted-first enrollment. It writes and verifies only the
+enrolled `CI_RUNNER` values. It never cancels or reruns jobs. Changes affect
+future jobs. A job already on the pool stays there until capacity returns.
+
+Use a separate state directory and stop any other writer for the owner first.
+This mode refuses an outstanding recovery journal. To roll back, stop the
+writer and restore the recorded previous value manually after checking the
+queue. Removing a repository from enrollment stops its writes in this mode.
+
 ### Verified writes
 
 After a write to an enrolled repository, ZeroBill reads `CI_RUNNER` again. Until
