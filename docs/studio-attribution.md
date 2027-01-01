@@ -166,7 +166,7 @@ the child handle and requires manual reconciliation.
 
 Keep `background_vm` in the default Lima inventory. With Tart, use
 `additional_background_vm` for a second VM in another Lima home. The meter
-sets `LIMA_HOME` only for that second `limactl list` process. Pin each disk
+sets `LIMA_HOME` separately for both `limactl list` processes. Pin each disk
 at `<lima_home>/<name>/disk`. Give each VM its own name and disk. Set either
 the exact `autostart` identifier or `no_autostart: true`. Omitting both
 fails validation.

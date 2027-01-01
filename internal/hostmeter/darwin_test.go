@@ -505,12 +505,31 @@ func TestTartReservesBothLimaHomes(t *testing.T) {
 		v.must(err)
 		return string(data)
 	}
-	f.commands["limactl"] = listing(primary)
-	f.commands["env"] = listing(second)
 	f.commands["ps"] = vzCensus(101, 202)
 	f.commands["lsof"] = v.open(101, primary.Name) + other.open(202, second.Name)
 	f.commands["tart"] = `{"OS":"linux","State":"stopped","CPU":2,"Memory":4096,"Running":false}`
-	m := newMeter(t, cfg, f)
+	readers := f.readers()
+	run := readers.Run
+	secondListing := listing(second)
+	readers.Run = func(ctx context.Context, in []byte, path string, args ...string) ([]byte, error) {
+		if path != "/usr/bin/env" {
+			return run(ctx, in, path, args...)
+		}
+		if !slices.Equal(args[1:], []string{cfg.Limactl, "--tty=false", "list", "--format=json"}) {
+			t.Fatalf("unexpected command %v", args)
+		}
+		switch args[0] {
+		case "LIMA_HOME=" + primary.LimaHome:
+			return []byte(listing(primary)), nil
+		case "LIMA_HOME=" + second.LimaHome:
+			return []byte(secondListing), nil
+		default:
+			t.Fatalf("unexpected home %s", args[0])
+			return nil, nil
+		}
+	}
+	m, err := New(cfg, readers)
+	v.must(err)
 	got := warm(t, m, f)
 	if !got.VMsAccounted || got.GrowthMiB != 9216 || got.CPUs != 2 {
 		t.Fatalf("background budget: %+v", got)
@@ -518,9 +537,6 @@ func TestTartReservesBothLimaHomes(t *testing.T) {
 
 	if _, err := m.TartOwners(context.Background(), true); err != nil {
 		t.Fatal(err)
-	}
-	if !slices.Contains(f.calls, "/usr/bin/env LIMA_HOME="+second.LimaHome+" "+cfg.Limactl+" --tty=false list --format=json") {
-		t.Fatal("did not query second home independently")
 	}
 	f.commands["ps"] = vzCensus(101, 303)
 	f.commands["lsof"] = v.open(101, primary.Name) + other.open(303, second.Name)
@@ -557,7 +573,7 @@ func TestTartReservesBothLimaHomes(t *testing.T) {
 	} {
 		b := *second
 		change(&b)
-		f.commands["env"] = listing(&b)
+		secondListing = listing(&b)
 		if _, err := m.TartOwners(context.Background(), false); err == nil {
 			t.Errorf("cleanup allowed %s", name)
 		}

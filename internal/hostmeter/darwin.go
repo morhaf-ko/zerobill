@@ -284,11 +284,12 @@ func hypervisor(command string) bool {
 
 func (m *Meter) list(ctx context.Context) (map[string]instance, error) {
 	all := map[string]instance{}
-	if err := m.listHome(ctx, all, ""); err != nil {
-		return nil, err
-	}
+	homes := []string{""}
 	if b := m.cfg.AdditionalBackground; b != nil {
-		if err := m.listHome(ctx, all, b.LimaHome); err != nil {
+		homes = []string{m.cfg.Background.LimaHome, b.LimaHome}
+	}
+	for _, home := range homes {
+		if err := m.listHome(ctx, all, home); err != nil {
 			return nil, err
 		}
 	}
