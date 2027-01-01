@@ -3,6 +3,7 @@ package collect
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/morhaf-ko/zerobill/internal/github"
 )
@@ -76,7 +77,7 @@ func (c *Collector) RunnerJobs(repo string) (jobs []RunnerJob, gap string, err e
 // FinishedJob looks for the job a runner ran among the jobs of the 100 newest
 // completed runs, and returns nil if it is not there. Not finding one proves
 // nothing.
-func (c *Collector) FinishedJob(repo string, runnerID int64, name string) (*RunnerJob, error) {
+func (c *Collector) FinishedJob(repo string, runnerID int64, name string, registered time.Time) (*RunnerJob, error) {
 	var page struct {
 		Runs []workflowRun `json:"workflow_runs"`
 	}
@@ -84,6 +85,11 @@ func (c *Collector) FinishedJob(repo string, runnerID int64, name string) (*Runn
 		return nil, err
 	}
 	for _, run := range page.Runs {
+		// A rerun can predate the runner, so use its last update and allow
+		// a minute for clock skew. Missing timestamps still require a lookup.
+		if !run.UpdatedAt.IsZero() && run.UpdatedAt.Before(registered.Add(-time.Minute)) {
+			continue
+		}
 		jobs, err := c.jobs(repo, run.ID, "all")
 		if github.IsNotFound(err) {
 			continue // deleted, or a run whose jobs GitHub cannot list
