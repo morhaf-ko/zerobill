@@ -11,13 +11,14 @@ import (
 // of two, even in 32 bits, and no conversion to bytes overflows.
 const maxReserve = 1 << 29
 
-// BackgroundVM is the one Lima VZ instance, not a CI guest, that the operator
+// BackgroundVM is a Lima VZ instance, not a CI guest, that the operator
 // declares on a Studio with conservative accounting. The meter only reads it. It
 // reserves the VM's whole size as local growth and never adds any back. No
-// stopped slot reads zero while one is declared.
+// stopped Lima slot reads zero while one is declared.
 type BackgroundVM struct {
 	Name, LimaHome string
 	Autostart      string // the autoStartedIdentifier limactl lists
+	NoAutostart    bool
 	CPUs           int
 	MemoryMiB      int
 	OverheadMiB    int
@@ -31,8 +32,8 @@ func (b *BackgroundVM) validate() error {
 		return errors.New("the background VM needs an instance name")
 	case !filepath.IsAbs(b.LimaHome) || filepath.Clean(b.LimaHome) != b.LimaHome:
 		return errors.New("the background VM's Lima home must be a clean absolute path")
-	case b.Autostart == "" || b.Device == 0 || b.Inode == 0:
-		return errors.New("the background VM needs its autostart identifier and its disk's device and inode")
+	case (b.Autostart == "") != b.NoAutostart || b.Device == 0 || b.Inode == 0:
+		return errors.New("the background VM needs an explicit autostart expectation and its disk's device and inode")
 	case min(b.CPUs, b.MemoryMiB, b.OverheadMiB) <= 0 || b.OverheadCPUs < 0 ||
 		max(b.CPUs, b.MemoryMiB, b.OverheadMiB, b.OverheadCPUs) > maxReserve:
 		return errors.New("the background VM needs its CPUs, memory and measured overhead")
@@ -60,7 +61,7 @@ func (b *BackgroundVM) guest(i instance) (VZGuest, error) {
 	case i.AutoStartedIdentifier != b.Autostart:
 		wrong = "does not have its declared autostart identifier"
 	default:
-		return VZGuest{Instance: b.Name, Dir: i.Dir, VMType: i.VMType, pin: fileID{b.Device, b.Inode}}, nil
+		return VZGuest{Instance: b.Name, Dir: i.Dir, VMType: i.VMType, home: b.LimaHome, pin: fileID{b.Device, b.Inode}}, nil
 	}
 	return VZGuest{}, fmt.Errorf("the declared background VM %s", wrong)
 }

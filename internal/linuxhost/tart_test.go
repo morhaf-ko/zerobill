@@ -15,7 +15,7 @@ type tartFixture struct {
 	home string
 }
 
-func (f tartFixture) TartOwners(context.Context) (map[string]int, error) {
+func (f tartFixture) TartOwners(context.Context, bool) (map[string]int, error) {
 	data, err := os.ReadFile(filepath.Join(f.home, "owner"))
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -69,7 +69,7 @@ esac
 		}
 	}()
 	mustOK(b.prepare(ctx, s))
-	c, err := b.check(ctx, s.Instance)
+	c, err := b.check(ctx, s.Instance, true)
 	mustOK(err)
 	mustOK(os.WriteFile(filepath.Join(home, "owner"), []byte("1"), 0600))
 	if b.launch(ctx, s, "", []byte("wrong")) == nil {

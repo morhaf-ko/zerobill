@@ -113,13 +113,11 @@ type Config struct {
 	DeclaredGrowthMiB int
 
 	// ConservativeAccounting is for a supervisor with the same option. Running VZ
-	// slots are then identified as IdentifyVZGuests does, and a stopped instance
-	// reads zero only when no VM process runs at all. Off by default. macOS only.
+	// slots are then identified as IdentifyVZGuests does. Off by default. macOS only.
 	ConservativeAccounting bool
-	// Background declares a VM that is no slot. It needs
-	// ConservativeAccounting, and no stopped slot then reads zero. Nil by
-	// default.
-	Background *BackgroundVM
+	// Background VMs reserve their full size and never count as CI slots.
+	Background           *BackgroundVM
+	AdditionalBackground *BackgroundVM // separate Lima home, Tart only
 
 	// MemoryStall and IOStall are Linux PSI "some avg10" percentages. DiskMBps
 	// is total macOS disk throughput.
@@ -136,10 +134,9 @@ type reading struct {
 	gaps                     map[string]string // why a slot is left out of resident
 	vmsAccounted             bool              // macOS only, as linuxhost.Sample
 	unmeasured               map[string]bool   // macOS only, as linuxhost.Sample
-	// With Config.Background: the VM processes before the readings, and that VM's
-	// if it was among them and verified after them, 0 otherwise.
+	// VM processes before the readings and the verified background PIDs in declaration order.
 	census     []int
-	background int
+	background [2]int
 
 	// macOS reports how many cores are busy now. Linux reports counters.
 	busyCores float64
@@ -174,12 +171,13 @@ type Meter struct {
 	boot       string
 	prev       ticks
 	prevAt     time.Time // when prev was read
-	background int       // reading.background of the last collection
+	background [2]int    // reading.background of the last collection
 
-	mu     sync.Mutex // guards what Sample and Gaps read
-	sample linuxhost.Sample
-	err    error
-	gaps   map[string]string
+	mu                 sync.Mutex // guards what Sample and Gaps read
+	sample             linuxhost.Sample
+	verifiedBackground [2]int // PIDs in the last published sample
+	err                error
+	gaps               map[string]string
 	// A failed probe is held until samples have reported it for fresh, so a
 	// later good probe cannot hide it from the supervisor.
 	probe     error
@@ -231,7 +229,19 @@ func New(cfg Config, r Readers) (*Meter, error) {
 		}
 		seen[name] = true
 	}
-	if b := cfg.Background; b != nil {
+	if b := cfg.AdditionalBackground; b != nil {
+		first := cfg.Background
+		if cfg.Tart == nil || first == nil || first.LimaHome == b.LimaHome {
+			return fail("a second background VM needs Tart and a separate Lima home")
+		}
+		if first.Name == b.Name || first.Device == b.Device && first.Inode == b.Inode {
+			return fail("background VMs need distinct names and disks")
+		}
+	}
+	for _, b := range []*BackgroundVM{cfg.Background, cfg.AdditionalBackground} {
+		if b == nil {
+			continue
+		}
 		switch err := b.validate(); {
 		case !cfg.ConservativeAccounting:
 			return fail("a background VM needs conservative accounting")
@@ -278,6 +288,7 @@ func (m *Meter) Collect(ctx context.Context) error {
 		gaps[probeGap] = m.probe.Error()
 	}
 	m.sample, m.gaps, m.err = sample, gaps, err
+	m.verifiedBackground = m.background
 	return errors.Join(err, down)
 }
 
@@ -303,9 +314,9 @@ func (m *Meter) measure(ctx context.Context) (sample linuxhost.Sample, gaps map[
 	// whole healthy window again, so is one that could not be verified.
 	if m.cfg.Background != nil {
 		if err != nil {
-			got.background = 0
+			got.background = [2]int{}
 		}
-		if got.background != 0 && got.background != m.background {
+		if got.background[0] != 0 && got.background != m.background {
 			m.history = nil
 		}
 		m.background = got.background
@@ -369,7 +380,10 @@ func (m *Meter) measure(ctx context.Context) (sample linuxhost.Sample, gaps map[
 	cpus := max(0, got.cores-max(0, int(math.Ceil(busy-idleNoise))))
 	// The background VM may grow to its whole size after a start. Readings
 	// already show part of it, which is counted again rather than guessed.
-	if b := m.cfg.Background; b != nil {
+	for _, b := range []*BackgroundVM{m.cfg.Background, m.cfg.AdditionalBackground} {
+		if b == nil {
+			continue
+		}
 		reserve := b.MemoryMiB + b.OverheadMiB
 		growthMiB = min(growthMiB, math.MaxInt-reserve) + reserve
 		cpus = max(0, max(0, cpus-b.CPUs)-b.OverheadCPUs)

@@ -283,20 +283,41 @@ func hypervisor(command string) bool {
 }
 
 func (m *Meter) list(ctx context.Context) (map[string]instance, error) {
-	out, err := m.command(ctx, m.cfg.Limactl, "--tty=false", "list", "--format=json")
-	if err != nil {
+	all := map[string]instance{}
+	if err := m.listHome(ctx, all, ""); err != nil {
 		return nil, err
 	}
-	all := map[string]instance{}
+	if b := m.cfg.AdditionalBackground; b != nil {
+		if err := m.listHome(ctx, all, b.LimaHome); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
+}
+
+func (m *Meter) listHome(ctx context.Context, all map[string]instance, home string) error {
+	program, args := m.cfg.Limactl, []string{"--tty=false", "list", "--format=json"}
+	if home != "" {
+		args = append([]string{"LIMA_HOME=" + home, program}, args...)
+		program = "/usr/bin/env"
+	}
+	out, err := m.command(ctx, program, args...)
+	if err != nil {
+		return err
+	}
+
 	for d := json.NewDecoder(bytes.NewReader([]byte(out))); ; {
 		var i instance
 		if err := d.Decode(&i); errors.Is(err, io.EOF) {
-			return all, nil
+			return nil
 		} else if err != nil {
-			return nil, fmt.Errorf("limactl list: %w", err)
+			return fmt.Errorf("limactl list: %w", err)
+		}
+		if home != "" && i.LimaHome != home {
+			return errors.New("unexpected Lima home")
 		}
 		if _, twice := all[i.Name]; twice || i.Name == "" || i.Status == "" {
-			return nil, errors.New("limactl list: instances need one name and a status each")
+			return errors.New("limactl list: instances need one name and a status each")
 		}
 		all[i.Name] = i
 	}
@@ -380,7 +401,10 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 			return errors.New("VM exited during sampling")
 		}
 		if b := m.cfg.Background; b != nil {
-			got.background = found[b.Name]
+			got.background[0] = found[b.Name]
+		}
+		if b := m.cfg.AdditionalBackground; b != nil {
+			got.background[1] = found[b.Name]
 		}
 		got.vmsAccounted = true
 		for _, slot := range m.cfg.Slots {
@@ -424,7 +448,7 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 		identified, unidentified = m.identify(ctx, all)
 		if b := m.cfg.Background; b != nil && unidentified == nil {
 			if pid := identified[b.Name]; slices.Contains(got.census, pid) {
-				got.background = pid
+				got.background[0] = pid
 			} else {
 				identified, unidentified = nil, errors.New("the background VM's process was not running before the readings")
 			}
@@ -461,7 +485,7 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 
 // TartOwners rechecks the kernel's open disks at handoff and release. A
 // previous sample cannot certify a clone created since that sample.
-func (m *Meter) TartOwners(ctx context.Context) (map[string]int, error) {
+func (m *Meter) TartOwners(ctx context.Context, starting bool) (map[string]int, error) {
 	if m.cfg.Tart == nil {
 		return nil, errors.New("no Tart inventory configured")
 	}
@@ -469,23 +493,39 @@ func (m *Meter) TartOwners(ctx context.Context) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.tartOwners(ctx, all)
+	found, err := m.tartOwners(ctx, all)
+	if err != nil || !starting || m.cfg.Background == nil {
+		return found, err
+	}
+	// A restarted background VM must complete the healthy window before handoff.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	age := m.now().Sub(m.sample.At)
+	if m.err != nil || m.sample.At.IsZero() || age < 0 || age >= fresh {
+		return nil, errors.New("no fresh background VM sample")
+	}
+	for i, b := range []*BackgroundVM{m.cfg.Background, m.cfg.AdditionalBackground} {
+		if b != nil && found[b.Name] != m.verifiedBackground[i] {
+			return nil, errors.New("background VM changed since sampling")
+		}
+	}
+	return found, nil
 }
 
 func (m *Meter) tartOwners(ctx context.Context, all map[string]instance) (map[string]int, error) {
 	var guests []VZGuest
-	home := "/"
-	b := m.cfg.Background
-	if b != nil {
+	for _, b := range []*BackgroundVM{m.cfg.Background, m.cfg.AdditionalBackground} {
+		if b == nil {
+			continue
+		}
 		g, err := b.guest(all[b.Name])
 		if err != nil {
 			return nil, err
 		}
-		home = b.LimaHome
 		guests = append(guests, g)
 	}
 	for name, i := range all {
-		if b != nil && name == b.Name {
+		if m.cfg.Background != nil && name == m.cfg.Background.Name || m.cfg.AdditionalBackground != nil && name == m.cfg.AdditionalBackground.Name {
 			continue
 		}
 		if !i.stopped() || i.AutoStartedIdentifier != "" {
@@ -502,7 +542,7 @@ func (m *Meter) tartOwners(ctx context.Context, all map[string]instance) (map[st
 			guests = append(guests, VZGuest{Instance: name, Tart: true})
 		}
 	}
-	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, home, t.Home, guests)
+	found, err := IdentifyVZGuests(ctx, m.r, os.Lstat, "/", t.Home, guests)
 	if err != nil {
 		return nil, err
 	}

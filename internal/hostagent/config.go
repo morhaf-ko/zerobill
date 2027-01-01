@@ -67,6 +67,7 @@ type file struct {
 	LimaBase              string             `yaml:"lima_base"`
 	SharedMiB             int                `yaml:"shared_mib"`
 	Conservative          bool               `yaml:"conservative_accounting"`
+	AdditionalBackground  *backgroundVM      `yaml:"additional_background_vm"`
 	Background            *backgroundVM      `yaml:"background_vm"`
 	Calibration           calibration        `yaml:"calibration"`
 }
@@ -100,6 +101,7 @@ type backgroundVM struct {
 	Name         string `yaml:"name"`
 	LimaHome     string `yaml:"lima_home"`
 	Autostart    string `yaml:"autostart"`
+	NoAutostart  bool   `yaml:"no_autostart"`
 	CPUs         int    `yaml:"cpus"`
 	MemoryMiB    int    `yaml:"memory_mib"`
 	OverheadMiB  int    `yaml:"overhead_mib"`
@@ -298,7 +300,8 @@ func (c *Config) load(p Platform, h *host) error {
 		UserUnits: f.UserUnits, Tart: f.Tart, Limactl: f.Limactl, LimaBase: f.LimaBase, Heartbeat: c.state(heartbeatFile),
 		Horizon: cal.Horizon, DeclaredGrowthMiB: cal.DeclaredGrowthMiB, MemoryStall: hostmeter.Limits(cal.MemoryStall),
 		IOStall: hostmeter.Limits(cal.IOStall), DiskMBps: hostmeter.Limits(cal.DiskMBps),
-		ConservativeAccounting: f.Conservative, Background: (*hostmeter.BackgroundVM)(f.Background)}, readers)
+		ConservativeAccounting: f.Conservative, Background: (*hostmeter.BackgroundVM)(f.Background),
+		AdditionalBackground: (*hostmeter.BackgroundVM)(f.AdditionalBackground)}, readers)
 	if err != nil {
 		return err
 	}

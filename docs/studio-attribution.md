@@ -164,9 +164,19 @@ also requires its own child to exit, the original VM process to disappear
 and the disk to match before returning the slot. Restarting the agent loses
 the child handle and requires manual reconciliation.
 
-The background VM must be listed from the same Lima home as the slots and have
-its disk at `<name>/disk`. One observed reboot kept a disk's device and inode. If
-either changes, starts are held until the config is updated.
+Keep `background_vm` in the default Lima inventory. With Tart, use
+`additional_background_vm` for a second VM in another Lima home. The meter
+sets `LIMA_HOME` only for that second `limactl list` process. Pin each disk
+at `<lima_home>/<name>/disk`. Give each VM its own name and disk. Set either
+the exact `autostart` identifier or `no_autostart: true`. Omitting both
+fails validation.
+
+For example, pin Immich in the default home and Colima in its own home.
+Check each inventory and measure each VM’s overhead separately. The meter
+reserves both budgets. If either VM restarts, wait for a fresh 30-second
+window before launching a guest or handing it a registration. Cleanup
+still requires a fresh disk and process check. A changed disk device or
+inode blocks starts until you verify the replacement and update its pin.
 
 ## How a real Mac vouches for a running VM
 

@@ -131,8 +131,10 @@ calibration:                   # measure these; the values here are examples
   roll back, remove the setting and restart `run`. Accepted jobs keep running and
   their charges stay. Idle listeners are withdrawn, as after any restart.
 - [`background_vm`](studio-attribution.md#a-declared-background-vm) reserves
-  capacity for one Lima VM that is not a CI guest. Lima slots stay observation only. Tart rechecks this VM by its pinned disk
-  and counts its full budget before lending capacity.
+  capacity for a Lima VM outside CI. With Tart you can also declare
+  `additional_background_vm` in a separate Lima home. Use the same fields
+  for each. Set `no_autostart: true` instead of `autostart` when the VM has
+  no autostart identifier. Lima slots stay observation only.
 - [Casa has stricter limits](#casa-shares-its-ceiling), which every command but
   `watchdog` enforces.
 - `service_url` must use a literal loopback or private IP and a port.

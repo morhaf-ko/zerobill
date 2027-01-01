@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -479,5 +480,86 @@ func TestTartChargeUntilExit(t *testing.T) {
 	v.must(err)
 	if held, ok := got.resident[clone]; !ok || held != 0 {
 		t.Fatal("missing exit evidence")
+	}
+}
+
+func TestTartReservesBothLimaHomes(t *testing.T) {
+	v, other := newVZFixture(t), newVZFixture(t)
+	t.Setenv("TART_HOME", v.tart)
+	v.must(os.Mkdir(filepath.Join(v.tart, "vms", "clean"), 0700))
+	cfg := darwinConfig(t.TempDir())
+	cfg.ConservativeAccounting, cfg.LimaBase = true, ""
+	cfg.Tart = &linuxhost.Tart{Home: v.tart, Base: "clean", Path: "/opt/bin/tart"}
+	cfg.Slots = []linuxhost.Slot{{Instance: clone, CPUs: 2, MemoryMiB: 4096}}
+	f := darwinFixture()
+	pin := func(vm *vzFixture, name, auto string) *BackgroundVM {
+		id, err := vzDisk(os.Lstat, vm.disk(name))
+		v.must(err)
+		return &BackgroundVM{Name: name, LimaHome: vm.home, Autostart: auto, Device: id.device, Inode: id.inode, CPUs: 2, MemoryMiB: 4096, OverheadMiB: 512, OverheadCPUs: 1}
+	}
+	primary, second := pin(v, lane1, "auto"), pin(other, "apple1", "")
+	second.NoAutostart = true
+	cfg.Background, cfg.AdditionalBackground = primary, second
+	listing := func(b *BackgroundVM) string {
+		data, err := json.Marshal(instance{Name: b.Name, LimaHome: b.LimaHome, Dir: filepath.Join(b.LimaHome, b.Name), VMType: "vz", Status: "Running", HostAgentPID: 1, DriverPID: 2, CPUs: b.CPUs, Memory: int64(b.MemoryMiB) << 20, AutoStartedIdentifier: b.Autostart})
+		v.must(err)
+		return string(data)
+	}
+	f.commands["limactl"] = listing(primary)
+	f.commands["env"] = listing(second)
+	f.commands["ps"] = vzCensus(101, 202)
+	f.commands["lsof"] = v.open(101, primary.Name) + other.open(202, second.Name)
+	f.commands["tart"] = `{"OS":"linux","State":"stopped","CPU":2,"Memory":4096,"Running":false}`
+	m := newMeter(t, cfg, f)
+	got := warm(t, m, f)
+	if !got.VMsAccounted || got.GrowthMiB != 9216 || got.CPUs != 2 {
+		t.Fatalf("background budget: %+v", got)
+	}
+
+	if _, err := m.TartOwners(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.calls, "/usr/bin/env LIMA_HOME="+second.LimaHome+" "+cfg.Limactl+" --tty=false list --format=json") {
+		t.Fatal("did not query second home independently")
+	}
+	f.commands["ps"] = vzCensus(101, 303)
+	f.commands["lsof"] = v.open(101, primary.Name) + other.open(303, second.Name)
+	if _, err := m.TartOwners(context.Background(), true); err == nil {
+		t.Fatal("handoff accepted a restarted VM before a fresh sample")
+	}
+	if _, err := m.TartOwners(context.Background(), false); err != nil {
+		t.Fatalf("cleanup blocked by warm-up: %v", err)
+	}
+	advanceTicks(f)
+	if err := m.Collect(context.Background()); err == nil || !strings.Contains(err.Error(), "warming up") {
+		t.Fatalf("new process did not reset warm-up: %v", err)
+	}
+	for name, change := range map[string]func(*BackgroundVM){
+		"missing expectation":     func(b *BackgroundVM) { b.NoAutostart = false },
+		"conflicting expectation": func(b *BackgroundVM) { b.Autostart = "auto" },
+		"duplicate disk":          func(b *BackgroundVM) { b.Device, b.Inode = primary.Device, primary.Inode },
+		"duplicate name":          func(b *BackgroundVM) { b.Name = primary.Name },
+		"slot name":               func(b *BackgroundVM) { b.Name = clone },
+	} {
+		b := *second
+		change(&b)
+		bad := cfg
+		bad.AdditionalBackground = &b
+		if _, err := New(bad, f.readers()); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	for name, change := range map[string]func(*BackgroundVM){
+		"wrong home": func(b *BackgroundVM) { b.LimaHome = v.home },
+		"resized":    func(b *BackgroundVM) { b.MemoryMiB++ },
+		"autostart":  func(b *BackgroundVM) { b.Autostart = "unexpected" },
+		"missing":    func(b *BackgroundVM) { b.Name = "other" },
+	} {
+		b := *second
+		change(&b)
+		f.commands["env"] = listing(&b)
+		if _, err := m.TartOwners(context.Background(), false); err == nil {
+			t.Errorf("cleanup allowed %s", name)
+		}
 	}
 }
