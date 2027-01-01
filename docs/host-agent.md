@@ -290,8 +290,10 @@ The tests in [`internal/hostagent`](../internal/hostagent) run this path with th
 real supervisor, Linux adapter, meter, watchdog process, controller link and
 drain socket over a fake machine. The `OpenGuests` tests add the real registrar
 and the pinned SDK against a fake GitHub. The command takes this path only with
-`start_guests: true`, which `init` and `run` reject for `studio`: nothing has
-shown that a guest there is kept off the host and the LAN.
+`start_guests: true`, which `init` and `run` reject for `studio`. The
+[isolated Studio trial](testing.md#studio-linux-assignment-trial) uses Tart and
+Softnet. The host command only supports Lima on Studio and cannot enforce the
+trial’s network restrictions.
 
 `OpenGuests` connects the config to the
 [registrar](testing.md#registrar-limits) and the Linux adapter:

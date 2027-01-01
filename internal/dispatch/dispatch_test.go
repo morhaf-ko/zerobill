@@ -976,3 +976,37 @@ func TestAHostWithAnUnlistedGuestGetsNothingNew(t *testing.T) {
 		t.Fatalf("%+v", r.Alerts)
 	}
 }
+
+func TestStudioPressureMovesOnlyUnassignedWorkToCasa(t *testing.T) {
+	w := newWorld(t)
+	w.add(1, 3)
+	w.steps(4)
+	w.guests(3, 0)
+	w.take(Studio)
+	studio := w.fakes[Studio]
+	var running *supervisor.GuestState
+	for _, g := range studio.guests {
+		if g.Job != nil {
+			running = g
+		}
+	}
+
+	// No launcher signalled a drain. The next host sample reports pressure.
+	studio.obs.Pressure = 2
+	w.steps(5)
+	w.guests(1, 2)
+	if studio.guests[running.Name] != running {
+		t.Fatal("Studio interrupted the assigned job")
+	}
+	w.pickup()
+	if len(w.queue[1]) != 0 {
+		t.Fatal("Casa did not pick up both waiting jobs")
+	}
+	running.Done = true
+	w.add(1, 1)
+	w.steps(4)
+	w.guests(0, 2)
+	if len(w.queue[1]) != 1 {
+		t.Fatal("new work should wait while Studio is under pressure and Casa is full")
+	}
+}

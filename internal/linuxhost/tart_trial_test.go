@@ -74,25 +74,27 @@ func TestTartPreflight(t *testing.T) {
 type vmCensus func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error)
 
 // trialSlot is a supervisor.Host with one slot for a disposable Tart clone. It
-// registers nothing: the test stands in for the job assignment. It controls its
-// own clone only, never forces it off, and keeps it on any doubt.
+// controls its own clone only, never forces it off, and keeps it on any doubt.
+// Without github it registers nothing: the test stands in for the assignment.
 type trialSlot struct {
 	tart, home string
 	census     vmCensus
 	baseline   map[string]int // the VM processes that are not the trial's
 	vm         *trialVM       // nil while the slot is empty
 	fault      error          // evidence that waiting cannot repair
+	marker     string         // what a passed job leaves in the guest
+	github     *trialGitHub   // nil for the dummy
 }
 
 type trialVM struct {
-	guest                   supervisor.Guest
-	name                    string
-	disk                    os.FileInfo
-	done                    chan error // tart run's result, once reaped
-	exited                  bool
-	exit                    error
-	owner                   int // the clone's VM process, once identified
-	ready, assigned, passed bool
+	guest                 supervisor.Guest
+	name                  string
+	disk                  os.FileInfo
+	done                  chan error // tart run's result, once reaped
+	exited                bool
+	exit                  error
+	owner                 int // the clone's VM process, once identified
+	ready, handed, passed bool
 }
 
 // reaped reports that the tart run child has ended and been waited for.
@@ -203,6 +205,12 @@ func (h *trialSlot) original() error {
 // Observe reads memory afresh every time. The clone's own memory is never read,
 // so none of it is ever added back.
 func (h *trialSlot) Observe(ctx context.Context) (supervisor.Observation, error) {
+	// Before the sample is dated, so a slow answer cannot make it stale.
+	if h.github != nil && h.vm != nil && h.vm.handed {
+		if err := h.github.poll(ctx); err != nil {
+			h.fault = err
+		}
+	}
 	at := time.Now()
 	m, err := readMemory(ctx)
 	if err != nil {
@@ -232,17 +240,20 @@ func (h *trialSlot) Observe(ctx context.Context) (supervisor.Observation, error)
 		if o.VMsAccounted && !vm.ready {
 			h.probe(ctx)
 		}
-		if vm.assigned && !vm.passed {
+		if vm.handed && !vm.passed {
 			probe, stop := context.WithTimeout(ctx, 2*time.Second)
 			data, err := h.run(probe, "exec", vm.name, "/bin/sh", "-ec", "test -f /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test \"$(stat -c %U:%a /tmp/handoff-passed)\" = runner:644 && cat /tmp/handoff-passed")
 			stop()
-			vm.passed = err == nil && string(data) == "passed\n"
+			vm.passed = err == nil && string(data) == h.marker
 		}
 	}
 	state.Ready = vm.ready
-	if vm.assigned {
+	if vm.handed {
 		job := vm.guest.Want
 		state.Job = &job
+	}
+	if h.github != nil { // only GitHub says who listens and what was assigned
+		state.Ready, state.Job = h.github.online, h.github.job
 	}
 	o.Guests = []supervisor.GuestState{state}
 	return o, nil
@@ -266,9 +277,9 @@ func (h *trialSlot) probe(ctx context.Context) {
 	h.vm.ready = true
 }
 
-// assign stands in for GitHub giving the listening guest its job. Readiness may
-// be old by now, so the home and the running clone are verified again first.
-func (h *trialSlot) assign(ctx context.Context) error {
+// verified requires the running clone and the home to be as readiness found
+// them, which may be a while ago.
+func (h *trialSlot) verified(ctx context.Context) error {
 	if h.vm.reaped() {
 		return fmt.Errorf("clone %s has stopped", h.vm.name)
 	}
@@ -278,13 +289,30 @@ func (h *trialSlot) assign(ctx context.Context) error {
 	if !h.inventory() {
 		return errors.New("the Tart home holds more than the base and the clone")
 	}
-	_, err := linuxhost.Exec(ctx, []byte("dummy"), h.tart, "exec", "-i", h.vm.name, "/usr/local/libexec/zerobill-handoff")
-	h.vm.assigned = err == nil
+	return nil
+}
+
+// give passes input to the guest's helper on standard input, so it appears in no
+// argument list, and Exec keeps the helper's output out of errors.
+func (h *trialSlot) give(ctx context.Context, input []byte) error {
+	_, err := linuxhost.Exec(ctx, input, h.tart, "exec", "-i", h.vm.name, "/usr/local/libexec/zerobill-handoff")
+	h.vm.handed = err == nil
 	return err
 }
 
-// Verify knows the one synthetic repository.
-func (h *trialSlot) Verify(_ context.Context, owner, repo int64) error {
+// assign stands in for GitHub giving the listening guest its job.
+func (h *trialSlot) assign(ctx context.Context) error {
+	if err := h.verified(ctx); err != nil {
+		return err
+	}
+	return h.give(ctx, []byte("dummy"))
+}
+
+// Verify knows the one synthetic repository, or asks GitHub about the real one.
+func (h *trialSlot) Verify(ctx context.Context, owner, repo int64) error {
+	if h.github != nil {
+		return h.github.verify(ctx, owner, repo)
+	}
 	if owner != 1 || repo != 1 {
 		return errors.New("not the trial repository")
 	}
@@ -295,6 +323,9 @@ func (h *trialSlot) Verify(_ context.Context, owner, repo int64) error {
 func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
 	if h.vm != nil {
 		return errors.New("the slot is taken")
+	}
+	if h.github != nil && h.github.registered {
+		return errors.New("one registration per trial, so no second guest")
 	}
 	if _, err := preflight(ctx); err != nil {
 		return err
@@ -331,7 +362,8 @@ func (h *trialSlot) Start(ctx context.Context, g supervisor.Guest) error {
 	return nil
 }
 
-// Withdraw has no listener to remove: only assign gives a guest input.
+// Withdraw removes no listener: a guest without input has none, and the trial
+// cannot take a registered one back.
 func (h *trialSlot) Withdraw(_ context.Context, name string) (bool, error) {
 	switch {
 	case h.vm == nil:
@@ -339,7 +371,11 @@ func (h *trialSlot) Withdraw(_ context.Context, name string) (bool, error) {
 	case name != h.vm.guest.Name:
 		return false, fmt.Errorf("guest %s is not the trial's", name)
 	}
-	return h.vm.assigned && !h.vm.reaped(), nil
+	busy := h.vm.handed && !h.vm.reaped()
+	if busy && h.github != nil && h.github.job == nil {
+		return false, errors.New("the listener cannot be withdrawn, so the guest is kept")
+	}
+	return busy, nil
 }
 
 // Destroy deletes the clone once it has powered itself off and is proven gone.
@@ -354,6 +390,14 @@ func (h *trialSlot) Destroy(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: the guest has not powered off", supervisor.ErrPending)
 	case vm.exit != nil || !vm.passed:
 		return fmt.Errorf("inspect clone %s: it has no evidence of a passed job", vm.name)
+	}
+	if h.github != nil {
+		if err := h.github.settled(ctx); err != nil {
+			if !errors.Is(err, supervisor.ErrPending) {
+				h.fault = err
+			}
+			return err
+		}
 	}
 	if err := h.check(ctx, vm.name, false); err != nil {
 		return err
@@ -381,10 +425,11 @@ type trial struct {
 	s               *supervisor.Supervisor
 	slot            *trialSlot
 	owner, launcher ed25519.PrivateKey
+	ownerID         int64
 	sequence        uint64
 }
 
-func newTrial(t *testing.T, slot *trialSlot) *trial {
+func newTrial(t *testing.T, slot *trialSlot, ownerID, repoID int64) *trial {
 	t.Helper()
 	public, owner, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -400,7 +445,7 @@ func newTrial(t *testing.T, slot *trialSlot) *trial {
 	}
 	s, err := supervisor.Open(supervisor.Config{
 		Host:     "studio",
-		Owners:   map[int64]supervisor.Owner{1: {Key: public, Repos: []int64{1}}},
+		Owners:   map[int64]supervisor.Owner{ownerID: {Key: public, Repos: []int64{repoID}}},
 		Launcher: launcherPublic,
 		Profiles: map[string]supervisor.Profile{"linux": {RAMMiB: trialRAMMiB, CPUs: trialCPUs, OverheadMiB: trialOverheadMiB}},
 		Linux:    1, OSMarginMiB: trialMarginMiB,
@@ -411,7 +456,7 @@ func newTrial(t *testing.T, slot *trialSlot) *trial {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return &trial{t: t, s: s, slot: slot, owner: owner, launcher: launcher}
+	return &trial{t: t, s: s, slot: slot, owner: owner, launcher: launcher, ownerID: ownerID}
 }
 
 func (r *trial) status() supervisor.Status {
@@ -423,21 +468,31 @@ func (r *trial) status() supervisor.Status {
 	return status
 }
 
+// offer signs and accepts a lease for the queued jobs, once the boot is known.
+func (r *trial) offer(jobs ...supervisor.Job) {
+	r.t.Helper()
+	boot := r.status().Boot
+	if boot == "" {
+		return
+	}
+	r.sequence++
+	raw, sig, err := supervisor.SignLease(r.owner, supervisor.Lease{Owner: r.ownerID, Host: "studio", Boot: boot, Writer: "trial",
+		Seq: r.sequence, Expires: time.Now().Add(supervisor.MaxLease), Limit: 1, JobMemoryMiB: trialRAMMiB, Jobs: jobs})
+	if err == nil {
+		err = r.s.Accept(time.Now(), raw, sig)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // until ticks, each time under a fresh signed lease for the queued jobs, until
 // done accepts a report.
 func (r *trial) until(ctx context.Context, what string, done func(supervisor.Report) bool, jobs ...supervisor.Job) {
 	r.t.Helper()
 	for {
-		if boot := r.status().Boot; boot != "" && len(jobs) > 0 {
-			r.sequence++
-			raw, sig, err := supervisor.SignLease(r.owner, supervisor.Lease{Owner: 1, Host: "studio", Boot: boot, Writer: "trial",
-				Seq: r.sequence, Expires: time.Now().Add(supervisor.MaxLease), Limit: 1, JobMemoryMiB: trialRAMMiB, Jobs: jobs})
-			if err == nil {
-				err = r.s.Accept(time.Now(), raw, sig)
-			}
-			if err != nil {
-				r.t.Fatal(err)
-			}
+		if len(jobs) > 0 {
+			r.offer(jobs...)
 		}
 		report, err := r.s.Tick(ctx, time.Now())
 		if err != nil {
@@ -476,14 +531,14 @@ func (r *trial) drain(resume bool) {
 	}
 }
 
-// TestTartHandoff runs two jobs, one after the other, through one supervised
-// slot, each drained while it runs. Demand and assignment are synthetic, the
-// guest is real. See docs/testing.md.
-func TestTartHandoff(t *testing.T) {
+// openSlot checks the dedicated home, the host and the VMs already running, and
+// returns an empty slot with the memory read before anything started.
+func openSlot(t *testing.T) (*trialSlot, hostmeter.Memory) {
+	t.Helper()
 	home := os.Getenv("TART_HOME")
 	// The identity check refuses links, so refuse them before any guest starts.
-	if real, err := filepath.EvalSymlinks(home); err != nil || real != home || !filepath.IsAbs(home) || os.Getenv("ZEROBILL_TART_TRIAL") != "dummy" {
-		t.Fatal("set a dedicated TART_HOME, resolved and without links, and ZEROBILL_TART_TRIAL=dummy")
+	if real, err := filepath.EvalSymlinks(home); err != nil || real != home || !filepath.IsAbs(home) {
+		t.Fatal("set a dedicated TART_HOME, resolved and without links")
 	}
 	t.Setenv("TART_NO_AUTO_PRUNE", "1")
 	path, err := exec.LookPath("tart")
@@ -500,7 +555,7 @@ func TestTartHandoff(t *testing.T) {
 	for _, name := range strings.Fields(os.Getenv("ZEROBILL_TART_TRIAL_LIMA")) {
 		lima = append(lima, hostmeter.VZGuest{Instance: name, Dir: filepath.Join(limaHome, name), VMType: "vz"})
 	}
-	slot := &trialSlot{tart: path, home: home, census: func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error) {
+	slot := &trialSlot{tart: path, home: home, marker: "passed\n", census: func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error) {
 		return hostmeter.IdentifyVZGuests(ctx, hostmeter.Readers{Run: linuxhost.Exec, Now: time.Now}, os.Lstat,
 			limaHome, home, append(slices.Clip(lima), more...))
 	}}
@@ -514,7 +569,18 @@ func TestTartHandoff(t *testing.T) {
 	if !slot.inventory() {
 		t.Fatal("the Tart home must hold the proof base and no other VM")
 	}
-	r := newTrial(t, slot)
+	return slot, before
+}
+
+// TestTartHandoff runs two jobs, one after the other, through one supervised
+// slot, each drained while it runs. Demand and assignment are synthetic, the
+// guest is real. See docs/testing.md.
+func TestTartHandoff(t *testing.T) {
+	if os.Getenv("ZEROBILL_TART_TRIAL") != "dummy" {
+		t.Fatal("set ZEROBILL_TART_TRIAL=dummy")
+	}
+	slot, before := openSlot(t)
+	r := newTrial(t, slot, 1, 1)
 	job := func(id int64) supervisor.Job {
 		return supervisor.Job{Repo: 1, Run: 1, ID: id, Attempt: 1, Profile: "linux"}
 	}

@@ -638,3 +638,88 @@ clone left in the home stops the next run. On failure, inspect the clone and
 its processes before cleanup. Never send a second input to that clone. Remove temporary privileges
 and restore the recorded DHCP settings even on failure. Keep the existing
 runner pool in service until the separate admission and isolation checks pass.
+
+### Studio Linux assignment trial
+
+This operator-only test gives the same supervised Tart slot one real job from a
+dedicated private repository. It is built only with the `tarttrial` tag, leaves
+the Studio driver disabled and changes no routing variable. Keep a separate Tart
+home from the dummy trial. The dummy base still uses a fake runner and must not
+receive a registration.
+
+#### Guest
+
+Prepare a stopped Debian 13 arm64 base named `proof` with two CPUs and 4096 MiB
+RAM, the same helper, path unit, service, accounts and Tart Guest Agent 0.16.0 as
+the dummy recipe. Install the official Linux ARM64 Actions runner in
+`/opt/actions-runner` and leave its `run.sh` in place. Set the guest resolver to
+`1.1.1.1` and `9.9.9.9`. Do not install sudo, swap, host mounts or a registration.
+Start clones with `--net-softnet` and the Softnet lists in the dummy trial.
+
+The reviewed workflow must request only the trial label. From inside the job,
+as the unprivileged runner, it must fail to reach the host, the LAN and IPv6,
+then write exactly `passed RUN ATTEMPT SHA` and a newline as `runner` to
+`/tmp/handoff-passed` with mode 0644. `RUN` and `ATTEMPT` are the decimal GitHub
+run and attempt, and `SHA` is the commit. After that write, keep the job running for 45 seconds. The trial polls
+GitHub every ten seconds and must see the assignment both before and after
+the drain request.
+
+For Debian 13, install `libicu76` and check `bin/Runner.Listener --version`
+from a directory writable by the runner. Enable DHCPv4 on the clone's Ethernet
+interface with systemd-networkd and set `UseDNS=no` under `[DHCPv4]`. Check the
+resolver and HTTPS access to GitHub from a clean clone before queueing work.
+Attach setup files on a read-only disk during provisioning only. A tar archive
+preserves long package names on an ISO.
+
+On 1 January 2027 one private job passed on a 4 GiB clone. GitHub showed it
+running on both sides of the drain request. The supervisor withheld release
+until the job passed, the registration disappeared and the clone was deleted.
+The slot reopened empty after 82 seconds. Host available memory measured
+20,425 MiB before and 20,382 MiB after. This single run does not establish
+performance under load or exercise a withdrawal race.
+
+#### Run
+
+Build the test binary first. Running it through `go test` loses the stdin pipe.
+Pipe a short-lived installation token scoped to the trial repository directly
+to the binary. The test reads credentials only from a pipe or socket. Queue exactly
+one first-attempt push of the reviewed workflow, with that job alone and no
+existing runner. The repository, workflow blob SHA, commit, run, job, owner ID,
+label and host name are required settings. The host name is the runner prefix,
+so `studio` registers `studio-zb-1`.
+
+```sh
+# Use a private temporary directory outside the Tart home.
+(
+trial_dir=$(mktemp -d) || exit 1
+trap 'rm -f "$trial_dir/assignment.test"; rmdir "$trial_dir"' EXIT
+go test -c -tags tarttrial -o "$trial_dir/assignment.test" ./internal/linuxhost || exit 1
+# Replace the placeholder with the restricted installation token issuer.
+issue_trial_installation_token | TART_HOME=/absolute/path/to/assignment-home \
+  ZEROBILL_TART_TRIAL=assignment \
+  ZEROBILL_TART_TRIAL_LIMA="instance-one instance-two" \
+  ZEROBILL_TART_TRIAL_HOST=studio \
+  ZEROBILL_TART_TRIAL_REPO=owner/name \
+  ZEROBILL_TART_TRIAL_OWNER_ID=1 \
+  ZEROBILL_TART_TRIAL_REPO_ID=1 \
+  ZEROBILL_TART_TRIAL_LABEL=trial-label \
+  ZEROBILL_TART_TRIAL_WORKFLOW=.github/workflows/trial.yml \
+  ZEROBILL_TART_TRIAL_WORKFLOW_SHA=reviewed-blob \
+  ZEROBILL_TART_TRIAL_HEAD_SHA=commit \
+  ZEROBILL_TART_TRIAL_RUN_ID=1 \
+  ZEROBILL_TART_TRIAL_JOB_ID=1 \
+  "$trial_dir/assignment.test" -test.run '^TestTartAssignment$' -test.v -test.timeout=20m
+)
+```
+
+The trial boots one clone, registers one just-in-time runner, passes the
+configuration on standard input, and drains only after GitHub shows that job in
+progress on that runner. It requires the drain to stay held while the same job
+is still in progress, then a release receipt after GitHub shows the job passed,
+the runner gone and the clone deleted. It resumes only onto an empty queue and
+ends with no guest in the ledger.
+
+It does not withdraw a registered listener, race dispatch against removal, or
+activate production routing. On failure, inspect the clone, remove any leftover
+runner in GitHub, and do not send a second configuration to that clone. Remove
+temporary privileges and restore the recorded DHCP settings even on failure.
