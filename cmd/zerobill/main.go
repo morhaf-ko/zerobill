@@ -42,9 +42,9 @@ usage:
   zerobill init                         create a config with guided prompts
   zerobill [status]                     saved free minutes and last applied runners
   zerobill status --refresh             check live usage, access and workflow setup
-  zerobill run [--apply] [--health :8080]
+  zerobill run [--apply | --apply-hosted-variables] [--health :8080]
                                         keep CI_RUNNER on available free capacity;
-                                        without --apply it
+                                        without either apply flag it
                                         only logs; --health serves /healthz
   zerobill pause runner|shared|blacksmith|github [duration]
   zerobill resume runner|shared|blacksmith|github
@@ -195,7 +195,7 @@ func (a *app) connect() error {
 	}
 	a.col = &collect.Collector{GH: a.gh, Owner: cfg.Owner, Org: a.org, StatePath: filepath.Join(a.stateDir, "cache.json")}
 	if a.hostedFirst() {
-		// Only run --apply, which holds the state lock, saves the cache.
+		// Only an applied run, which holds the state lock, saves the cache.
 		a.col.Cache = &collect.Cache{}
 		a.col.JobMinutes = float64(cfg.HostedJobMinutes)
 		a.col.PlanUnknown = !ownAllowance(acct.Plan.Name)
@@ -329,7 +329,7 @@ func build(cfg *config.Config, githubMinutes float64) ([]policy.Provider, []poli
 	return ci, routes
 }
 
-// hostedFirst reports an enrolled config. Without --apply its checks are a
+// hostedFirst reports an enrolled config. Without an apply flag its checks are a
 // shadow of the applied controller: they write no file and send no message.
 func (a *app) hostedFirst() bool { return len(a.cfg.HostedFirstRepositories) != 0 }
 

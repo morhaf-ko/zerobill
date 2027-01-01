@@ -37,11 +37,13 @@ const (
 )
 
 func run(args []string) error {
-	write, healthAddr := false, ""
+	write, variablesOnly, healthAddr := false, false, ""
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--apply":
 			write = true
+		case args[i] == "--apply-hosted-variables":
+			variablesOnly = true
 		case args[i] == "--health":
 			if i+1 == len(args) || args[i+1] == "" {
 				return errors.New("--health needs an address, such as :8080")
@@ -49,10 +51,17 @@ func run(args []string) error {
 			i++
 			healthAddr = args[i]
 		default:
-			return fmt.Errorf("unknown argument %q; run takes --apply and --health ADDRESS", args[i])
+			return fmt.Errorf("unknown argument %q; run takes --apply or --apply-hosted-variables and --health ADDRESS", args[i])
 		}
 	}
-	if write {
+	if write && variablesOnly {
+		return errors.New("choose only one apply mode")
+	}
+	token := strings.TrimSpace(os.Getenv("ZEROBILL_VARIABLES_TOKEN"))
+	if variablesOnly && token == "" {
+		return errors.New("--apply-hosted-variables requires ZEROBILL_VARIABLES_TOKEN")
+	}
+	if write || variablesOnly {
 		stateDir, err := config.StateDir()
 		if err != nil {
 			return err
@@ -71,9 +80,15 @@ func run(args []string) error {
 	}
 	a.gh.EnableBackoff()
 	a.gh.EnableConditionalReads()
-	c, err := newController(a, write)
+	c, err := newController(a, write || variablesOnly)
 	if err != nil {
 		return err
+	}
+	if variablesOnly {
+		if !a.hostedFirst() || len(c.state.Cancelled)+len(c.state.Rerun) > 0 {
+			return errors.New("--apply-hosted-variables needs hosted-first enrollment and no recovery journal")
+		}
+		c.variables = github.New(token).WithoutRedirects()
 	}
 	beat := &heartbeat{staleAfter: max(3*a.cfg.CheckInterval, staleAfter)}
 	beat.mark(time.Now())
@@ -144,6 +159,7 @@ type controller struct {
 	a              *app
 	apply          bool
 	writer         *apply.Writer
+	variables      *github.Client
 	state          apply.State
 	repos          []discover.Repo
 	discoverErr    string
@@ -245,7 +261,7 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 		nextMonth := time.Date(utc.Year(), utc.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		writeCtx, cancelWrites := context.WithTimeout(ctx, nextMonth.Sub(now))
 		defer cancelWrites()
-		c.writer.GH = gh.WithContext(writeCtx)
+		c.writer.GH = cmp.Or(c.variables, gh).WithContext(writeCtx)
 	}
 	result := collector.Observe(providers)
 	c.refused = c.a.refusals(&collector, c.repos)
@@ -424,6 +440,9 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 	rerunTargets := apply.Targets{}
 	var changes []string
 	for _, rt := range c.a.routes {
+		if c.variables != nil && (rt.Variable != "CI_RUNNER" || !c.a.enrolled(rt.Repository)) {
+			continue
+		}
 		applied := c.state.Routes[rt.Key()]
 		d, held := policy.Hold(policy.Decide(rt, states), applied, rt, states, now)
 		rl := routeLine{Variable: rt.Variable, Repository: rt.Repository, Provider: d.Provider, Label: d.Label, Reason: d.Reason, Held: held}
@@ -495,7 +514,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 		}
 		l.Routes = append(l.Routes, rl)
 	}
-	if write && scanWaiting != nil {
+	if write && c.variables == nil && scanWaiting != nil {
 		var repos []string
 		for _, repo := range c.repos {
 			if slices.ContainsFunc(slices.Collect(maps.Values(targets[repo.Name])), func(label string) bool { return label != "" }) {
@@ -511,7 +530,7 @@ func (c *controller) step(w io.Writer, now time.Time, r collect.Result, scanWait
 			}
 		}
 	}
-	if c.apply {
+	if c.apply && c.variables == nil {
 		checkpoint := func() error { return apply.SaveState(c.a.appliedPath(), c.state) }
 		moves, err := c.writer.Move(&c.state, stuck, targets, rerunTargets, now, checkpoint)
 		l.Cancelled, l.Forced, l.Rerun, l.Recovery = moves.Cancelled, moves.Forced, moves.Rerun, moves.Recovery

@@ -22,6 +22,12 @@ To narrow what it can do, give it a fine-grained token with access to all of the
 | Personal account | Repository: Administration read; Account: Plan read |
 | `run --apply` | Repository: Actions and Variables write |
 
+For a [variable-only pilot](docs/reference.md#limit-writes-to-enrolled-variables),
+keep the usage credential read-only. Set `ZEROBILL_VARIABLES_TOKEN` to a
+separate fine-grained token with Variables write only on enrolled repositories.
+GitHub grants access to all repository variables there. ZeroBill limits writes
+to `CI_RUNNER`. This mode needs no Actions write permission.
+
 Verify a release before running it:
 
 ```sh
