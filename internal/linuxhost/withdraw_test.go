@@ -105,3 +105,22 @@ func TestRegistrationIsMarkedBeforeTheGuestGetsIt(t *testing.T) {
 		t.Fatalf("%s, %v", raw, err)
 	}
 }
+
+func TestStudioDrainDuringRegistration(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, limaTestConfig, withdrawal)
+	r.auth.onRegister = func() {
+		r.auth.runners["studio-zb-1"].Online = false
+		r.auth.runners["studio-zb-1"].Offline = true
+		r.host.Withdraw(ctx, "zb-1")
+	}
+	r.start()
+	// Apply the Studio policy to the fake VM after interrupting registration.
+	r.host.cfg.Tart = &Tart{}
+	if busy, err := r.host.Withdraw(ctx, "zb-1"); busy || err != nil {
+		t.Fatalf("unconfigured registration blocked drain: busy=%v err=%v", busy, err)
+	}
+	if len(r.auth.withdrawn) != 1 || r.auth.withdrawn[0] != "studio-zb-1" || len(r.auth.removed) != 0 {
+		t.Fatalf("SDK withdrawals %v, removals %v", r.auth.withdrawn, r.auth.removed)
+	}
+}

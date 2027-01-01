@@ -515,7 +515,7 @@ func TestLabelDrift(t *testing.T) {
 	f, r, _ := setup(t)
 	register(t, r)
 	f.set(func(f *fake) { f.runners[0]["labels"] = append(f.runners[0]["labels"].([]m), m{"name": "gpu"}) })
-	if got := read(t, r); !got.Registered || got.Online || !got.Idle {
+	if got := read(t, r); !got.Registered || got.Online || got.Offline || !got.Idle {
 		t.Fatalf("drifted: %+v", got)
 	}
 	// The ID still proves it is ours to remove.

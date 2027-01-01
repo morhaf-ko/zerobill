@@ -92,10 +92,10 @@ type Scope struct {
 // the attempt GitHub gave the runner, finished or not. All of this still applies
 // after the registration is removed. A guest's own report is never a source.
 type Runner struct {
-	CheckedAt          time.Time
-	Registered, Online bool
-	Busy, Idle         bool
-	Job                *supervisor.Job
+	CheckedAt                   time.Time
+	Registered, Online, Offline bool
+	Busy, Idle                  bool
+	Job                         *supervisor.Job
 }
 
 // Authority is the trusted local process that holds the GitHub credential. No
@@ -843,7 +843,10 @@ func (h *Host) prove(ctx context.Context, name string, rec *record, running bool
 	if err != nil || r.Busy {
 		return r.Busy, err
 	}
-	if h.cfg.Tart != nil {
+	// Only a registration that never reached the guest can be withdrawn
+	// on Studio. A configured listener may already have an assignment.
+	unused := rec.Listener == unconfigured && !rec.Launched && r.Registered && r.Offline && !r.Online && rec.Job == nil && h.withdrawer != nil
+	if h.cfg.Tart != nil && !unused {
 		// GitHub can assign a job after the idle read. Let the one-job
 		// Studio listener finish without using a removal call as a fence.
 		if r.Registered || running && rec.Listener != unconfigured {

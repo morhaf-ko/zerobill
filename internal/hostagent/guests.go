@@ -32,8 +32,8 @@ func (g guests) Close() error {
 }
 
 // OpenGuests is the guest driver: the Linux adapter with the GitHub registrar as
-// its authority. Studio waits for its one-job runner to exit and deregister.
-// Other hosts use the scale set SDK for withdrawal. Opening contacts nothing
+// its authority. Studio uses SDK withdrawal only before handoff.
+// A configured Studio runner must exit and deregister itself. Opening contacts nothing
 // and starts nothing.
 //
 // Serve uses it only for a config that sets start_guests. Setting that is the

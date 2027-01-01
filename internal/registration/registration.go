@@ -571,6 +571,7 @@ func (r *Registrar) observe(s session, name string) (linuxhost.Runner, record, e
 		return none, rec, fmt.Errorf("registration: cannot prove that the runner GitHub lists as %s is this registration", name)
 	}
 	out.Online = proven && listed[0].Status == "online" && eligible(listed[0], s.source.Scope.Label)
+	out.Offline = proven && listed[0].Status == "offline"
 	out.Idle = !out.Busy && gap == ""
 
 	// A one-job runner that left by itself may have finished its job already.
