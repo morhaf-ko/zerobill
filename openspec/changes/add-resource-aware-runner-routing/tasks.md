@@ -27,8 +27,8 @@ Run the single-guest pilot before concurrency or later milestones. With existing
 
 ## 3. Cost optimization
 
-- [ ] 3.1 Reuse hosted-first ordering for enrolled Linux routes. Test pauses, holds, stale reads, pending claims, month boundaries, rejected jobs, hard limits, zero reserve and shared billing.
-- [ ] 3.2 Verify route writes and recovery across controller restarts. Cover Studio-only, hosted-only infrastructure, public exclusion, fixed Apple labels, hosted incidents and overflow with no safe slot. Verify jobs wait without paid fallback. Prove pressure cannot trigger cancellation.
+- [x] 3.1 Reuse hosted-first ordering for enrolled Linux routes. Test pauses, holds, stale reads, pending claims, month boundaries, rejected jobs, hard limits, zero reserve and shared billing.
+- [x] 3.2 Verify route writes and recovery across controller restarts. Cover Studio-only, hosted-only infrastructure, public exclusion, fixed Apple labels, hosted incidents and overflow with no safe slot. Verify jobs wait without paid fallback. Prove pressure cannot trigger cancellation.
 - [ ] 3.3 With operator approval, run shadow then a private hosted-first canary, one owner and one profile first. Verify hosted billing protection and local fallback before expanding to both owners.
 - [ ] 3.4 Restore and verify previous variables, reconcile outstanding labels and verify one writer per scope. Keep local admission safeguards and spending blocks active.
 
