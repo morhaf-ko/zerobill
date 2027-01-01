@@ -259,3 +259,10 @@ func TestRunListsThatShiftBetweenPagesAreUnproven(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyAttemptsNeedFreshPricing(t *testing.T) {
+	st := decodeState([]byte(`{"month":"2026-12","jobs":{"9":{"l":["windows-latest"],"m":2}},"runs":{"3/1":true}}`), "2026-12")
+	if st.Runs["3/1"] || len(st.Jobs) != 0 {
+		t.Fatal("legacy attempt can bypass pricing verification")
+	}
+}

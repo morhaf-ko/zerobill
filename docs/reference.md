@@ -322,7 +322,7 @@ A hosted provider is ineligible while its usage cannot be proven:
 - for GitHub, the billing report lists Actions minutes under another SKU than
   `Actions Linux` outside your public repositories, or any Actions minutes with a
   net amount above zero;
-- for GitHub, the plan cannot be read, or is not `free`, `pro` or `team`: an
+- for GitHub, the plan cannot be read during the current check, or is not `free`, `pro` or `team`: an
   enterprise or unrecognized plan may share its allowance with other
   organizations;
 - a job that ran has no start or end time;
@@ -800,7 +800,7 @@ marked `[log only]`. Zerobill sends low-capacity and recovery warnings only
 with `--apply`.
 
 With Blacksmith enabled, both preview and `status --refresh` can update the
-local usage cache (`cache.json`). A successful `status --refresh` also saves
+local usage cache (`cache.json`). The first check after upgrading fetches completed attempts again if the cache predates pricing verification. A successful `status --refresh` also saves
 `status-refresh.json` and sends no notifications. A hosted-first config does
 neither, as below.
 

@@ -207,6 +207,21 @@ func (c *controller) check(w io.Writer, now time.Time) error {
 	gh := c.a.gh.WithContext(ctx)
 	collector := *c.a.col
 	collector.GH = gh
+	if c.a.hostedFirst() {
+		path := "/user"
+		if c.a.org {
+			path = "/orgs/" + c.a.cfg.Owner
+		}
+		var account struct {
+			Login string
+			Plan  struct{ Name string }
+		}
+		if err := gh.Get(path, &account); err != nil || (!c.a.org && !strings.EqualFold(account.Login, c.a.cfg.Owner)) {
+			account.Plan.Name = ""
+		}
+		collector.PlanUnknown = !ownAllowance(account.Plan.Name)
+		c.a.providers, c.a.routes = build(c.a.cfg, includedMinutes(account.Plan.Name))
+	}
 	collector.Repositories = names(c.repos)
 	collector.Reads = collect.NewQueueReads()
 	collector.Inventory = sync.OnceValues(func() ([]github.Repo, error) {

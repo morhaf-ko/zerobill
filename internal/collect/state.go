@@ -11,7 +11,9 @@ import (
 
 // state caches this month's (UTC) completed jobs.
 type state struct {
-	Month string `json:"month"`
+	// Older caches cannot distinguish unpriced jobs. Re-fetch those attempts.
+	PricingVersion int    `json:"pricing_version"`
+	Month          string `json:"month"`
 	// Jobs maps a completed job id to its runner labels and wall-clock minutes,
 	// rounded up. Jobs that never reached a runner record zero minutes.
 	Jobs map[string]jobRecord `json:"jobs"`
@@ -30,8 +32,7 @@ type state struct {
 type jobRecord struct {
 	Labels  []string `json:"l,omitempty"`
 	Minutes float64  `json:"m"`
-	// GitHub marks minutes billed to GitHub's allowance. Entries cached before
-	// this field existed lack it, so that month relies on the billing report.
+	// GitHub marks minutes billed to GitHub's allowance.
 	GitHub bool `json:"g,omitempty"`
 	// Unpriced marks a GitHub-hosted private job whose cost GitHub's Linux
 	// minutes do not describe, which hosted-first routes cannot account.
@@ -64,7 +65,7 @@ func (c *Collector) saveState(s *state) error {
 // cache starts empty, since every entry can be fetched again. The month before
 // leaves only the run attempts it finished and its recent hosted failures.
 func loadState(path, month string) (*state, error) {
-	fresh := &state{Month: month, Jobs: map[string]jobRecord{}, Runs: map[string]bool{}}
+	fresh := &state{PricingVersion: 1, Month: month, Jobs: map[string]jobRecord{}, Runs: map[string]bool{}}
 	if path == "" {
 		return fresh, nil
 	}
@@ -79,7 +80,7 @@ func loadState(path, month string) (*state, error) {
 }
 
 func decodeState(raw []byte, month string) *state {
-	fresh := &state{Month: month, Jobs: map[string]jobRecord{}, Runs: map[string]bool{}}
+	fresh := &state{PricingVersion: 1, Month: month, Jobs: map[string]jobRecord{}, Runs: map[string]bool{}}
 	var s state
 	if json.Unmarshal(raw, &s) != nil {
 		return fresh
@@ -88,6 +89,10 @@ func decodeState(raw []byte, month string) *state {
 		if start, err := time.Parse("2006-01", month); err == nil && s.Month == start.AddDate(0, -1, 0).Format("2006-01") {
 			fresh.Prior, fresh.Failed = s.Runs, s.Failed
 		}
+		return fresh
+	}
+	if s.PricingVersion != fresh.PricingVersion {
+		fresh.Failed = s.Failed
 		return fresh
 	}
 	if s.Jobs == nil {

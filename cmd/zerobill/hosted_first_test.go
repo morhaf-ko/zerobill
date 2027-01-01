@@ -1360,6 +1360,7 @@ func TestHostedFirstNeedsItsOwnCompleteUsage(t *testing.T) {
 			h.want("healthy", routed(githubLabel))
 			change(h.g)
 			h.queue("acme/app", githubLabel, time.Minute)
+			h.want("before restart", routed(sharedPool))
 			h.restart()
 			l := h.want("unproven", routed(sharedPool))
 			if l.Errors != nil || len(h.g.posts) != 0 {
