@@ -645,3 +645,35 @@ func TestPagedJobListsMustAddUp(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerJobsUsesCompleteHistoryOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		total int
+		runs  int
+		reads int
+	}{
+		{"complete", 1, 1, 1}, {"older job outside page", 101, 0, 6}, {"duplicate", 2, 2, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnrolledQueue()
+			e.job["runner_id"] = 42
+			e.job["status"] = "in_progress"
+			e.run["status"] = "in_progress"
+			f := e.serve(t)
+			const path = "/repos/acme/app/actions/runs"
+			filtered := f.routes[path]
+			f.routes[path] = func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("status") != "" {
+					filtered(w, r)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(m{"total_count": tc.total, "workflow_runs": []m{e.run, e.run}[:tc.runs]})
+			}
+			jobs, gap, err := f.collector("acme").RunnerJobs("acme/app")
+			if err != nil || gap != "" || len(jobs) != 1 || jobs[0].RunnerID != 42 || f.hits[path] != tc.reads {
+				t.Fatalf("jobs=%v gap=%q err=%v reads=%d", jobs, gap, err, f.hits[path])
+			}
+		})
+	}
+}

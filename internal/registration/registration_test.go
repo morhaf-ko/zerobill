@@ -129,8 +129,8 @@ func (f *fake) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		}
 		runs := []m{}
 		for _, run := range f.runs {
-			if run.status == status {
-				runs = append(runs, m{"id": run.id, "updated_at": run.updated, "run_attempt": 1, "status": status, "event": "push", "path": ci,
+			if status == "" || run.status == status {
+				runs = append(runs, m{"id": run.id, "updated_at": run.updated, "run_attempt": 1, "status": run.status, "event": "push", "path": ci,
 					"head_sha": "abc", "head_repository": m{"id": f.id}})
 			}
 		}

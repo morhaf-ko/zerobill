@@ -2,6 +2,7 @@ package collect
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,11 +53,31 @@ func (c *Collector) VerifyAssigned(ownerID int64, label string, t TrustedRepo, w
 	return c.untrusted(t, w, map[string]string{})
 }
 
+// A small repository fits in one response. Never infer absence from a
+// partial history, since a rerun can belong to an arbitrarily old run.
+func (c *Collector) runnerQueue(repo string) (repoQueue, error) {
+	var p countedPage
+	if err := c.GH.ConditionalGet("/repos/"+repo+"/actions/runs?per_page=100", &p); err != nil {
+		return repoQueue{}, err
+	}
+	if p.Total == nil || p.Runs == nil || *p.Total != len(p.Runs) || len(p.Runs) >= 100 {
+		return c.liveQueue(repo)
+	}
+	seen := make(map[int64]bool, len(p.Runs))
+	for _, r := range p.Runs {
+		if r.ID <= 0 || seen[r.ID] || (r.Status != "completed" && !slices.Contains(liveStatuses, r.Status)) {
+			return c.liveQueue(repo)
+		}
+		seen[r.ID] = true
+	}
+	return c.readLiveJobs(repo, p.Runs, repoQueue{})
+}
+
 // RunnerJobs lists the jobs of a repository's unfinished runs that name a
 // runner. A non-empty gap says why the list cannot show that a runner has no
 // job. It reads the same queue as VerifiedQueue, with the same client rules.
 func (c *Collector) RunnerJobs(repo string) (jobs []RunnerJob, gap string, err error) {
-	live, err := c.liveQueue(repo)
+	live, err := c.runnerQueue(repo)
 	if err != nil {
 		return nil, "", err
 	}
