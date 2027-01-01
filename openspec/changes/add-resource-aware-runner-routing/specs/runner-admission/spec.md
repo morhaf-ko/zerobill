@@ -4,6 +4,25 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ## ADDED Requirements
 
+### Requirement: Bound the warm Linux trial
+
+Studio SHALL charge 4 GiB and two CPUs plus measured overhead per disposable guest. The isolated trial SHALL count its one warm listener within three total guests. All pressure, inventory, lease and release checks SHALL apply to standby capacity.
+
+#### Scenario: Three jobs finish under healthy conditions
+
+- **WHEN** verified demand grows from one to three simultaneous jobs and then clears
+- **THEN** each guest serves at most one job and Studio returns to one fresh standby only if safe
+
+#### Scenario: Light AI work becomes heavy
+
+- **WHEN** light AI work allows at most one guest within measured limits and heavy AI work begins
+- **THEN** close admission and replenishment immediately, finish accepted jobs and verify zero CI guests, registrations and commitments plus memory return before acknowledging release
+
+#### Scenario: Idle withdrawal races assignment or restart
+
+- **WHEN** the scheduler cannot prove safe withdrawal and release of an idle listener
+- **THEN** reject warm mode, quarantine uncertain capacity and preserve accepted work until reconciliation
+
 ### Requirement: Qualify idle concurrency separately from local pressure
 
 The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot and two idle 1-vCPU slots at the same revision, memory per guest and cache state. Advancement requires both jobs to finish once, positive overlap on two slots, shorter total elapsed time and verified cleanup. The separate AI and render trials SHALL retain the 5% limits and the larger concurrency checks.
@@ -15,7 +34,7 @@ The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot 
 
 ### Requirement: Give local work priority on Studio
 
-Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
+Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence for every start and queued demand except for the isolated trial standby. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
 
 #### Scenario: Studio cannot measure a running guest's resident memory
 
@@ -155,17 +174,17 @@ The controller SHALL keep durable per-owner exclusions outside disposable histor
 
 ### Requirement: Reclaim guests safely
 
-The agent SHALL close new admissions immediately, let accepted jobs finish and stop only excess CI guests. The Studio Tart pilot SHALL wait for guest exit and deregistration without removing a registration. The agent SHALL retain resource commitments until shutdown is verified, reconcile runners and guests before admitting work after restart, and restore at most one slot per sustained healthy window.
+The agent SHALL close new admissions immediately, let accepted jobs finish and stop only excess CI guests. The existing polling Tart pilot SHALL wait for guest exit and deregistration without removing a registration. The agent SHALL retain resource commitments until shutdown is verified, reconcile runners and guests before admitting work after restart, and restore at most one slot per sustained healthy window.
 
 #### Scenario: All queues empty
 
 - **WHEN** the idle grace period expires without eligible demand
-- **THEN** the Studio pilot reports a waiting drain while a registered listener may take its one job. After the guest exits and its registration is gone, the host verifies zero remaining guest commitments before reporting release
+- **THEN** the polling pilot reports a waiting drain while a registered listener may take its one job. After the guest exits and its registration is gone, the host verifies zero remaining guest commitments before reporting release
 
 #### Scenario: Demand falls during a job
 
 - **WHEN** the target drops to zero with one idle guest and one assigned guest
-- **THEN** where supported the idle guest is withdrawn immediately. The Studio pilot retains an idle registered guest until it exits and deregisters, and the assigned guest stops after completing its one job
+- **THEN** where supported the idle guest is withdrawn immediately. The polling pilot retains an idle registered guest until it exits and deregisters, and the assigned guest stops after completing its one job
 
 #### Scenario: Shutdown fails or assignment races withdrawal
 
