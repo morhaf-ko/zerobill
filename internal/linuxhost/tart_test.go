@@ -100,5 +100,10 @@ esac
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	restarted := tartBackend{cfg: b.cfg, run: b.run, slots: b.slots, meter: b.meter}
+	if restarted.discard(ctx, s) == nil {
+		t.Fatal("discarded another process's clone")
+	}
 	mustOK(b.discard(ctx, s))
+	mustOK(restarted.discard(ctx, s))
 }
