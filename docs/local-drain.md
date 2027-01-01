@@ -6,10 +6,10 @@ operator drains `casa` or `studio` with the same commands. Each
 [host agent](host-agent.md) answers on `drain.sock` in its state directory when
 its config names `launcher_public_key`.
 
-**Nothing listens on a real machine yet.** `zerobill host run` refuses
-unless its config sets `start_guests`, and until then every `drain` command fails. A launcher
-that follows this page then starts no work, so do not put it in front of real work
-before [activation](#before-activation).
+The host opens the drain socket only after you enable guest startup and
+configure the launcher key. Follow the [activation checks](#before-activation)
+before using the launcher. If the host cannot confirm the drain, the launcher
+does not start the workload.
 
 ## Commands
 
@@ -76,7 +76,9 @@ must therefore hold the memory itself and stay in the foreground until the memor
 is free:
 
 - **Renders:** run the renderer's command line. `open -a` returns at once, so CI
-  would resume during the render.
+  would resume during the render. For Blender on macOS, use
+  `with-studio /Applications/Blender.app/Contents/MacOS/Blender --background project.blend -a`.
+  Blender runs without a window and stays attached until the render finishes.
 - **Local AI:** a client of a model server can exit while the server keeps the
   model loaded. Run the process that holds the model as `COMMAND`. If your
   runtime cannot do that, unload the model before `COMMAND` exits, and do not use
@@ -205,10 +207,10 @@ The tests run the `drain` commands and the launcher script above against a real
 supervisor, ledger and socket over an in-memory host. They do not start a guest or
 load a model. Activation needs separate approval and these steps.
 
-Still to do:
+Host setup
 
 - Set `start_guests` in the host's config, as
-  [the host agent](host-agent.md#before-activation) describes. Studio rejects it.
+  [the host agent](host-agent.md#before-activation) describes. Studio requires isolated Tart guests and conservative accounting.
 - Create the launcher key, and name its public half in `launcher_public_key`.
 
 Checks on the real host, each recorded as passed, failed or unrun:
