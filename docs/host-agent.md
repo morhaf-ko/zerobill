@@ -307,7 +307,9 @@ one-job lifecycle to finish without requesting removal. An idle registered
 runner can hold the drain open. Studio checks the original disk, deregistration,
 process exit and a fresh zero reading before deleting the clone. If the agent
 restarts or loses proof, keep the slot unavailable and reconcile the VM and
-GitHub job manually. The [isolated controller retest](testing.md#studio-linux-assignment-trial)
+GitHub job manually. After a restart, the host leaves an existing clone
+untouched. Once the operator removes it, the host checks the inventory and
+open disks again before releasing the slot. The [isolated controller retest](testing.md#studio-linux-assignment-trial)
 verified active-job drain and resume on one slot.
 
 `OpenGuests` connects the config to the

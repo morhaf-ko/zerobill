@@ -260,7 +260,23 @@ func (b *tartBackend) discard(ctx context.Context, s Slot) error {
 	name := s.Instance
 	value, ok := b.children.Load(name)
 	if !ok {
-		return errors.New("cannot discard an unowned Tart clone")
+		// After a restart the operator may already have removed the clone.
+		// Never delete a VM this process did not create.
+		found, err := b.inspect(ctx)
+		if err != nil {
+			return err
+		}
+		if found[name].present {
+			return errors.New("cannot discard an unowned Tart clone")
+		}
+		owners, err := b.meter.TartOwners(ctx, false)
+		if err != nil {
+			return err
+		}
+		if owners[name] != 0 {
+			return errors.New("Tart disk still open")
+		}
+		return nil
 	}
 	c := value.(*tartChild)
 	select {
