@@ -44,7 +44,7 @@ func (u *oneUnit) Sample(context.Context) (linuxhost.Sample, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now := time.Now()
-	return linuxhost.Sample{At: now, Watchdog: now, Boot: "boot", AvailableMiB: 8192, CPUs: 4, ResidentMiB: map[string]int{"zb.service": u.held}}, nil
+	return linuxhost.Sample{At: now, Watchdog: now, Boot: "boot", ServiceLatency: time.Millisecond, AvailableMiB: 8192, CPUs: 4, ResidentMiB: map[string]int{"zb.service": u.held}}, nil
 }
 
 func (u *oneUnit) Exclude(_ context.Context, slot, runner string) (linuxhost.Exclusion, error) {
