@@ -808,6 +808,11 @@ neither, as below.
 
 ### Hosted-first shadow
 
+`status --refresh` checks enrolled workflows against the controller config
+before recommending a runner. If the controller would refuse a repository,
+its `CI_RUNNER` row shows `unchanged` and the reason. A recommendation
+assumes the running controller uses that same config.
+
 With `hosted_first_repositories` set, `run` without `--apply` and
 `status --refresh` write no file and send no message, for every route and not
 only the enrolled ones. They write no `cache.json`, `applied.json`,

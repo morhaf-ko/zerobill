@@ -296,10 +296,22 @@ func render(w io.Writer, now time.Time, a *app, applied map[string]policy.Applie
 	fmt.Fprintln(w, "\nRouting")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "VARIABLE\tRECOMMENDED\tREASON")
+	refused := a.refusals(a.col, found.Repos)
 	for _, rt := range a.routes {
 		used := false
+		var why string
 		for _, repo := range found.Repos {
-			used = used || a.routeApplies(rt, repo)
+			if a.routeApplies(rt, repo) {
+				used = true
+				if rt.Variable == "CI_RUNNER" {
+					why = refused[repo.Name]
+				}
+				break
+			}
+		}
+		if why != "" {
+			fmt.Fprintf(tw, "%s\tunchanged\t%s\n", rt.Key(), why)
+			continue
 		}
 		if (rt.Variable != "CI_RUNNER" || rt.Repository != "") && !used {
 			continue
