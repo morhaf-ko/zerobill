@@ -2,12 +2,12 @@
 
 `zerobill host` is the host's end of the [controller](controller.md). It is
 disabled by default. **`host run` starts no guest unless the config also sets
-`start_guests: true`**: without it, it checks the config and then fails. No run
-with it has a recorded result on a real host, and setting it needs operator
-approval and [these results](#before-activation) first. No
-[listener fence](withdrawal.md) ships. Do not install `host run` as a service
-yet. [`host control serve`](#control-sockets) does start and stop its one unit
-when its socket asks.
+`start_guests: true`**: without it, it checks the config and then fails.
+The [Studio trial](testing.md#studio-linux-assignment-trial)
+verified a single disposable guest. Studio waits for a registered runner to
+finish. An idle listener can delay an AI drain indefinitely. Keep the service
+disabled until the operator approves it and the [activation checks](#before-activation)
+pass. The separate [`host control serve`](#control-sockets) command can start and stop its unit.
 
 ## Commands
 
@@ -357,6 +357,31 @@ verified active-job drain and resume on one slot.
 | Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. Casa uses [SDK withdrawal](sdk-withdrawal.md), whose live checks are open. Studio waits for completion. |
 | Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
 | Apple guests | No driver exists, so the macOS cap is zero. |
+
+## Before expanding a pilot
+
+1. Count recent runs by event for the candidate repository. Trace a busy
+   workflow from its trigger to the runner label. Check every other workflow
+   that reads the same variable. A manual test cannot qualify pull requests.
+2. Check the [native client decision](native-feasibility.md) against the current
+   release. Repeat a trial only if the relevant capability, workload or evidence
+   changed. Keep unsupported events on their working routes.
+3. Save the current route and slot configuration. Verify free capacity,
+   spending blocks and rollback before granting access. Before dispatch,
+   compare the repository ID, workflow paths and reviewed blob hashes on
+   both the controller and the host. A mismatch can leave a job queued
+   even after the controller offers it. Use one repository
+   and one guest first. Verify the actual runner, job result, deregistration,
+   memory return and AI drain. A variable change only affects future jobs.
+4. Check the CPU budget before increasing the slot count. Subtract the
+   measured busy cores and each background VM’s configured CPUs and overhead
+   from the host total. Divide the remainder by the guest CPUs plus overhead
+   and round down. Two slots at three cores each need six available cores.
+   A configured slot count alone says nothing about overlap.
+5. Change one thing at a time. Test two slots before three on the same
+   workload. Measure overlap, queue time and local impact. Restore the prior
+   settings after each trial. Stop expansion if any job is stranded, cleanup
+   is uncertain or the performance limits fail.
 
 ## Before activation
 
