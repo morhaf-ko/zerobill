@@ -4,24 +4,25 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ## ADDED Requirements
 
-### Requirement: Bound the warm Linux trial
+### Requirement: Bound the on-demand Linux trial
 
-Studio SHALL charge 4 GiB and two CPUs plus measured overhead per disposable guest. The isolated trial SHALL count its one warm listener within three total guests. All pressure, inventory, lease and release checks SHALL apply to standby capacity.
+Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each of at most three disposable guests. Each guest SHALL serve at most one job.
 
-#### Scenario: Three jobs finish under healthy conditions
+#### Scenario: Cold demand arrives
 
-- **WHEN** verified demand grows from one to three simultaneous jobs and then clears
-- **THEN** each guest serves at most one job and Studio returns to one fresh standby only if safe
+- **WHEN** Studio can safely advertise capacity but has no verified unmet demand
+- **THEN** keep zero guests until demand arrives and recheck capacity before each start
+
+#### Scenario: Three jobs compete for capacity
+
+- **WHEN** three eligible jobs arrive with sufficient capacity
+- **THEN** count concurrency as proven only if the latest start precedes the earliest finish and each job succeeds once
 
 #### Scenario: Light AI work becomes heavy
 
-- **WHEN** light AI work allows at most one guest within measured limits and heavy AI work begins
-- **THEN** close admission and replenishment immediately, finish accepted jobs and verify zero CI guests, registrations and commitments plus memory return before acknowledging release
-
-#### Scenario: Idle withdrawal races assignment or restart
-
-- **WHEN** the scheduler cannot prove safe withdrawal and release of an idle listener
-- **THEN** reject warm mode, quarantine uncertain capacity and preserve accepted work until reconciliation
+- **WHEN** light AI work permits at most one safe guest and heavy AI work begins
+- **THEN** stop new starts immediately, preserve unstarted assignments and let active jobs finish
+- **AND** withhold the drain receipt until registrations, guests and charges reach zero and memory return is verified
 
 ### Requirement: Qualify idle concurrency separately from local pressure
 
@@ -34,7 +35,7 @@ The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot 
 
 ### Requirement: Give local work priority on Studio
 
-Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence for every start and queued demand except for the isolated trial standby. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
+Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence for every start and queued demand. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
 
 #### Scenario: Studio cannot measure a running guest's resident memory
 

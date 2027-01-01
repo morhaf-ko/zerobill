@@ -4,20 +4,21 @@ Distribute eligible private work across free hosted capacity and trusted local h
 
 ## ADDED Requirements
 
-### Requirement: Test Studio first in isolation
+### Requirement: Isolate native job recovery
 
-The trial SHALL use GitHub’s Scale Set Client first with one private repository, a dedicated label and one scheduler. Before building a routing mechanism, the operator SHALL verify when existing variable changes affect actual placement. Production routes SHALL remain unchanged.
+The trial SHALL use one private repository, a dedicated label and one scheduler. It SHALL preserve production routes and defer hosted overflow experiments.
 
-#### Scenario: Studio fills while jobs arrive
+#### Scenario: Restart after acceptance and before startup
 
-- **WHEN** a compatible new job can use safe Studio capacity
-- **THEN** it prefers Studio and only new jobs beyond safe capacity may overflow to verified included hosting under enforced spending blocks
-- **AND** simultaneous submissions SHALL NOT be assumed to see separate variable values
+- **WHEN** the controller restarts with an uncertain acquisition result and no safe capacity
+- **THEN** it SHALL withhold starts and reconcile accepted work against existing commitments
+- **AND** if it cannot establish safe recovery without loss or duplicate execution, it SHALL stop the trial and report no-go
 
-#### Scenario: Overflow cannot be guaranteed
+#### Scenario: Trial ends with queued work
 
-- **WHEN** placement timing, eligibility or zero cost cannot be proved
-- **THEN** report the limitation and wait without paid fallback, moving, cancelling or rerunning queued work
+- **WHEN** the operator ends the trial
+- **THEN** reconcile assignments and fence the trial scheduler before restoring polling for that label
+- **AND** never move, cancel or rerun queued jobs or allow paid fallback
 
 ### Requirement: Qualify a workload before expanding access
 
