@@ -12,16 +12,21 @@ import (
 
 type tartFixture struct {
 	Meter
-	home string
+	home    string
+	warming *bool
 }
 
-func (f tartFixture) TartOwners(context.Context, bool) (map[string]int, error) {
+func (f tartFixture) TartOwners(_ context.Context, starting bool) (map[string]int, error) {
 	data, err := os.ReadFile(filepath.Join(f.home, "owner"))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if starting && f.warming != nil && *f.warming {
+		*f.warming = false
+		return nil, ErrTartSampleWarming
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	return map[string]int{"lane": pid}, err
@@ -60,7 +65,8 @@ case "$1" in
 esac
 `), 0700))
 	s := Slot{Instance: "lane", CPUs: 2, MemoryMiB: 4096}
-	b := tartBackend{cfg: Tart{Home: home, Base: "clean", Path: path}, run: Exec, slots: []Slot{s}, meter: tartFixture{home: home}}
+	warming := true
+	b := tartBackend{cfg: Tart{Home: home, Base: "clean", Path: path}, run: Exec, slots: []Slot{s}, meter: tartFixture{home: home, warming: &warming}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	defer func() {

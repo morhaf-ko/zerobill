@@ -126,7 +126,7 @@ The supervisor SHALL use trusted whole-attempt measurements including services, 
 
 - **WHEN** a workload exhausts memory at 4 GiB in applied mode while another matching 4 GiB listener is idle or registering
 - **THEN** the supervisor blocks 4 GiB and smaller profiles immediately for future matching jobs even after restart
-- **AND** it immediately withdraws affected idle and pending listeners, reconciles racing assignments and lets accepted jobs finish
+- **AND** it immediately closes admission for affected work, withdraws idle listeners where supported, reconciles racing assignments and lets accepted jobs finish
 - **AND** it never retries the failed job and withholds admission with an alert if no safe profile fits
 
 ### Requirement: Preserve safety independently of learning history
@@ -146,17 +146,17 @@ The controller SHALL keep durable per-owner exclusions outside disposable histor
 
 ### Requirement: Reclaim guests safely
 
-The agent SHALL close excess slots to new assignments immediately, drain accepted jobs and stop excess CI guests gracefully, including isolated Tart Linux trial guests. It SHALL stop no other VM. It SHALL count resources as committed until it confirms shutdown. It SHALL reconcile actual guests and runner state before admitting work after restart and after pressure restore at most one slot per sustained healthy window.
+The agent SHALL close new admissions immediately, let accepted jobs finish and stop only excess CI guests. The Studio Tart pilot SHALL wait for guest exit and deregistration without removing a registration. The agent SHALL retain resource commitments until shutdown is verified, reconcile runners and guests before admitting work after restart, and restore at most one slot per sustained healthy window.
 
 #### Scenario: All queues empty
 
 - **WHEN** the idle grace period expires without eligible demand
-- **THEN** the host withdraws idle Studio listeners, shuts down their guests and verifies zero remaining guest commitments before reporting release
+- **THEN** the Studio pilot reports a waiting drain while a registered listener may take its one job. After the guest exits and its registration is gone, the host verifies zero remaining guest commitments before reporting release
 
 #### Scenario: Demand falls during a job
 
 - **WHEN** the target drops to zero with one idle guest and one assigned guest
-- **THEN** the idle guest stops now and the assigned guest stops after completion without taking another job
+- **THEN** where supported the idle guest is withdrawn immediately. The Studio pilot retains an idle registered guest until it exits and deregisters, and the assigned guest stops after completing its one job
 
 #### Scenario: Shutdown fails or assignment races withdrawal
 

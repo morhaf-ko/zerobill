@@ -843,6 +843,14 @@ func (h *Host) prove(ctx context.Context, name string, rec *record, running bool
 	if err != nil || r.Busy {
 		return r.Busy, err
 	}
+	if h.cfg.Tart != nil {
+		// GitHub can assign a job after the idle read. Let the one-job
+		// Studio listener finish without using a removal call as a fence.
+		if r.Registered || running && rec.Listener != unconfigured {
+			return false, fmt.Errorf("linuxhost: waiting for Studio runner %s to exit and deregister: %w", runner, supervisor.ErrPending)
+		}
+		return false, nil
+	}
 	remove := h.authority.Remove
 	switch {
 	case h.withdrawer == nil:

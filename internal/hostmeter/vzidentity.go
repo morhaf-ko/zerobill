@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -31,6 +32,20 @@ type VZGuest struct {
 }
 
 type fileID struct{ device, inode uint64 }
+
+// PinLimaVZGuest records the disk identity before a trial launches any guest.
+func PinLimaVZGuest(home, name string) (VZGuest, error) {
+	if !filepath.IsAbs(home) || filepath.Clean(home) != home {
+		return VZGuest{}, errors.New("the Lima home must be a clean absolute path")
+	}
+	g := VZGuest{Instance: name, Dir: filepath.Join(home, name), VMType: "vz", home: home}
+	disk, err := guestDisk(home, "", g)
+	if err != nil {
+		return VZGuest{}, err
+	}
+	g.pin, err = vzDisk(os.Lstat, disk)
+	return g, err
+}
 
 // IdentifyVZGuests returns, by instance name, the PID of the Apple VM process
 // that holds each guest's disk open. Meter calls it only with

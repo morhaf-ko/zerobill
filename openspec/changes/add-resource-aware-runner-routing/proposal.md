@@ -16,6 +16,8 @@ An online runner can be busy, and a quiet Linux guest can hide growing AI or ren
 
 ## Milestones
 
+Qualify the Studio Linux path first with one private repository and one disposable guest. Concurrency, hosted billing enhancements, learned sizing and Apple builds follow as separate milestones after that path is verified.
+
 1. **Native feasibility.** Compare GitHub's Scale Set Client with existing polling. Choose one scheduler per pool and retain a tested rollback path.
 2. **Dynamic capacity.** Deliver on-demand Linux guests and local AI priority with fixed sizes, independent of SQLite and hosted-policy changes.
 3. **Cost optimization.** Enable verified hosted-first selection for eligible private Linux work. Enforce spending protection throughout all five milestones.

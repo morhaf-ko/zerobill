@@ -301,9 +301,11 @@ except for the declared background VM.
 
 The driver uses the [trial’s](testing.md#studio-linux-assignment-trial)
 IPv4 Softnet rules and passes the registration through standard input. It
-charges each running guest in full. After withdrawal it requests graceful
-shutdown once. It checks the original disk, process exit and a fresh zero
-reading before deleting the clone. If the agent restarts or loses proof,
+charges each running guest in full. A drain stops admitting new guests. For a
+runner already registered or given its configuration, Studio waits for its
+one-job lifecycle to finish without requesting removal. An idle registered
+runner can hold the drain open. Studio checks the original disk, deregistration,
+process exit and a fresh zero reading before deleting the clone. If the agent restarts or loses proof,
 keep the slot unavailable and reconcile the VM and GitHub job manually.
 The trial exercised a test harness. The integrated driver still needs a
 separate live qualification before activation.
@@ -313,8 +315,8 @@ separate live qualification before activation.
 
 - One owner entry gives the supervisor, the adapter and the registrar the same
   repositories.
-- It turns on [SDK withdrawal](sdk-withdrawal.md) for every owner, since no fence
-  ships. No config turns it off, so nothing sends the REST `DELETE` that forces a
+- Casa uses [SDK withdrawal](sdk-withdrawal.md). Studio Tart guests use
+  completion-only drain. Neither path sends the REST `DELETE` that forces a
   removal.
 - The registrar
   [checks the job GitHub assigned](testing.md#check-after-assignment) and holds
@@ -350,7 +352,7 @@ separate live qualification before activation.
 | Missing | What it has to supply |
 | --- | --- |
 | Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio needs separate qualification. So `start_guests` on Casa alone gets no job unless the controller is [Casa-only](controller.md#casa-only). |
-| Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. `OpenGuests` uses [SDK withdrawal](sdk-withdrawal.md) instead, whose live checks are open. |
+| Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. Casa uses [SDK withdrawal](sdk-withdrawal.md), whose live checks are open. Studio waits for completion. |
 | Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
 | Apple guests | No driver exists, so the macOS cap is zero. |
 
@@ -358,7 +360,7 @@ separate live qualification before activation.
 
 Operator approval is required, and none of these has a recorded result:
 
-- the [SDK withdrawal checks](sdk-withdrawal.md#before-activation),
+- the [SDK withdrawal checks](sdk-withdrawal.md#before-activation) for Casa, or a live completion-only driver test for Studio,
 - proof that a Casa guest is kept off the host and the LAN,
 - the [guest gates](testing.md#linux-guest-gates),
 - the [measurement checks](hostmeter.md#before-activation) and calibration on

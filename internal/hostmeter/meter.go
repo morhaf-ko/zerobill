@@ -306,6 +306,11 @@ func (m *Meter) measure(ctx context.Context) (sample linuxhost.Sample, gaps map[
 		read = m.darwin
 	}
 	got, err := read(ctx)
+	if errors.Is(err, errTartCensusChanged) && ctx.Err() == nil {
+		// A clone can boot or exit between censuses. Discard the partial
+		// reading and retry once under the original collection deadline.
+		got, err = read(ctx)
+	}
 	// Readings that used up the time are not the service's failure.
 	if err == nil {
 		err = ctx.Err()

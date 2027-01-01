@@ -112,9 +112,13 @@ func stdinToken(in *os.File) (string, error) {
 
 // newTrialGitHub reads the settings that name the job. record is new for each
 // registration: an existing one refuses the run.
-func newTrialGitHub(t *testing.T, token, record string) *trialGitHub {
+func newTrialGitHub(t *testing.T, token, record, jobPrefix string) *trialGitHub {
 	t.Helper()
 	setting := func(name string) string {
+		switch name {
+		case "LABEL", "HEAD_SHA", "RUN_ID", "JOB_ID", "WORKFLOW_SHA":
+			name = jobPrefix + name
+		}
 		v := os.Getenv("ZEROBILL_TART_TRIAL_" + name)
 		if v == "" {
 			t.Fatalf("set ZEROBILL_TART_TRIAL_%s", name)
@@ -323,18 +327,112 @@ func TestTartAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	slot, before := openSlot(t)
-	g := newTrialGitHub(t, token, filepath.Join(slot.home, "zerobill-registration.json"))
+	g := newTrialGitHub(t, token, filepath.Join(slot.home, "zerobill-registration.json"), "")
+	var second *trialGitHub
+	if os.Getenv("ZEROBILL_TART_TRIAL_SECOND_JOB_ID") != "" {
+		second = newTrialGitHub(t, token, filepath.Join(slot.home, "zerobill-registration-second.json"), "SECOND_")
+		if second.want.ID == g.want.ID || second.source.Scope.Label == g.source.Scope.Label {
+			t.Fatal("the second job must use a distinct ID and trial label")
+		}
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	if err := g.expect(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if second != nil {
+		if err := second.expect(ctx); err != nil {
+			t.Fatalf("second job must be queued before the trial: %v", err)
+		}
+	}
 	slot.github, slot.marker = g, fmt.Sprintf("passed %d %d %s\n", g.want.Run, g.want.Attempt, g.headSHA)
 	r := newTrial(t, slot, g.ownerID, g.want.Repo)
-	key := g.want.Key(g.ownerID)
 	start := time.Now()
 	r.until(ctx, "first sample", func(supervisor.Report) bool { return true })
 	r.until(ctx, "booted guest", func(supervisor.Report) bool { return slot.vm != nil && slot.vm.ready }, g.want)
+	name := startTrialAssignment(t, ctx, r, g)
+	// The drain must fall while the job runs, so GitHub is asked on both sides.
+	if err := g.running(ctx); err != nil {
+		t.Fatalf("not draining: %v", err)
+	}
+	r.drain(false)
+	if err := g.running(ctx); err != nil {
+		t.Fatalf("the drain is held but was not shown to fall while the job ran: %v", err)
+	}
+	if slot.vm.reaped() {
+		t.Fatal("the guest stopped before the drain")
+	}
+	if r.s.Released(time.Now(), "ai") {
+		t.Fatal("a receipt while the job runs")
+	}
+	var waiting []supervisor.Job
+	if second != nil {
+		waiting = append(waiting, second.want)
+	}
+	r.until(ctx, "release receipt", func(report supervisor.Report) bool {
+		if report.Started != "" {
+			t.Fatalf("guest %s started under a drain", report.Started)
+		}
+		released := r.s.Released(time.Now(), "ai")
+		if released && slot.vm != nil {
+			t.Fatalf("a receipt while clone %s is kept", slot.vm.name)
+		}
+		return released
+	}, waiting...)
+	releasedMemory, err := readMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("available memory at the drain receipt: %d MiB (%d before the trial)", releasedMemory.AvailableMiB, before.AvailableMiB)
+	if _, err := preflight(ctx); err != nil {
+		t.Fatalf("not resuming, the drain stays held: %v", err)
+	}
+	d, q, err := g.source.Read(ctx)
+	if err != nil || len(d.Jobs) != 0 || len(q.Withheld) != 0 {
+		t.Fatalf("the queue is not empty: %d jobs, withheld %v, %v", len(d.Jobs), q.Withheld, err)
+	}
+	if second != nil {
+		if err := second.expect(ctx); err != nil {
+			t.Fatalf("second job did not stay queued through drain: %v", err)
+		}
+		slot.github = second
+		slot.marker = fmt.Sprintf("passed %d %d %s\n", second.want.Run, second.want.Attempt, second.headSHA)
+		r.drain(true)
+		r.until(ctx, "second guest after resume", func(supervisor.Report) bool { return slot.vm != nil && slot.vm.ready }, second.want)
+		startTrialAssignment(t, ctx, r, second)
+		r.until(ctx, "second job finished and guest removed", func(supervisor.Report) bool {
+			return slot.vm == nil && slot.inventory() && !second.settledAt.IsZero() && second.unsettled == nil
+		})
+		if err := slot.identify(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("both jobs passed; drain released the first guest and the resumed slot is empty")
+		return
+	}
+	r.drain(true)
+	r.until(ctx, "open and empty slot", func(report supervisor.Report) bool {
+		r.offer() // real demand, now none, for the next Tick
+		status := r.status()
+		if report.Started != "" {
+			t.Fatalf("guest %s started without demand", report.Started)
+		}
+		return report.Reason == "no demand" && status.Closed == "" && len(status.Guests) == 0 && status.Strays == 0 && !status.Unverified && slot.inventory()
+	})
+	if err := slot.identify(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	after, err := readMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("job %d passed, %s gone, %s deleted and slot resumed empty after %s; %d MiB available, %d before the trial",
+		g.want.ID, g.runner, name, time.Since(start).Round(time.Second), after.AvailableMiB, before.AvailableMiB)
+}
+
+func startTrialAssignment(t *testing.T, ctx context.Context, r *trial, g *trialGitHub) string {
+	t.Helper()
+	slot := r.slot
+	key := g.want.Key(g.ownerID)
 	name := slot.vm.name
 	t.Logf("clone %s ready, registering %s-%s; inspect both on failure", name, g.host, slot.vm.guest.Name)
 	if err := slot.verified(ctx); err != nil {
@@ -355,53 +453,5 @@ func TestTartAssignment(t *testing.T) {
 		guests := r.status().Guests
 		return len(guests) == 1 && guests[0].Running == key
 	}, g.want)
-	// The drain must fall while the job runs, so GitHub is asked on both sides.
-	if err := g.running(ctx); err != nil {
-		t.Fatalf("not draining: %v", err)
-	}
-	r.drain(false)
-	if err := g.running(ctx); err != nil {
-		t.Fatalf("the drain is held but was not shown to fall while the job ran: %v", err)
-	}
-	if slot.vm.reaped() {
-		t.Fatal("the guest stopped before the drain")
-	}
-	if r.s.Released(time.Now(), "ai") {
-		t.Fatal("a receipt while the job runs")
-	}
-	r.until(ctx, "release receipt", func(report supervisor.Report) bool {
-		if report.Started != "" {
-			t.Fatalf("guest %s started under a drain", report.Started)
-		}
-		released := r.s.Released(time.Now(), "ai")
-		if released && slot.vm != nil {
-			t.Fatalf("a receipt while clone %s is kept", slot.vm.name)
-		}
-		return released
-	})
-	if _, err := preflight(ctx); err != nil {
-		t.Fatalf("not resuming, the drain stays held: %v", err)
-	}
-	d, q, err := g.source.Read(ctx)
-	if err != nil || len(d.Jobs) != 0 || len(q.Withheld) != 0 {
-		t.Fatalf("the queue is not empty: %d jobs, withheld %v, %v", len(d.Jobs), q.Withheld, err)
-	}
-	r.drain(true)
-	r.until(ctx, "open and empty slot", func(report supervisor.Report) bool {
-		r.offer() // real demand, now none, for the next Tick
-		status := r.status()
-		if report.Started != "" {
-			t.Fatalf("guest %s started without demand", report.Started)
-		}
-		return report.Reason == "no demand" && status.Closed == "" && len(status.Guests) == 0 && status.Strays == 0 && !status.Unverified && slot.inventory()
-	})
-	if err := slot.identify(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	after, err := readMemory(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("job %d passed, %s gone, %s deleted and slot resumed empty after %s; %d MiB available, %d before the trial",
-		g.want.ID, g.runner, name, time.Since(start).Round(time.Second), after.AvailableMiB, before.AvailableMiB)
+	return name
 }

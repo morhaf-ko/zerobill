@@ -399,8 +399,9 @@ Each of these is open:
 
 - A `zerobill host run` with `start_guests` on each configured host.
   For one host, select [Studio only](#studio-only) or [Casa only](#casa-only).
-- A verified way to withdraw an idle runner safely. Only the host's guest driver
-  turns on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
+- For Studio, verify the completion-only driver through the real controller.
+  A registered idle guest keeps the drain pending until it exits and deregisters.
+  For Casa, qualify [SDK withdrawal](sdk-withdrawal.md) before relying on it.
 - The live checks in [the Linux guest gates](testing.md#linux-guest-gates).
 - Calibrated host profiles and thresholds, including each configured host's overhead.
 - For [one managed Casa slot](#one-managed-casa-slot), the infrastructure runner
