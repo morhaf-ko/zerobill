@@ -40,6 +40,9 @@ func (c *Controller) Init() error {
 	if err := c.cfg.Validate(); err != nil {
 		return err
 	}
+	if c.cfg.StudioOnly {
+		return dispatch.InitStudioOnly(c.state)
+	}
 	if c.cfg.CasaOnly {
 		return dispatch.InitCasaOnly(c.state)
 	}

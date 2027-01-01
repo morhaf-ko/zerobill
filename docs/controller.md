@@ -6,8 +6,7 @@ own config, writes no GitHub variable and does not change periodic routing.
 
 [`zerobill host`](host-agent.md) is the host's end. It starts no guest unless its
 config sets `start_guests`. Studio also requires isolated Tart guests. The controller offers
-nothing [until both hosts report](#job-memory), or until Casa does in a
-[Casa-only](#casa-only) config. Treat this page as
+nothing until [every configured host reports its guarantee](#job-memory). Treat this page as
 the contract for that work and for review, not as a deployment guide. Running it
 against a real owner needs operator approval.
 
@@ -38,8 +37,9 @@ listen: 10.0.0.2:7443        # literal private IP and port
 state: /var/lib/zerobill-controller/data/dispatch.json
 certificate: /etc/zerobill-controller/controller.crt
 key: /etc/zerobill-controller/controller.key
+# studio_only: true          # Studio alone, see below
 # casa_only: true            # one repository, Casa alone, see below
-hosts:                       # one pinned certificate each, both required
+hosts:                       # one certificate per configured host
   studio: /etc/zerobill-controller/studio.crt
   casa: /etc/zerobill-controller/casa.crt
 label: zerobill-shared       # a new label for this pool
@@ -64,7 +64,7 @@ owners:                      # one or two
 
 Every path must be absolute. Unknown settings are errors.
 
-Unless [`casa_only`](#casa-only) is set, at least one owner must set `infrastructure_label`. It counts that owner's queued
+In two-host mode, at least one owner must set `infrastructure_label`. It counts that owner's queued
 and running Casa infrastructure jobs across all its private repositories. While
 the count is unknown, Casa gets nothing new. Each counted job takes one of Casa's
 slots, except as described in
@@ -84,19 +84,19 @@ runner or route uses.
 
 ### Job memory
 
-Casa shares 5120 MiB between two slots, so one slot has at most 2560 MiB
+In either mode that includes Casa, Casa shares 5120 MiB between two slots, so one slot has at most 2560 MiB
 including the VM overhead. The usable `job_memory_mib` is 2560 minus Casa's
 calibrated overhead, for example 2304 with 256 MiB of overhead. `init` and `run`
 require a value from 1 to 2560. The real check uses what each host reports: if
-either host guarantees less than `job_memory_mib` with every slot full, the
+any configured host guarantees less than `job_memory_mib` with every slot full, the
 controller offers nothing and reports `cannot guarantee`.
 
-The controller also makes no new offer until it has read both hosts and each has
+The controller also makes no new offer until it has read all configured hosts and each has
 shown that guarantee. It reports `no current proof` for a host it is waiting for.
 Running jobs finish, and offers made before a restart stay on a host that passes
 the check.
 
-After that, one host may go unreadable while the other keeps taking new jobs. A
+In two-host mode, one host may go unreadable while the other keeps taking new jobs. A
 read that shows less than `job_memory_mib`, or no boot session yet, withdraws the
 proof until a later read passes. The controller keeps proof in memory only, so
 after every restart, including one for a new config, profile or host certificate,
@@ -159,6 +159,22 @@ field rejects the whole status of a host that sends it, so upgrade the controlle
 first. A newer controller treats a host that does not send it as unknown, and
 every infrastructure job takes a slot.
 
+### Studio only
+
+Set `studio_only: true`, keep only `hosts.studio` and omit `casa_only` and
+every `infrastructure_label`. Enroll only repositories eligible for local
+jobs. Keep hosted-only infrastructure outside this controller. Studio can
+serve several owners without contacting Casa or reserving slots for it.
+
+Set a positive `job_memory_mib` that Studio can guarantee at full concurrency.
+For example, use 4096 only if every matching slot guarantees 4096 MiB for
+the job after overhead. The controller waits for a fresh Studio guarantee
+after a controller restart or Studio reboot.
+
+When switching modes, [freeze and drain](#rollback) the old pool first.
+Use a separate `state` path, run `init` and reboot any host that held a
+lease from the previous state. Keep the old state for rollback.
+
 ### Casa only
 
 `casa_only: true` runs one private repository's jobs on Casa without Studio. It is
@@ -178,7 +194,7 @@ The controller cannot check two things, so you must provide them:
 - **No infrastructure jobs on that host.** Nothing counts them, so one could take
   memory that a job was promised.
 
-Without `casa_only`, both pins stay required: a missing Studio certificate is an
+Without either single-host option, both pins stay required: a missing Studio certificate is an
 error and never turns a config into a Casa-only one.
 
 `init` marks the state file with the setting, and `run` refuses a file written
@@ -255,7 +271,7 @@ The controller only sends `GET` requests to GitHub. On its machine it writes:
 
 | Path | Content |
 | --- | --- |
-| `state` | Whether it is Casa-only, lease sequence number, open offers and the host each is on, which host last gave an attempt up, the last owner served and the freeze flag |
+| `state` | Host mode, lease sequence number, open offers and the host each is on, which host last gave an attempt up, the last owner served and the freeze flag |
 | `state.lock` | Empty lock file that keeps out a second process |
 | `state.<random>` | Temporary file during each atomic replacement of `state` |
 | Standard output | JSON lines, described below |
@@ -293,7 +309,7 @@ lock only excludes processes that share the file.
   for the attempt. A timeout alone cannot move a job to the other host.
   If a host stays offline, its offers stay there.
 - Before removing an owner, freeze and drain as described under
-  [Rollback](#rollback). Keep the owner configured until both hosts report
+  [Rollback](#rollback). Keep the owner configured until all configured hosts report
   no outstanding work. If startup finds an offer for a missing owner, restore
   the owner and finish draining.
 
@@ -381,12 +397,12 @@ Removing `freeze` thaws the state at the next start.
 
 Each of these is open:
 
-- A `zerobill host run` with `start_guests` on both hosts, which Studio rejects.
-  A [Casa-only](#casa-only) config does without Studio.
+- A `zerobill host run` with `start_guests` on each configured host.
+  For one host, select [Studio only](#studio-only) or [Casa only](#casa-only).
 - A verified way to withdraw an idle runner safely. Only the host's guest driver
   turns on [SDK withdrawal](sdk-withdrawal.md), and its live checks are open.
 - The live checks in [the Linux guest gates](testing.md#linux-guest-gates).
-- Calibrated host profiles and thresholds, including Casa's VM overhead.
+- Calibrated host profiles and thresholds, including each configured host's overhead.
 - For [one managed Casa slot](#one-managed-casa-slot), the infrastructure runner
   outside the supervisor with its label scope and memory limit.
 - Proof of guest isolation, one-job repository-scoped registration and memory

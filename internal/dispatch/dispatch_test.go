@@ -1010,3 +1010,52 @@ func TestStudioPressureMovesOnlyUnassignedWorkToCasa(t *testing.T) {
 		t.Fatal("new work should wait while Studio is under pressure and Casa is full")
 	}
 }
+
+func TestStudioOnlyRequiresFreshProofAndSharesThreeSlots(t *testing.T) {
+	w := newWorld(t)
+	if err := w.d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shared := w.path
+	w.cfg.StudioOnly = true
+	w.cfg.Owners[1] = Owner{Key: testKey(1), Repos: []int64{10}}
+	w.cfg.Needs["linux"] = 4096
+	w.asking = func(host string) {
+		if host != Studio {
+			t.Errorf("unexpected contact with %s", host)
+		}
+	}
+	w.sending = w.asking
+	if _, err := Open(w.cfg, shared, w); err == nil || !strings.Contains(err.Error(), "studio_only") {
+		t.Fatalf("shared state: %v", err)
+	}
+	w.path = filepath.Join(filepath.Dir(shared), "studio-only.json")
+	if err := InitStudioOnly(w.path); err != nil {
+		t.Fatal(err)
+	}
+	w.open()
+	w.step()
+	w.restart()
+	w.down[Studio] = true
+	w.add(1, 3)
+	second := w.add(2, 2)
+	if r := w.steps(2); len(r.Offers) != 0 || !unprovenAlert(r, Studio) {
+		t.Fatalf("restart: %+v", r)
+	}
+	w.down[Studio] = false
+	w.fakes[Studio].obs.Boot = "new-studio-boot"
+	w.reconfigure(Studio, func(*supervisor.Config) {})
+	if r := w.controllerTick(); len(r.Offers) != 0 || !unprovenAlert(r, Studio) {
+		t.Fatalf("unsampled: %+v", r)
+	}
+	w.hostTick()
+	r := w.steps(4)
+	if len(r.Offers) != 3 || r.Offers[second[0]] != Studio {
+		t.Fatalf("offers: %+v", r)
+	}
+	w.guests(3, 0)
+	w.pickup()
+	if len(w.queue[1])+len(w.queue[2]) != 2 {
+		t.Fatal(w.queue)
+	}
+}

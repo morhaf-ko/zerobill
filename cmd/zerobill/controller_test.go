@@ -256,7 +256,7 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	return f
 }
 
-// running is a controller process with both synthetic hosts connected to it.
+// running is a controller process with its configured synthetic hosts connected to it.
 type running struct {
 	t       *testing.T
 	cmd     *exec.Cmd
@@ -297,6 +297,9 @@ func (f *controllerFixture) start(api string) *running {
 	})
 
 	for name, id := range map[string]testIdentity{"studio": f.studio, "casa": f.casa} {
+		if _, ok := f.config["hosts"].(map[string]string)[name]; !ok {
+			continue
+		}
 		cfg := supervisor.Config{Host: name, Launcher: f.launcher.cert.PublicKey.(ed25519.PublicKey),
 			Owners: map[int64]supervisor.Owner{1: {Key: f.owners[1], Repos: []int64{10}}, 2: {Key: f.owners[2], Repos: []int64{20}}},
 			Linux:  3, OSMarginMiB: 2048, ServiceLimit: 100 * time.Millisecond, ServiceRecover: 50 * time.Millisecond,
@@ -348,7 +351,7 @@ func (r *running) tickHosts() {
 	}
 }
 
-// wait ticks both hosts until done holds.
+// wait ticks the configured hosts until done holds.
 func (r *running) wait(what string, done func() bool) {
 	r.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -405,6 +408,24 @@ func (r *running) guests(studio, casa int) {
 	if s, c := len(r.drivers["studio"].guests), len(r.drivers["casa"].guests); s != studio || c != casa {
 		r.t.Fatalf("%d studio and %d casa guests, want %d and %d", s, c, studio, casa)
 	}
+}
+
+func TestStudioOnlyControllerStartsWithOnePin(t *testing.T) {
+	f := newControllerFixture(t)
+	f.config["studio_only"] = true
+	delete(f.config["hosts"].(map[string]string), "casa")
+	delete(f.owner(0), "infrastructure_label")
+	f.config["job_memory_mib"] = 4096
+	if err := controllerCommand(context.Background(), []string{"init", f.save()}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	api := &queueAPI{queued: true}
+	r := f.start(api.serve(t))
+	r.wait("a verified Studio job", func() bool { return len(r.drivers["studio"].guests) == 1 })
+	if g := r.drivers["studio"].guests[0]; g.Owner != 1 || g.Want.ID != 8 {
+		t.Fatalf("guest %+v", g)
+	}
+	r.stop(os.Interrupt)
 }
 
 func TestControllerCommandFromZeroGuestsToOneLease(t *testing.T) {
@@ -699,6 +720,16 @@ func TestControllerCommandRejects(t *testing.T) {
 		"Studio's pin is gone": {func(f *controllerFixture) {
 			f.config["hosts"] = map[string]string{"casa": f.path("casa.crt")}
 		}, "each for studio and casa"},
+		"Studio only with Casa": {set("studio_only", true), "exactly one certificate, for studio"},
+		"Studio only without Studio": {func(f *controllerFixture) {
+			f.config["studio_only"] = true
+			delete(f.config["hosts"].(map[string]string), "studio")
+		}, "exactly one certificate, for studio"},
+		"conflicting modes": {casaOnly(set("studio_only", true)), "studio_only and casa_only conflict"},
+		"Studio only counting infrastructure": {func(f *controllerFixture) {
+			f.config["studio_only"] = true
+			delete(f.config["hosts"].(map[string]string), "casa")
+		}, "no infrastructure_label"},
 		"Casa only on two-host state": {casaOnly(func(*controllerFixture) {}), "written with casa_only false"},
 		"Casa only with Studio": {casaOnly(func(f *controllerFixture) {
 			f.config["hosts"] = map[string]string{"casa": f.path("casa.crt"), "studio": f.path("studio.crt")}
