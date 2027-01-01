@@ -188,7 +188,7 @@ ZeroBill uses this order for the shared `CI_RUNNER` route.
 [Hosted-first routing](docs/reference.md#hosted-first-repositories) spends
 confirmed free hosted minutes before the dynamic-capacity controller's pool, for
 one [designated owner per billing account](docs/reference.md#billing-accounts).
-It is off by default and not yet usable on real machines.
+It is off by default. Verify billing and fallback in a private trial before rollout.
 
 Use `fallback_only_repositories` to route selected repositories’ `CI_RUNNER`
 directly to the fallback pool. The [routing reference](docs/reference.md#routing)

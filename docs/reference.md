@@ -124,8 +124,10 @@ API. Its usage estimate comes from GitHub Actions job labels and durations.
 ## Hosted-first repositories
 
 Hosted-first is off unless you list repositories. It needs the
-[dynamic-capacity controller](controller.md), which this release cannot yet use
-on real machines: `zerobill host run` refuses because it has no guest driver.
+[dynamic-capacity controller](controller.md). The [host](host-agent.md) can
+start isolated Linux guests on Studio when you enable `start_guests` and configure
+Tart. Verify billing protection and fallback together in a private trial before
+enrolling additional repositories.
 
 ```yaml
 hosted_first_repositories: [example-service]
