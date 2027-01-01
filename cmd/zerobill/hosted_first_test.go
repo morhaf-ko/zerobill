@@ -1458,6 +1458,20 @@ func stateFiles(t *testing.T, dir string) map[string]string {
 	return files
 }
 
+func TestHostedFirstStatusRefusesUnreviewedWorkflow(t *testing.T) {
+	h := newHostedFirst(t)
+	h.g.sha = strings.Repeat("b", 40)
+	h.g.billed = 3000
+	var out bytes.Buffer
+	if err := reportStatus(&out, h.c.a); err != nil {
+		t.Fatal(err)
+	}
+	const want = "acme/app/CI_RUNNER unchanged .github/workflows/ci.yml is not at a revision the controller config lists as reviewed"
+	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), want) {
+		t.Fatalf("want %q in status:\n%s", want, out.String())
+	}
+}
+
 // A hosted-first check that applies nothing is a shadow: it may run beside the
 // applied controller, so it writes no file, sends no message and changes nothing
 // on GitHub, while its output still shows the minutes it claims.
