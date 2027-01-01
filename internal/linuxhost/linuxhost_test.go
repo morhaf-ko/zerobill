@@ -462,6 +462,51 @@ func TestOnlyFittingFreeSlotsAreUsed(t *testing.T) {
 	}
 }
 
+func TestStudioDrainWaitsForRegisteredListener(t *testing.T) {
+	r := newRig(t, backends["systemd"])
+	r.start()
+	// Use a fake unit for process operations while applying Studio's policy.
+	r.host.cfg.Tart = &Tart{}
+	ctx := context.Background()
+	checkHeld := func() {
+		t.Helper()
+		if err := r.host.Destroy(ctx, "zb-1"); err == nil {
+			t.Fatal("released a guest before withdrawal was proven")
+		}
+		if len(r.auth.removed) != 0 || len(r.auth.withdrawn) != 0 || r.native.called(" stop ") != 0 {
+			t.Fatal("drain removed a registration or stopped the guest")
+		}
+		if got := r.only(); got.Name != "zb-1" {
+			t.Fatalf("guest disappeared from accounting: %+v", got)
+		}
+	}
+	if busy, err := r.host.Withdraw(ctx, "zb-1"); busy || !errors.Is(err, supervisor.ErrPending) {
+		t.Fatalf("idle registered runner must keep the drain pending: busy=%v err=%v", busy, err)
+	}
+	checkHeld()
+
+	job := supervisor.Job{Repo: 10, Run: 100, ID: 9, Attempt: 1}
+	r.assign(job)
+	if busy, err := r.host.Withdraw(ctx, "zb-1"); !busy || err != nil {
+		t.Fatalf("assignment racing the drain must be kept: busy=%v err=%v", busy, err)
+	}
+	checkHeld()
+	if got := r.only(); got.Job == nil || *got.Job != job {
+		t.Fatalf("racing assignment disappeared: %+v", got)
+	}
+
+	r.auth.set(func(a *fakeAuthority) { a.runners = map[string]*Runner{} })
+	if busy, err := r.host.Withdraw(ctx, "zb-1"); busy || !errors.Is(err, supervisor.ErrPending) {
+		t.Fatalf("missing registration while guest runs must keep the drain pending: busy=%v err=%v", busy, err)
+	}
+	checkHeld()
+	r.exit()
+	if busy, err := r.host.Withdraw(ctx, "zb-1"); busy || err != nil {
+		t.Fatalf("exited guest without registration should be releasable: busy=%v err=%v", busy, err)
+	}
+	released(t, r)
+}
+
 func TestWithdrawNeedsProof(t *testing.T) {
 	job := supervisor.Job{Repo: 10, Run: 100, ID: 9, Attempt: 1}
 	excluded := func(change func(*Exclusion)) func(*rig) { return func(r *rig) { r.fence.change = change } }

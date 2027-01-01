@@ -32,9 +32,9 @@ func (g guests) Close() error {
 }
 
 // OpenGuests is the guest driver: the Linux adapter with the GitHub registrar as
-// its authority. No listener fence ships, so the adapter always withdraws
-// through the scale set SDK and never asks for the REST DELETE, which forces a
-// removal. Opening contacts nothing and starts nothing.
+// its authority. Studio waits for its one-job runner to exit and deregister.
+// Other hosts use the scale set SDK for withdrawal. Opening contacts nothing
+// and starts nothing.
 //
 // Serve uses it only for a config that sets start_guests. Setting that is the
 // activation step, which needs the operator's approval; see docs/host-agent.md.

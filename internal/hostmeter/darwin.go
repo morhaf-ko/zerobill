@@ -369,6 +369,8 @@ func (m *Meter) identify(ctx context.Context, all map[string]instance) (map[stri
 	return found, nil
 }
 
+var errTartCensusChanged = errors.New("Tart VM census changed during sampling")
+
 // instances reports zero for a slot only when its instance does not run and the
 // VM processes match the running instances one for one, so none is left over
 // that could still be its memory. macOS does not say which instance a VM process
@@ -395,11 +397,11 @@ func (m *Meter) instances(ctx context.Context, got *reading) error {
 		}
 		for _, pid := range found {
 			if !slices.Contains(got.census, pid) {
-				return errors.New("VM changed during sampling")
+				return errTartCensusChanged
 			}
 		}
 		if len(got.census) != len(found) {
-			return errors.New("VM exited during sampling")
+			return errTartCensusChanged
 		}
 		if b := m.cfg.Background; b != nil {
 			got.background[0] = found[b.Name]
@@ -503,7 +505,7 @@ func (m *Meter) TartOwners(ctx context.Context, starting bool) (map[string]int, 
 	defer m.mu.Unlock()
 	age := m.now().Sub(m.sample.At)
 	if m.err != nil || m.sample.At.IsZero() || age < 0 || age >= fresh {
-		return nil, errors.New("no fresh background VM sample")
+		return nil, linuxhost.ErrTartSampleWarming
 	}
 	for i, b := range []*BackgroundVM{m.cfg.Background, m.cfg.AdditionalBackground} {
 		if b != nil && found[b.Name] != m.verifiedBackground[i] {

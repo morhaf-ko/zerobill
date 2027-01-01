@@ -14,6 +14,8 @@
 
 ## 2. Dynamic capacity
 
+Run the single-guest pilot before concurrency or later milestones. With existing protections enabled and operator approval, observe a private job wake a guest from zero and finish once. During a separate active job, queue a second job and request an AI drain. Verify the active job finishes, the queued job waits, the guest and registration disappear, and measured memory returns before the drain receipt. Clear the drain and verify the same queued job runs once. Exercise withdrawal uncertainty and restart offline first. Production activation requires a verified completion-only driver path, measured local impact, and verified rollback. Prove an idle registered runner stays charged with no removal request. Keep the existing concurrency and performance gates for expansion.
+
 - [x] 2.1 Implement authenticated leases and host-local atomic accounting. Replay cross-owner and cross-OS races, missing calibration, stale boots, watchdog loss, duplicate starts, partial residency and pressure hysteresis.
 - [ ] 2.2 Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown.
 - [x] 2.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. Require zero warm floor and no competing autostart before activation.

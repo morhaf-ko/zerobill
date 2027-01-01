@@ -719,6 +719,39 @@ is still in progress, then a release receipt after GitHub shows the job passed,
 the runner gone and the clone deleted. It resumes only onto an empty queue and
 ends with no guest in the ledger.
 
+For a two-job trial, use two reviewed push branches with distinct trial labels
+and the same workflow path. Set the second job's `SECOND_LABEL`,
+`SECOND_WORKFLOW_SHA`, `SECOND_HEAD_SHA`, `SECOND_RUN_ID` and `SECOND_JOB_ID`
+with the same `ZEROBILL_TART_TRIAL_` prefix. Include Colima in the inventory
+with `ZEROBILL_TART_TRIAL_COLIMA` if it is running in its separate Lima home.
+The test offers the second job during the drain, confirms it stayed queued
+through the first guest's release and starts it only after resume. It requires
+both disposable runners and clones to be gone at the end.
+
+On 1 January 2027 the two-job trial passed in 167 seconds on one Studio slot.
+The first job completed while the drain was active, and the second passed
+after resume. Host available memory was 15,696 MiB before the trial and
+15,742 MiB at the drain receipt. Both registrations and clones were removed.
+This exercised the supervised active-job path with two real GitHub jobs.
+
+A later isolated controller and host-driver run offered the first queued job
+and booted its clone. The VM census changed during collection, and the host
+refused registration handoff without a fresh sample. No runner registered.
+The test job was cancelled and the existing routes and runners were restored.
+The fix retries one complete census after an observed transition and waits for
+a fresh sample before registration.
+
+The isolated driver retest on 1 January 2027 used the actual Studio-only
+controller and host agent. The controller started one job on demand. The
+local drain held the first guest's charge while the job ran. A second job
+joined the queue during the drain and stayed queued until resume. The first
+job passed and its registration and clone were gone before the drain
+receipt. The second job passed after resume and the slot returned to zero.
+Brief GitHub read failures kept the slot charged and cleared on later
+reads. The existing CI runners and routing were restored after the trial.
+This qualifies the single-slot active-job sequence. It does not measure
+the production effects of concurrency, unannounced pressure or AI load.
+
 It does not withdraw a registered listener, race dispatch against removal, or
 activate production routing. On failure, inspect the clone, remove any leftover
 runner in GitHub, and do not send a second configuration to that clone. Remove

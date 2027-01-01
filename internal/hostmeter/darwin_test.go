@@ -452,8 +452,12 @@ func TestTartChargeUntilExit(t *testing.T) {
 	f.commands["ps"], f.commands["lsof"] = vzCensus(303), v.openPath(303, v.tartDisk())
 	readers := f.readers()
 	run := readers.Run
-	running := true
+	running, bootsDuringSample := true, false
 	readers.Run = func(ctx context.Context, in []byte, path string, args ...string) ([]byte, error) {
+		if path == ps && bootsDuringSample {
+			bootsDuringSample = false
+			return []byte(vzCensus()), nil
+		}
 		if path != cfg.Tart.Path {
 			return run(ctx, in, path, args...)
 		}
@@ -481,6 +485,20 @@ func TestTartChargeUntilExit(t *testing.T) {
 	if held, ok := got.resident[clone]; !ok || held != 0 {
 		t.Fatal("missing exit evidence")
 	}
+	// The initial process census predates the clone, but a second full
+	// measurement can verify the new inventory without opening admission
+	// on a partial sample.
+	warm(t, m, f)
+	running, bootsDuringSample = true, true
+	f.commands["ps"] = vzCensus(303)
+	advanceTicks(f)
+	v.must(m.Collect(ctx))
+	sample, err := m.Sample(ctx)
+	v.must(err)
+	if !sample.VMsAccounted || !sample.Unmeasured[clone] {
+		t.Fatal("resampled inventory must keep the new clone fully charged")
+	}
+
 }
 
 func TestTartReservesBothLimaHomes(t *testing.T) {

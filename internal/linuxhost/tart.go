@@ -88,6 +88,10 @@ func (t Tart) Inventory(ctx context.Context, run Run, slots []Slot) (map[string]
 	return found, nil
 }
 
+// ErrTartSampleWarming means the inventory is identifiable, but the latest
+// resource sample cannot yet authorize registration handoff.
+var ErrTartSampleWarming = errors.New("no fresh background VM sample")
+
 // A cached memory reading predates the clone. Recheck the open disks before
 // giving it a registration and before discarding it.
 type tartMeter interface {
@@ -209,12 +213,17 @@ func (b *tartBackend) prepare(ctx context.Context, s Slot) error {
 			if readyErr != nil {
 				continue
 			}
-			owners, err := b.meter.TartOwners(ctx, true)
-			if err != nil {
-				return err
+			if c.pid == 0 {
+				owners, err := b.meter.TartOwners(ctx, false)
+				if err != nil {
+					return err
+				}
+				c.pid = owners[name]
 			}
-			c.pid = owners[name]
 			if _, err := b.check(ctx, name, true); err != nil {
+				if errors.Is(err, ErrTartSampleWarming) {
+					continue
+				}
 				return err
 			}
 			_, err = b.run(ctx, nil, b.cfg.Path, "exec", name, "/bin/sh", "-ec", `! command -v sudo && test "$(id -nG)" = admin && test ! -e /tmp/handoff-passed && test ! -L /tmp/handoff-passed && test ! -e /run/zerobill/jitconfig && test ! -e /run/zerobill/.staging`)

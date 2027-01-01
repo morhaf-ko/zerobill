@@ -10,6 +10,12 @@ Minimize paid usage and idle Studio time while protecting local work. Measure su
 
 ## Decisions
 
+### Studio pilot scope
+
+Reuse verified queue polling and a repository-scoped GitHub one-job registration. Start with one fixed 4 GiB, 2 CPU ARM64 Tart guest with Softnet and zero warm guests. Keep existing free-only routing and guarded recovery. Measure real headroom before expanding concurrency.
+
+Block new admission during an AI drain. Preserve accepted work and retain the memory charge until deregistration and guest exit are confirmed. If assignment or withdrawal is uncertain, quarantine the slot and surface the blocker. An idle observation or an undocumented removal response does not establish a safe withdrawal fence. For the one-runner Studio pilot, wait for the guest to exit and deregister on its own. An idle registered runner may hold the drain open indefinitely. Other hosts retain their existing policy.
+
 ### Separate route choice from admission
 
 Keep one writer per owner on the existing controller host. Run the existing owner loop independently for each identity, with separate credentials, API quotas, caches, verified variables, pauses, recovery journals and notifications. Use stable owner and repository IDs. Require a complete inventory before enabling a scope. A private-to-public change or transfer closes admissions and revokes eligibility. Recheck before registration. One owner's failure must not grant access or stall healthy owners.

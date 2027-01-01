@@ -56,6 +56,16 @@ Drain the host first. A host without withdrawal needs a fence, and none ships. A
 
 ## Before activation
 
+The Studio Tart pilot uses completion-only drain. It leaves registered
+listeners alone and waits for verified exit and deregistration. Keep
+production activation gated on qualification of that driver path. The [GitHub runner scale-set controller issue
+#4736](https://github.com/actions/actions-runner-controller/issues/4736) reports
+that GitHub accepted a removal during a scale-set deletion while a newly started
+job was running. That is a different runner lifecycle from the repository-scoped
+trial, but it rules out treating busy refusal as a general guarantee. The
+two-job Studio trial proves the active-job completion path. It leaves the
+idle withdrawal race open.
+
 Each needs operator approval and a disposable scope:
 
 - Race job dispatch against removal many more times than the drill's six. No job may fail or lose its runner after a `204`.

@@ -542,6 +542,13 @@ func openSlot(t *testing.T) (*trialSlot, hostmeter.Memory) {
 	for _, name := range strings.Fields(os.Getenv("ZEROBILL_TART_TRIAL_LIMA")) {
 		lima = append(lima, hostmeter.VZGuest{Instance: name, Dir: filepath.Join(limaHome, name), VMType: "vz"})
 	}
+	if name := os.Getenv("ZEROBILL_TART_TRIAL_COLIMA"); name != "" {
+		g, err := hostmeter.PinLimaVZGuest(filepath.Join(user, ".colima", "_lima"), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lima = append(lima, g)
+	}
 	slot := &trialSlot{tart: path, home: home, marker: "passed\n", census: func(ctx context.Context, more ...hostmeter.VZGuest) (map[string]int, error) {
 		return hostmeter.IdentifyVZGuests(ctx, hostmeter.Readers{Run: linuxhost.Exec, Now: time.Now}, os.Lstat,
 			limaHome, home, append(slices.Clip(lima), more...))
