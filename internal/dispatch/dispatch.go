@@ -67,7 +67,7 @@ type Owner struct {
 	Key   ed25519.PrivateKey
 	Repos []int64
 	// Infrastructure marks an owner whose demand counts Casa infrastructure
-	// jobs. Without CasaOnly at least one must, and Casa gets nothing new while
+	// jobs. In two-host mode at least one must, and Casa gets nothing new while
 	// that count is unknown.
 	Infrastructure bool
 }
@@ -83,7 +83,8 @@ type Config struct {
 	// asks for Studio. Nobody counts infrastructure jobs, so the operator must
 	// keep them off that host. Its state file is not interchangeable with one
 	// for both hosts.
-	CasaOnly bool
+	CasaOnly   bool
+	StudioOnly bool
 }
 
 // hosts are those that can serve the label, so the ones that must prove its
@@ -91,6 +92,9 @@ type Config struct {
 func (cfg Config) hosts() []string {
 	if cfg.CasaOnly {
 		return []string{Casa}
+	}
+	if cfg.StudioOnly {
+		return []string{Studio}
 	}
 	return hosts
 }
@@ -145,9 +149,10 @@ type state struct {
 	Passed    map[string]string // host that last gave a queued attempt up
 	LastOwner int64
 	Frozen    bool
-	// CasaOnly is Config.CasaOnly from Init on. Left out for both hosts, so
+	// Single-host flags are fixed at init. Omit them in two-host mode so
 	// earlier releases still read that file and refuse this one.
-	CasaOnly bool `json:",omitempty"`
+	CasaOnly   bool `json:",omitempty"`
+	StudioOnly bool `json:",omitempty"`
 }
 
 // Dispatcher is the only writer of leases for its owners. Its methods are safe
@@ -180,13 +185,17 @@ type lease struct {
 // no host holds a lease or guest from an earlier state. A host keeps the last
 // sequence number it accepted until it reboots, so reboot every host that had a
 // lease from an earlier state, or every Tick refuses the new one.
-func Init(path string) error { return create(path, false) }
+func Init(path string) error { return create(path, state{}) }
 
 // InitCasaOnly is Init for a Config with CasaOnly.
-func InitCasaOnly(path string) error { return create(path, true) }
+func InitCasaOnly(path string) error { return create(path, state{CasaOnly: true}) }
 
-func create(path string, casaOnly bool) error {
-	raw, err := json.Marshal(state{Version: stateVersion, CasaOnly: casaOnly})
+// InitStudioOnly creates state for a Studio-only pool.
+func InitStudioOnly(path string) error { return create(path, state{StudioOnly: true}) }
+
+func create(path string, initial state) error {
+	initial.Version = stateVersion
+	raw, err := json.Marshal(initial)
 	if err != nil {
 		return err
 	}
@@ -199,7 +208,10 @@ func (cfg Config) Validate() error {
 		return errors.New("dispatch: writer, owners and enrolled profiles required")
 	}
 	for profile, need := range cfg.Needs {
-		if need <= 0 || need > casaMiB/casaSlots {
+		if need <= 0 {
+			return fmt.Errorf("dispatch: profile %s cannot share the label: requires positive job memory", profile)
+		}
+		if !cfg.StudioOnly && need > casaMiB/casaSlots {
 			return fmt.Errorf("dispatch: profile %s cannot share the label: Casa guarantees at most %d MiB with both slots full", profile, casaMiB/casaSlots)
 		}
 	}
@@ -216,6 +228,12 @@ func (cfg Config) Validate() error {
 			}
 			repos[repo] = true
 		}
+	}
+	if cfg.StudioOnly {
+		if cfg.CasaOnly || infrastructure {
+			return errors.New("dispatch: studio_only requires casa_only off and no infrastructure_label")
+		}
+		return nil
 	}
 	if cfg.CasaOnly {
 		if len(cfg.Owners) != 1 || len(repos) != 1 || infrastructure {
@@ -263,6 +281,9 @@ func (d *Dispatcher) load() error {
 	}
 	if d.state.Version != stateVersion {
 		return fmt.Errorf("dispatch state %s: unsupported version %d", d.path, d.state.Version)
+	}
+	if d.state.StudioOnly != d.cfg.StudioOnly {
+		return fmt.Errorf("dispatch state %s: studio_only mismatch; freeze and drain the old pool and initialize separate state", d.path)
 	}
 	if d.state.CasaOnly != d.cfg.CasaOnly {
 		return fmt.Errorf("dispatch state %s: written with casa_only %t, not %t; freeze and drain under the old setting, then give the new one its own state", d.path, d.state.CasaOnly, d.cfg.CasaOnly)
