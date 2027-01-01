@@ -31,9 +31,10 @@ const (
 type m = map[string]any
 
 type fakeRun struct {
-	id     int64
-	status string
-	jobs   []m
+	updated time.Time
+	id      int64
+	status  string
+	jobs    []m
 }
 
 // fake is one owner's GitHub: one private repository that accepts one token.
@@ -129,7 +130,7 @@ func (f *fake) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		runs := []m{}
 		for _, run := range f.runs {
 			if run.status == status {
-				runs = append(runs, m{"id": run.id, "run_attempt": 1, "status": status, "event": "push", "path": ci,
+				runs = append(runs, m{"id": run.id, "updated_at": run.updated, "run_attempt": 1, "status": status, "event": "push", "path": ci,
 					"head_sha": "abc", "head_repository": m{"id": f.id}})
 			}
 		}
@@ -469,6 +470,20 @@ func TestRefusedRemovalIsNotSuccess(t *testing.T) {
 	r.Close()
 	if _, err := open(t, path, f).Scope(t.Context(), 1, 10); err == nil || !strings.Contains(err.Error(), "is held") {
 		t.Fatalf("scope after a lost reply: %v", err)
+	}
+}
+
+func TestFinishedJobSkipsHistoryBeforeRegistration(t *testing.T) {
+	f, r, _ := setup(t)
+	register(t, r)
+	f.set(func(f *fake) {
+		f.assign(101, name)
+		f.finish()
+		f.runs = append([]fakeRun{{id: 9, status: "completed", updated: time.Now().Add(-time.Hour)}}, f.runs...)
+		f.fail["GET /runs/9/jobs"] = 500
+	})
+	if got := read(t, r); !got.Idle || got.Job == nil || got.Job.ID != 8 {
+		t.Fatalf("%+v", got)
 	}
 }
 

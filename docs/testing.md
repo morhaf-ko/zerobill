@@ -323,7 +323,9 @@ GitHub's REST API and apply on real hosts:
   follows no redirect, so a rename cannot move a registration or a removal to
   another path.
 - A finished job is named only if its run is still unfinished or among the 100
-  newest completed runs. Otherwise the slot is freed without it, and the
+  newest completed runs. The registrar skips runs last updated more than a
+  minute before registration. It still checks recent reruns and runs without
+  timestamps. If it finds no job, the slot is freed without it, and the
   supervisor's count of unused starts for that attempt stays until `Retry`.
 - Each check reads the repository, four run lists and the jobs of every
   unfinished run, plus workflow files for trust or the runner list for a runner. Answers must be under 15 seconds old.

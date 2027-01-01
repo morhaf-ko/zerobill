@@ -575,7 +575,7 @@ func (r *Registrar) observe(s session, name string) (linuxhost.Runner, record, e
 
 	// A one-job runner that left by itself may have finished its job already.
 	if job == nil && !out.Registered && !out.Busy && rec.Runner > 0 && !rec.Removed {
-		if job, err = s.FinishedJob(s.repo.Name, rec.Runner, name); err != nil {
+		if job, err = s.FinishedJob(s.repo.Name, rec.Runner, name, rec.At); err != nil {
 			return none, rec, fmt.Errorf("registration: finished jobs of repository %d: %w", s.repo.ID, err)
 		}
 		if job != nil {
