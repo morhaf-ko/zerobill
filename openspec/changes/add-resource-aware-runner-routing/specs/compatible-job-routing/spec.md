@@ -4,6 +4,15 @@ Distribute eligible private work across free hosted capacity and trusted local h
 
 ## ADDED Requirements
 
+### Requirement: Qualify a workload before expanding access
+
+The operator SHALL examine recent runs by event and verify every consumer of the routing variable before enrollment. An unsupported trigger, deployment or reusable workflow SHALL keep its working route.
+
+#### Scenario: A manual check passes but routine work differs
+
+- **WHEN** a manual check passes but a pull request sharing the variable cannot be verified
+- **THEN** the controller SHALL NOT take over that variable and the operator SHALL require evidence from a compatible active workflow before expanding access
+
 ### Requirement: Scope routes by owner and workload
 
 ZeroBill SHALL keep one writer per owner, isolate state, access and billing by scope, and enroll only verified private compatible routes. Public repositories SHALL be excluded from managed registration, recovery and writes. Existing defaults, restrictions and pauses SHALL survive enrollment.

@@ -21,6 +21,12 @@ Run the single-guest pilot before concurrency or later milestones. With existing
 - [x] 2.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. Require zero warm floor and no competing autostart before activation.
 - [ ] 2.4 Compare 4 GiB Studio Linux guests to the current 5 GiB baseline. Reject routes whose minimum any matching slot cannot guarantee at full concurrency. Test Studio's disabled-by-default conservative option with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return after shutdown. Verify Immich and Colima independently in separate Lima homes, including explicit absence of Colima autostart. Preserve the existing single-VM case. Test a missing VM, a changed disk device or inode, size or autostart identifier, a process changing during a measurement, a restart, name overlap, a competing CI autostart, growth reservation, and release that matching counts alone cannot grant. Keep the 5% limits in 2.6.
 - [ ] 2.5 Canary fixed Linux slots without SQLite or hosted routing changes after approval. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff. Verify explicit local AI drain requests and unannounced pressure. Verify restored listeners, startup files, DHCP, privileges and repository routes.
+The earlier sequential sleep jobs and the cancelled Node pair do not qualify concurrency. Run the following in order before the larger batches.
+
+- [ ] 2.5a Measure two identical Node jobs on one idle 2-vCPU, 4 GiB slot. Record revision, cache state, job IDs, queue and execution times, total elapsed time and verified rollback.
+- [ ] 2.5b Repeat on two idle 1-vCPU, 4 GiB slots. Verify positive overlap, faster pair completion, one success per job and zero remaining guests and registrations. Reject interrupted comparisons.
+- [ ] 2.5c Test local demand separately. Verify AI priority, accepted job completion and memory return before the drain receipt. Retain the paired performance checks in 2.6.
+
 - [ ] 2.6 Record five paired five-job bursts with hosted allowances exhausted. Verify three concurrent Studio jobs when healthy and two waiting, all five finishing once. Record cold and warm timings, successful throughput, p95 queue time, idle VM time and paid minutes. Run 20 paired AI and render trials per workload. Enforce the design’s 5% limits for local work, Immich, Colima and hosted infrastructure queues and its stop conditions.
 - [x] 2.7 Add an opt-in Casa-only controller for one repository on a dedicated label. Prove one job offline from queue to empty slot. Reject missing pins, wider scope and state from the other setting.
 - [x] 2.8 Add explicit Studio-only control. Verify the Studio pin, fresh guarantee after restart and reboot, profile minimum without the Casa ceiling, isolated state, owner fairness and no Casa traffic or infrastructure reservation. Reject missing or extra pins and conflicting modes. Regression-test the two-host default and dedicated Casa-only trial.
@@ -31,6 +37,10 @@ Run the single-guest pilot before concurrency or later milestones. With existing
 - [x] 3.2 Verify route writes and recovery across controller restarts. Cover Studio-only, hosted-only infrastructure, public exclusion, fixed Apple labels, hosted incidents and overflow with no safe slot. Verify jobs wait without paid fallback. Prove pressure cannot trigger cancellation.
 - [ ] 3.3 With operator approval, run shadow then a private hosted-first canary, one owner and one profile first. Verify hosted billing protection and local fallback before expanding to both owners.
 - [ ] 3.4 Restore and verify previous variables, reconcile outstanding labels and verify one writer per scope. Keep local admission safeguards and spending blocks active.
+
+- [ ] 3.5 Check recent workload volume and every consumer of the variable before expanding one repository at a time. Verify the intended runner on real work, preserve unsupported routes and confirm rollback.
+
+Milestones 4 and 5 are independent follow-ups after the fixed Linux rollout. Keep their checks open until separately verified.
 
 ## 4. Resource optimization
 

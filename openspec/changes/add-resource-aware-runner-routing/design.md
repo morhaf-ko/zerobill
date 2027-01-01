@@ -121,6 +121,12 @@ Replace unconditional VM boot with supervisor startup only during approved activ
 - The native client is in preview. Pin and test its interface before adoption. Kubernetes would still need local admission for native Mac workloads.
 - A later route change cannot move a queued job. Report aging work and verify the hosted-only infrastructure queue separately.
 
+## Idle comparison before expansion
+
+Use the same application commit, two identical read-only Node jobs, clean caches and 4 GiB per guest. Run them first on one 2-vCPU slot, then on two 1-vCPU slots. Use the same host, background services, network policy and spending blocks. Verify the workflow hashes on the host and controller before dispatch. Start only with no active AI or render workload, normal pressure and enough measured capacity. Record the time from dispatch to the last completion, each queue delay and runtime, overlap of the two job intervals, and time to zero guests and registrations. Compare the setups as a whole. A single pair can show overlap but cannot establish a sustained throughput gain.
+
+A sequential sleep test established no overlap. A later Node pair lost capacity before either job started. Neither is an idle Node baseline. If local demand returns, record the interruption, drain safely and exclude the run from the idle comparison. Keep the prior configuration if either job fails, runs twice, fails to overlap in the two-slot trial or the pair takes as long or longer. Only then test AI and render impact separately under the existing limits. These checks precede the larger qualification batches.
+
 ## Migration Plan
 
 Require approval for live trials, preserve billing blocks from the first test and rehearse rollback at each milestone. Keep hosted policy unchanged through milestone 2. Run fixture tests before isolated live canaries.

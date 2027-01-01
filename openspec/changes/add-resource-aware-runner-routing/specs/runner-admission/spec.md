@@ -4,6 +4,15 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ## ADDED Requirements
 
+### Requirement: Qualify idle concurrency separately from local pressure
+
+The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot and two idle 1-vCPU slots at the same revision, memory per guest and cache state. Advancement requires both jobs to finish once, positive overlap on two slots, shorter total elapsed time and verified cleanup. The separate AI and render trials SHALL retain the 5% limits and the larger concurrency checks.
+
+#### Scenario: Capacity disappears during the idle test
+
+- **WHEN** local work interrupts the trial or a job is cancelled
+- **THEN** record an inconclusive comparison, preserve accepted work, restore the previous settings and do not promote the configuration
+
 ### Requirement: Give local work priority on Studio
 
 Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for all owners and guest types under one physical CPU and memory limit. Deduct OS margin, local demand and forecast growth. Charge each guest and its measured overhead once, from reservation through verified release. Require fresh evidence and queued demand before starting. Severe pressure or exclusive AI or 3D demand SHALL close admission immediately.
