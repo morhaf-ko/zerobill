@@ -62,6 +62,7 @@ type file struct {
 	Slots                 []fileSlot         `yaml:"slots"`
 	Systemctl             string             `yaml:"systemctl"`
 	UserUnits             bool               `yaml:"user_units"`
+	Tart                  *linuxhost.Tart    `yaml:"tart"`
 	Limactl               string             `yaml:"limactl"`
 	LimaBase              string             `yaml:"lima_base"`
 	SharedMiB             int                `yaml:"shared_mib"`
@@ -249,11 +250,9 @@ func (c *Config) load(p Platform, h *host) error {
 			OverheadMiB: pr.OverheadMiB, OverheadCPUs: pr.OverheadCPUs}
 	}
 	guests := &h.driver.Guests
-	// A sample that vouches for a background VM is older than the driver's own
-	// lists and cannot be checked against them, so it is for observation only: a
-	// disabled driver starts nothing and lends no CPUs.
-	*guests = linuxhost.Config{Enabled: f.Background == nil, Host: f.Host, Repos: map[int64][]int64{},
-		Systemctl: f.Systemctl, UserUnits: f.UserUnits, Limactl: f.Limactl, LimaBase: f.LimaBase}
+	// Only Tart rechecks the background VM at handoff.
+	*guests = linuxhost.Config{Enabled: f.Background == nil || f.Tart != nil, Host: f.Host, Repos: map[int64][]int64{},
+		Systemctl: f.Systemctl, UserUnits: f.UserUnits, Tart: f.Tart, Limactl: f.Limactl, LimaBase: f.LimaBase}
 	var credentials []string // the files unit slots take registrations from
 	var instances bool
 	for _, s := range f.Slots {
@@ -296,7 +295,7 @@ func (c *Config) load(p Platform, h *host) error {
 	readers.Probe = hostmeter.HTTPProbe(cal.ServiceURL)
 	var err error
 	h.meter, err = hostmeter.New(hostmeter.Config{OS: p.os(), Slots: guests.Slots, Systemctl: f.Systemctl,
-		UserUnits: f.UserUnits, Limactl: f.Limactl, LimaBase: f.LimaBase, Heartbeat: c.state(heartbeatFile),
+		UserUnits: f.UserUnits, Tart: f.Tart, Limactl: f.Limactl, LimaBase: f.LimaBase, Heartbeat: c.state(heartbeatFile),
 		Horizon: cal.Horizon, DeclaredGrowthMiB: cal.DeclaredGrowthMiB, MemoryStall: hostmeter.Limits(cal.MemoryStall),
 		IOStall: hostmeter.Limits(cal.IOStall), DiskMBps: hostmeter.Limits(cal.DiskMBps),
 		ConservativeAccounting: f.Conservative, Background: (*hostmeter.BackgroundVM)(f.Background)}, readers)
@@ -314,9 +313,9 @@ func (c *Config) load(p Platform, h *host) error {
 	if err := h.supervisor.Validate(); err != nil {
 		return err
 	}
-	// Nothing has shown that a Studio guest is kept off the host and the LAN.
-	if f.StartGuests && f.Host != dispatch.Casa {
-		return fmt.Errorf("start_guests is only for %s", dispatch.Casa)
+	// Only the Tart path enforces the tested Softnet isolation.
+	if f.StartGuests && f.Host != dispatch.Casa && f.Tart == nil {
+		return fmt.Errorf("start_guests is only for %s or Studio with Tart", dispatch.Casa)
 	}
 	return nil
 }

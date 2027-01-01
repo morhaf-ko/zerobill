@@ -5,7 +5,7 @@ hosts. It is disabled by default and separate from `zerobill run`: it reads its
 own config, writes no GitHub variable and does not change periodic routing.
 
 [`zerobill host`](host-agent.md) is the host's end. It starts no guest unless its
-config sets `start_guests`, which only Casa accepts, and the controller offers
+config sets `start_guests`. Studio also requires isolated Tart guests. The controller offers
 nothing [until both hosts report](#job-memory), or until Casa does in a
 [Casa-only](#casa-only) config. Treat this page as
 the contract for that work and for review, not as a deployment guide. Running it

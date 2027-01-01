@@ -42,7 +42,7 @@ absolute and nothing that needs calibration has a default.
 
 ```yaml
 enabled: true
-# start_guests: true          # casa only, off by default: lets run register runners and start guests
+# start_guests: true          # Casa or isolated Studio, off by default: lets run register runners and start guests
 host: casa                     # casa or studio
 controller: 10.0.0.2:7443      # literal private IP, named by its certificate
 controller_certificate: /etc/zerobill-host/controller.crt
@@ -119,7 +119,7 @@ calibration:                   # measure these; the values here are examples
 - The driver hands each unit its registration as `<credential_dir>/<unit>.jit`,
   so the installed unit must read it from there. The directory must exist
   before `init` and `run`, also after a reboot empties `/run`.
-- For instance slots the driver looks for Lima autostart entries in
+- For Lima slots the driver looks for Lima autostart entries in
   `~/Library/LaunchAgents` and `/Library/LaunchDaemons`. Run the agent as the
   user that owns the instances.
 - [`conservative_accounting`](studio-attribution.md#what-the-option-does) needs
@@ -131,9 +131,8 @@ calibration:                   # measure these; the values here are examples
   roll back, remove the setting and restart `run`. Accepted jobs keep running and
   their charges stay. Idle listeners are withdrawn, as after any restart.
 - [`background_vm`](studio-attribution.md#a-declared-background-vm) reserves
-  capacity for one Lima VM that is not a CI guest. It is for observation only:
-  while it is set, the guest driver is disabled and no guest's charge is ever
-  released.
+  capacity for one Lima VM that is not a CI guest. Lima slots stay observation only. Tart rechecks this VM by its pinned disk
+  and counts its full budget before lending capacity.
 - [Casa has stricter limits](#casa-shares-its-ceiling), which every command but
   `watchdog` enforces.
 - `service_url` must use a literal loopback or private IP and a port.
@@ -290,10 +289,22 @@ The tests in [`internal/hostagent`](../internal/hostagent) run this path with th
 real supervisor, Linux adapter, meter, watchdog process, controller link and
 drain socket over a fake machine. The `OpenGuests` tests add the real registrar
 and the pinned SDK against a fake GitHub. The command takes this path only with
-`start_guests: true`, which `init` and `run` reject for `studio`. The
-[isolated Studio trial](testing.md#studio-linux-assignment-trial) uses Tart and
-Softnet. The host command only supports Lima on Studio and cannot enforce the
-trial’s network restrictions.
+`start_guests: true`. Studio also requires `conservative_accounting: true`,
+`limactl` for inventory and a dedicated Tart home instead of `lima_base`.
+For example, set `tart: {path: /opt/bin/tart, home: /private/ci/tart, base: clean}`.
+Set the service’s `TART_HOME` to the same resolved directory. Keep only the
+stopped Linux base and the configured slot clones there. All must match the
+profile’s CPU and memory. Stop other Lima guests and disable their autostart
+except for the declared background VM.
+
+The driver uses the [trial’s](testing.md#studio-linux-assignment-trial)
+IPv4 Softnet rules and passes the registration through standard input. It
+charges each running guest in full. After withdrawal it requests graceful
+shutdown once. It checks the original disk, process exit and a fresh zero
+reading before deleting the clone. If the agent restarts or loses proof,
+keep the slot unavailable and reconcile the VM and GitHub job manually.
+The trial exercised a test harness. The integrated driver still needs a
+separate live qualification before activation.
 
 `OpenGuests` connects the config to the
 [registrar](testing.md#registrar-limits) and the Linux adapter:
@@ -336,7 +347,7 @@ trial’s network restrictions.
 
 | Missing | What it has to supply |
 | --- | --- |
-| Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio cannot run yet. So `start_guests` on Casa alone gets no job unless the controller is [Casa-only](controller.md#casa-only). |
+| Casa on its own | The [controller](controller.md#job-memory) offers nothing until both hosts have shown their guarantee, and Studio needs separate qualification. So `start_guests` on Casa alone gets no job unless the controller is [Casa-only](controller.md#casa-only). |
 | Listener fence | A `linuxhost.Fence`. [None can be written](withdrawal.md) for an idle runner from outside the guest. `OpenGuests` uses [SDK withdrawal](sdk-withdrawal.md) instead, whose live checks are open. |
 | Operator retry | Nothing calls `supervisor.Retry`, so a job blocked after three starts needs a rerun. |
 | Apple guests | No driver exists, so the macOS cap is zero. |

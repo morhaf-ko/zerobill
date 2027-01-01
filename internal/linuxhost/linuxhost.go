@@ -207,6 +207,7 @@ type Config struct {
 
 	// For Instance slots. AutostartDirs are where launchd would hold Lima's
 	// autostart entries.
+	Tart          *Tart
 	Limactl       string
 	LimaBase      string
 	AutostartDirs []string
@@ -277,7 +278,7 @@ type Host struct {
 	slots    map[string]Slot
 	backends []backend
 	systemd  *systemd
-	lima     *lima
+	vm       backend
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -401,7 +402,17 @@ func (h *Host) bind(run Run) error {
 			units: units, memory: memory}
 		h.backends = append(h.backends, h.systemd)
 	}
-	if len(instances) > 0 {
+	if t := h.cfg.Tart; t != nil {
+		if h.cfg.Host != "studio" || len(units) > 0 || !h.cfg.Withdrawal || h.cfg.LimaBase != "" || !filepath.IsAbs(t.Path) || !filepath.IsAbs(t.Home) || !instanceName.MatchString(t.Base) || slices.Contains(instances, t.Base) {
+			return errors.New("Tart needs Studio instance slots, withdrawal, absolute paths and its own base")
+		}
+		meter, ok := h.meter.(tartMeter)
+		if run != nil && !ok {
+			return errors.New("Tart requires VM identity checks")
+		}
+		h.vm = &tartBackend{cfg: *t, slots: h.cfg.Slots, run: run, meter: meter}
+		h.backends = append(h.backends, h.vm)
+	} else if len(instances) > 0 {
 		base := h.cfg.LimaBase
 		if !filepath.IsAbs(h.cfg.Limactl) || !instanceName.MatchString(base) || slices.Contains(instances, base) {
 			return errors.New("instance slots need an absolute limactl path and a separate base instance")
@@ -409,8 +420,8 @@ func (h *Host) bind(run Run) error {
 		if len(h.cfg.AutostartDirs) == 0 || slices.ContainsFunc(h.cfg.AutostartDirs, func(d string) bool { return !filepath.IsAbs(d) }) {
 			return errors.New("instance slots need absolute autostart directories")
 		}
-		h.lima = &lima{run: run, path: h.cfg.Limactl, base: base, instances: instances, autostart: h.cfg.AutostartDirs}
-		h.backends = append(h.backends, h.lima)
+		h.vm = &lima{run: run, path: h.cfg.Limactl, base: base, instances: instances, autostart: h.cfg.AutostartDirs}
+		h.backends = append(h.backends, h.vm)
 		h.names = append(h.names, base)
 	}
 	return nil
@@ -420,7 +431,7 @@ func (h *Host) backend(s Slot) backend {
 	if s.Unit != "" {
 		return h.systemd
 	}
-	return h.lima
+	return h.vm
 }
 
 func (h *Host) load() error {
@@ -536,6 +547,8 @@ func (h *Host) gate(ctx context.Context, owner, repo int64) (map[string]native, 
 		return nil, errors.New("linuxhost: measurement is stale")
 	case !current(h.now(), s.Watchdog):
 		return nil, errors.New("linuxhost: watchdog is missing or stale")
+	case h.cfg.Tart != nil && (!s.VMsAccounted || s.Pressure != 0):
+		return nil, errors.New("linuxhost: Studio pressure or incomplete VM inventory")
 	case s.Autostart:
 		return nil, errors.New("linuxhost: something else can start guests")
 	}

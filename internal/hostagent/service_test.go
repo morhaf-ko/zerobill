@@ -743,3 +743,26 @@ func TestConfigRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestStudioStartRequiresIsolatedTart(t *testing.T) {
+	d := newDeployment(t)
+	d.config["host"], d.config["shared_mib"] = "studio", 0
+	d.config["start_guests"], d.config["conservative_accounting"] = true, true
+	delete(d.config, "systemctl")
+	d.config["slots"] = []map[string]any{{"instance": "lane1", "profile": "linux"}}
+	d.config["limactl"] = "/opt/lima/bin/limactl"
+	d.config["calibration"].(map[string]any)["disk_mbps"] = map[string]any{"elevated": 100, "severe": 400}
+	d.platform.OS, d.platform.Run = "darwin", runningMac
+	d.config["tart"] = map[string]any{"path": "/opt/bin/tart", "base": "clean", "home": "/private/ci"}
+	h, err := d.load().check(d.platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.driver.Guests.Enabled || h.driver.Guests.Tart == nil {
+		t.Fatal("missing Tart driver")
+	}
+	d.config["lima_base"] = "other"
+	if _, err := d.load().check(d.platform); err == nil {
+		t.Fatal("allowed mixed backends")
+	}
+}

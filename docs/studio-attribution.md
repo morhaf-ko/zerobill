@@ -137,7 +137,7 @@ missing, since the double count would take back the listeners just started.
 Pressure, swap growth and drains still withdraw them.
 
 The option releases nothing early. A slot still empties only on an exact zero
-measured after its VM exited. With the option on, the macOS meter reports that
+measured after its VM exited. For Lima slots, the macOS meter reports that
 zero only when no VM process runs at all, so a finished guest stays charged, and
 new starts wait, until the other VMs exit.
 
@@ -157,16 +157,12 @@ identifier then does not count as something else that can start CI guests. Its w
 CPUs, with the overhead, are reserved on top of what the readings already show,
 and nothing of it is added back.
 
-This checks capacity only. The host agent disables its guest driver while a VM is
-declared: the driver starts nothing and lends no CPUs, because the sample that
-vouched for the VM is older than the driver's own `limactl list` and cannot be
-checked against it. While it is declared the meter reports zero for no
-stopped slot, even when no VM runs at all, so every guest keeps its charge and
-the supervisor stops starting once one exits. Nothing yet ties an exit, or memory
-returned, to one run of a guest. `start_guests` is refused on Studio, and no
-guest should be started by other means with this set. Removing the setting and
-restarting `run` does not release a charge by itself: the rule above then
-applies, which needs no VM process at all.
+Lima slots stay observation only. The [Tart driver](host-agent.md#what-run-does-with-start_guests)
+checks the background VM again at handoff. A fresh census can show a stopped
+Tart slot at zero while another identified VM continues running. The driver
+also requires its own child to exit, the original VM process to disappear
+and the disk to match before returning the slot. Restarting the agent loses
+the child handle and requires manual reconciliation.
 
 The background VM must be listed from the same Lima home as the slots and have
 its disk at `<name>/disk`. One observed reboot kept a disk's device and inode. If
@@ -190,7 +186,7 @@ process keep a slot's disk open while the guest ran elsewhere would pass.
 Without identification the meter vouches for the host only when the base instance
 is stopped, no instance runs and `ps` lists no VM process.
 
-Identification releases nothing. A finished guest keeps its charge until no VM
+For Lima slots, identification releases nothing. A finished guest keeps its charge until no VM
 process is left, and the supervisor starts nothing while it waits. Three slots
 therefore fill one at a time, then take no new job after the first exit until the
 Mac runs no VM at all. Under steady demand that wait can outweigh the extra
