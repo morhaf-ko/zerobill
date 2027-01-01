@@ -494,7 +494,9 @@ stayed inactive and the host account received `closed` for `release zb-1`.
   services the host binds to its LAN or wildcard address. IPv6 stays blocked.
   Only the egress control can pass this, not the Lima settings, so a Lima slot
   stays inactive until it does. A Tart guest uses `--net-softnet` for that
-  control. The guest resolver must be `1.1.1.1` and `9.9.9.9`.
+  control. The guest resolver must be `1.1.1.1` and `9.9.9.9`. Host control
+  uses the Tart guest agent and `tart exec`. One-job registration uses
+  GitHub's just-in-time configuration.
 
 ## Apple guest gates
 
