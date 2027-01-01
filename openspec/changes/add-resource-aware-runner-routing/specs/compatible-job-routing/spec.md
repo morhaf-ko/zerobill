@@ -19,10 +19,10 @@ ZeroBill SHALL keep one writer per owner, isolate state, access and billing by s
 - **WHEN** a queued private job loses its verified scope before registration
 - **THEN** the controller withdraws eligibility and refuses new registration or recovery for that scope
 
-#### Scenario: Work requires a particular host
+#### Scenario: Studio-only rollout has no matching capacity
 
-- **WHEN** infrastructure and enrolled unsigned Apple jobs wait with no matching capacity
-- **THEN** infrastructure retains Casa-only routing subject to its existing pause rule and Apple work waits on its dedicated Studio label
+- **WHEN** Studio-only mode is selected and infrastructure and enrolled unsigned Apple jobs wait with no matching capacity
+- **THEN** infrastructure waits on `zerobill-wait` for verified free hosted capacity and Apple work waits on its dedicated Studio label
 - **AND** neither may spill into general Linux or paid hosted capacity
 
 ### Requirement: Prefer verified free capacity for enrolled Linux jobs
@@ -40,26 +40,51 @@ Enrolled Linux routes SHALL prefer compatible free hosted providers using existi
 - **THEN** no new hosted decision or rerun relies on that provider
 - **AND** failed required reads block writes and surface any stale route
 
-#### Scenario: Studio and Casa offer different memory guarantees
+#### Scenario: A slot cannot guarantee a job’s memory
 
-- **WHEN** a job requires at least 4 GiB and either Casa container cannot guarantee it while both run
-- **THEN** the controller rejects shared enrollment for that route even if a Studio guest can serve it
-
+- **WHEN** a job requires at least 4 GiB and any matching Studio slot cannot guarantee it at full concurrency
+- **THEN** the controller rejects shared enrollment for that route
 
 #### Scenario: Five jobs queue together
 
-- **WHEN** hosted allowances are exhausted and three Studio and two Casa listeners are eligible for the same five queued jobs
-- **THEN** all five can run concurrently on one shared label without intervening variable changes
-- **AND** a sixth may wait without cancelling or relabelling existing work
+- **WHEN** Studio-only mode has exhausted hosted allowances and three healthy Studio slots can serve five eligible queued Linux jobs
+- **THEN** three jobs can overlap on one label and the remaining two wait until capacity returns
+- **AND** all five finish once without intervening variable changes, cancellations or paid fallback
+
+#### Scenario: No safe capacity remains
+
+- **WHEN** Studio-only mode has exhausted hosted capacity and Studio has no available slots
+- **THEN** eligible local jobs keep their label and wait for safe capacity
+- **AND** future selections that prohibit local work use `zerobill-wait` until an eligible route returns
 
 #### Scenario: A hosted outage affects queued work
 
 - **WHEN** a verified outage changes routing for future jobs
 - **THEN** queued jobs retain their labels and only existing guarded recovery may cancel or rerun an eligible workflow
 
+### Requirement: Select Studio as the only local CI host
+
+Explicit Studio-only mode SHALL accept only the pinned Studio identity and its own dispatch state. It SHALL preserve owner boundaries, lease checks, drain and freeze semantics. It SHALL exclude infrastructure from local demand and SHALL NOT contact Casa or require its capacity report. Existing two-host and Casa-only modes SHALL retain their defaults and restrictions.
+
+#### Scenario: Studio reports after startup
+
+- **WHEN** Studio-only mode starts or Studio reboots
+- **THEN** no work is offered until authenticated Studio evidence guarantees the job minimum
+- **AND** a verified Studio profile can qualify without the legacy Casa memory ceiling
+
+#### Scenario: Invalid host configuration
+
+- **WHEN** Studio-only mode lacks the Studio pin, includes another host, conflicts with another mode or opens another mode’s dispatch state
+- **THEN** the controller refuses startup without writing state or issuing a lease
+
 ### Requirement: Confine a Casa-only controller to one dedicated repository
 
-The controller SHALL offer work without Studio only when the operator sets an explicit option that is off by default. That option SHALL accept exactly one pinned host, Casa, and exactly one owner with one private repository on a dedicated label. The controller SHALL NOT list the owner's other repositories, and SHALL refuse an infrastructure label, since the operator keeps infrastructure jobs off that host. Casa SHALL meet every guarantee, lease, drain and freeze rule of a shared pool.
+The controller SHALL offer work without Studio only when the operator sets the explicit Casa-only option that is off by default. That option SHALL accept exactly one pinned host, Casa, and exactly one owner with one private repository on a dedicated label. The controller SHALL NOT list the owner's other repositories, and SHALL refuse an infrastructure label, since the operator keeps infrastructure jobs off that host. Casa SHALL meet every guarantee, lease, drain and freeze rule of a shared pool.
+
+#### Scenario: A legacy two-host deployment has an infrastructure reservation
+
+- **WHEN** a fallback-only infrastructure route requires Casa
+- **THEN** the controller preserves its pause rule and reserves infrastructure demand before offering shared jobs
 
 #### Scenario: Casa runs the dedicated repository's job
 
@@ -68,17 +93,17 @@ The controller SHALL offer work without Studio only when the operator sets an ex
 
 #### Scenario: A two-host config loses a host
 
-- **WHEN** the option is not set and Studio's or Casa's certificate is missing from the config
+- **WHEN** the default two-host mode is selected and Studio's or Casa's certificate is missing from the config
 - **THEN** the controller refuses to start and never falls back to one host
 
 #### Scenario: Dispatch state is reused under the other setting
 
-- **WHEN** a controller opens state that was initialized with the opposite setting
+- **WHEN** a controller opens state that was initialized for another host mode
 - **THEN** it refuses to start, sends nothing and leaves the state unchanged
 
 ### Requirement: Discover demand from zero
 
-The controller SHALL evaluate the native scale set client against verified polling before choosing one scheduler per pool. Both paths SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure demand and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
+The controller SHALL evaluate the native scale set client against verified polling before choosing one scheduler per pool. Both paths SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure restrictions and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
 
 #### Scenario: A native session reconnects after capacity drops
 
@@ -105,7 +130,7 @@ The controller SHALL evaluate the native scale set client against verified polli
 #### Scenario: One scope stays busy
 
 - **WHEN** both owners have compatible waiting jobs and slots become free repeatedly
-- **THEN** after infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
+- **THEN** after any legacy infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
 
 ### Requirement: Restrict learned sizing to compatible future work
 

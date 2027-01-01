@@ -2,15 +2,15 @@
 
 ## Why
 
-An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. A job already queued on one machine's label can wait while another machine sits idle.
+An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. Studio is the only local CI host in this rollout. An unrecognized background VM can block a start even when the Mac has spare memory.
 
 ## What Changes
 
 - Cover private personal and organization repositories without moving ownership. Give each owner independent authority and billing state. Keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
-- Opt compatible private Linux CI into hosted-first routing. Consume confirmed included capacity under enforced spending blocks, then use a shared local label. Preserve the existing default and restricted routes. Keep infrastructure on Casa.
-- Start Studio guests only for verified queued work. Use one physical budget for both owners, Linux and macOS. Give AI and 3D work priority and return idle guests to zero.
+- Opt compatible private Linux CI into hosted-first routing. Consume confirmed included capacity under enforced spending blocks, then use a shared local label. For the Studio-only rollout, keep Casa retired. Infrastructure uses only verified free hosted capacity and waits when none is available. Preserve existing defaults and restrictions for other installations.
+- Start Studio guests only for verified queued work. Use one physical budget for both owners, Linux and macOS. Verify Immich and Colima before pausing CI. Budget them separately, give AI and 3D work priority and return idle guests to zero.
 - Learn Studio Linux memory needs from comparable job attempts. Report recommendations first. Enable automatic sizing for future jobs only after a controlled trial beats fixed sizing without harming completion times, reliability or local work.
-- Keep Casa's shared limit and the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
+- Keep the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
 - Prefer one embedded SQLite database per owner on the controller's persistent VPS volume for disposable learning history. Verify bounded storage, performance and static release builds before adopting a driver. Preserve existing controller state and store safety exclusions independently.
 - Use a verified baseline for new or infrequent jobs. Reclaim stale measurements automatically without weakening memory protections or interrupting accepted jobs.
 

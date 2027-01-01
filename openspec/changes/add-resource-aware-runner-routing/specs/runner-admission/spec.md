@@ -68,24 +68,29 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 - **WHEN** simulator, isolation or shared capacity checks fail
 - **THEN** stop new Apple admissions and safely drain the disposable guest without changing Linux routing or enabling paid fallback
 
-### Requirement: Tolerate one declared background VM on Studio
+### Requirement: Account for declared background VMs on Studio
 
-With conservative accounting enabled, Studio SHALL treat at most one operator-declared background Lima VZ VM as local demand, not as an unrelated VM. It SHALL verify its pinned name, home, disk device and inode, size and autostart identifier, with one owner process unchanged through each measurement. It SHALL never start, stop, manage or credit it. Its name SHALL NOT match any CI guest.
+With conservative accounting enabled, Studio SHALL verify Immich and Colima independently in their declared Lima homes. For each VM it SHALL verify the name, home, disk device and inode, CPU count, memory size and expected autostart state, with a unique owner process unchanged throughout each measurement. It SHALL reject duplicate names or disks and collisions with CI guests. It SHALL never start, stop, drain or credit background VMs.
 
-#### Scenario: The declared VM is verified
+#### Scenario: Two background VMs are verified
 
-- **WHEN** the declared VM runs with its expected identity and every other VM is an identified CI guest
-- **THEN** Studio reserves its full configured memory and CPUs plus VM overhead as local growth and MAY admit CI work that still fits
-- **AND** its expected autostart identifier alone does not block admission
+- **WHEN** Immich has its pinned autostart identifier, Colima has explicitly declared no identifier and every other VM is an identified CI guest
+- **THEN** Studio reserves each background VM’s full memory and CPUs plus overhead as local growth and MAY admit work that still fits
+- **AND** an omitted autostart expectation cannot authorize an exception
+
+#### Scenario: A machine has one existing declaration
+
+- **WHEN** one valid background VM is declared and no other background VM runs
+- **THEN** its existing identity and reservation checks still apply
 
 #### Scenario: The declaration cannot be verified
 
-- **WHEN** the declared VM is missing, stopped or changed, its size is unreadable, its name overlaps a CI guest, another VM is undeclared, its owner process changes during the measurement, a CI autostart competes or evidence is ambiguous
+- **WHEN** any declared VM is missing, stopped or changed, its size is unreadable, its name overlaps a CI guest, another VM is undeclared, its owner process changes during the measurement, a CI autostart competes or evidence is ambiguous
 - **THEN** Studio SHALL refuse new starts and preserve accepted jobs
 
-#### Scenario: The declared VM or the agent restarts
+#### Scenario: A declared VM or the agent restarts
 
-- **WHEN** the declared VM has a new process or the agent has restarted
+- **WHEN** a declared VM has a new process or the agent has restarted
 - **THEN** admission needs a fresh complete inventory and the normal healthy window, with no process ID reconciled by hand
 
 #### Scenario: Default accounting
@@ -93,7 +98,7 @@ With conservative accounting enabled, Studio SHALL treat at most one operator-de
 - **WHEN** conservative accounting is not enabled
 - **THEN** the declaration SHALL grant no admission or autostart exception
 
-#### Scenario: A CI guest stops beside the declared VM
+#### Scenario: A CI guest stops beside background VMs
 
 - **WHEN** a CI guest is stopped, its identified owner process is gone, every remaining VM is freshly reconciled and a later sample shows its memory returned
 - **THEN** Studio releases that guest's charge and no other
@@ -105,7 +110,7 @@ With conservative accounting enabled, Studio SHALL treat at most one operator-de
 
 ### Requirement: Learn safe Studio Linux profiles
 
-The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Casa and macOS SHALL retain their independent policies.
+The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Apple workloads SHALL remain outside Linux sizing.
 
 #### Scenario: A trial crosses a profile boundary
 
@@ -164,9 +169,23 @@ The agent SHALL close excess slots to new assignments immediately, drain accepte
 - **THEN** no listener starts and the agent drains any surviving guests
 - **AND** a brief healthy sample cannot reopen a slot
 
-### Requirement: Bound Casa concurrency
+### Requirement: Verify Studio inventory before pausing CI
 
-Casa SHALL share one 5 GiB ceiling across two general runner containers including infrastructure. Host CPU, memory, swap, I/O pressure and service health SHALL reduce admissions down to zero. A third slot SHALL remain disabled unless a separate lightweight benchmark passes within that same ceiling and the operator enables it.
+The operator SHALL reconcile every virtualization process against the configured homes and open disks before requesting a maintenance pause. The supervisor SHALL repeat the check after legacy CI shutdown and before guest handoff. A pause SHALL require verified free hosted coverage and a timed rollback.
+
+#### Scenario: An unexpected VM runs in a separate home
+
+- **WHEN** the default Lima list looks complete but a process holds an undeclared disk
+- **THEN** the preflight refuses the pause and leaves routing, startup services and running jobs unchanged
+
+#### Scenario: The inventory changes during maintenance
+
+- **WHEN** the recheck finds an unverified VM, a competing CI autostart or conflicting disk ownership
+- **THEN** no guest receives a registration and the operator restores and verifies the previous listeners, startup settings and routing without stopping background services
+
+### Requirement: Bound Casa concurrency in legacy modes
+
+In legacy modes that include Casa, Casa SHALL share one 5 GiB ceiling across two general runner containers including infrastructure. Host CPU, memory, swap, I/O pressure and service health SHALL reduce admissions down to zero. A third slot SHALL remain disabled unless a separate lightweight benchmark passes within that same ceiling and the operator enables it.
 
 #### Scenario: Storage stalls
 
