@@ -9,14 +9,14 @@ Each live step needs the operator's approval first. Nothing cancels a running jo
 
 ## 2. One test on the Mac
 
-- [ ] 2.1 Run one job end to end: build the pinned commit, prepare one local image, stop the on-demand services, let the AI launcher run without its drain, and run one job from a private test repository. Check: the job passes, its VM is gone and its memory is back. Rollback: stop runscaler, delete its home, restore the launcher and start the services.
-- [ ] 2.2 Run the other checks in the design's pass table. Check: every row has a recorded result.
-- [ ] 2.3 Restore the services and the launcher, then decide. Check: one AI job starts through the normal launcher, and the record says go, or stop with the reason.
+- [x] 2.1 Run one job end to end: build the pinned commit, prepare one local image, stop the on-demand services, let the AI launcher run without its drain, and run one job from a private test repository. Check: the job passes, its VM is gone and its memory is back. Rollback: stop runscaler, delete its home, restore the launcher and start the services.
+- [x] 2.2 Run the other checks in the design's pass table. Check: every row has a recorded result.
+- [x] 2.3 Restore the services and the launcher, then decide. Check: one AI job starts through the normal launcher, and the record says go, or stop with the reason.
 
 ## 3. Organization jobs
 
-- [ ] 3.1 Return the enrolled personal repository to `ubuntu-latest`, stop the on-demand services for good, remove the drain from the AI launcher, and start runscaler as a login service with an organization token, one set, both labels and a limit of two. Check: it returns after a Mac restart and one AI job runs beside two CI jobs. Rollback: as in 2.1.
-- [ ] 3.2 Set both labels in the router and resume the self-hosted provider. Check with real jobs: a first job runs on the Mac, a job queued after a 2-minute wait runs hosted, and with both hosted providers paused a new job queues on the Mac and finishes. Rollback: pause the self-hosted provider and remove the last-resort label.
+- [ ] 3.1 Return the enrolled personal repository to `ubuntu-latest`, stop the on-demand services for good, remove the drain from the AI launcher, and start runscaler as a login service with an organization token, one set, both labels and a limit of two. First check that no other organization runner has a name starting with `runner-`. Check: it returns after a Mac restart and one AI job runs beside two CI jobs. Rollback: as in 2.1.
+- [ ] 3.2 Set both labels in the router, set `self_hosted_name_prefix: runner-` and no last-resort prefix, and resume the self-hosted provider. Check with real jobs: a first job runs on the Mac, a job queued after a 2-minute wait runs hosted, and with both hosted providers paused a new job queues on the Mac and finishes. Rollback: pause the self-hosted provider and remove the last-resort label.
 
 ## 4. The remaining repositories
 

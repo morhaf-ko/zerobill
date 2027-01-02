@@ -25,7 +25,9 @@ Each step starts only when the one before it passed.
 
 A throwaway test of the current routing code with both labels gave these results. `self_hosted_on_demand: true` already treats a pool with no runner as usable, so the router needs no change.
 
-Runscaler names every runner `runner-` and eight characters, whatever its set. ZeroBill's two name prefixes must not overlap, so they cannot tell two sets apart. Use one set with both labels. The test checks that GitHub reports those labels for each runner.
+Runscaler names every runner `runner-` and eight characters, whatever its set. ZeroBill's two name prefixes must not overlap, so they cannot tell two sets apart. Use one set with both labels.
+
+The test showed that GitHub accepts jobs for both labels but lists these runners with no labels at all. Set `self_hosted_name_prefix: runner-` for the first choice, so the router sees a busy Mac, and no prefix for the last resort. The router's own decision code then gave the right label in five cases: empty pool, running with nothing waiting, busy for over 2 minutes, busy with no free minutes, and busy with the last resort also waiting. No runner in the organization outside this set may have a name that starts with `runner-`.
 
 ## Is runscaler safe to run
 
@@ -65,16 +67,24 @@ Known and accepted: the one-job registration is briefly visible in the Mac's pro
 
 ## The test and its pass conditions
 
-| Check | Passes when |
-| --- | --- |
-| Cold start | The first job starts within about a minute with no VM running |
-| Memory | The VM is gone and its memory is back after the job |
-| Docker | A job runs a service container and builds an amd64 image |
-| Isolation | A job cannot reach the Mac, the home network, the private network or IPv6 |
-| Limit | With three jobs, two run and the third waits |
-| Labels | GitHub reports both labels, or the router works without them |
-| Restart | A running job finishes after runscaler receives SIGTERM, and a new start accepts jobs |
-| Crash | After SIGKILL no VM keeps memory once it starts again. A lost job is recorded, not hidden |
+Run on 2 January 2027 with runscaler v0.27.0 from the commit above, and one private test repository.
+
+| Check | Passes when | Result |
+| --- | --- | --- |
+| Cold start | The first job starts within about a minute with no VM running | Pass: 12 seconds from queue to start |
+| Memory | The VM is gone and its memory is back after the job | Pass: no VM process left |
+| Docker | A job runs a service container and builds an amd64 image | Pass: PostgreSQL and an amd64 build in one job |
+| Isolation | A job cannot reach the Mac, the home network, the private network or IPv6 | Pass: all blocked, while the Mac itself reached each one |
+| Limit | With three jobs, two run and the third waits | Pass |
+| Labels | GitHub reports both labels, or the router works without them | Pass without them, see above |
+| Restart | A running job finishes after runscaler receives SIGTERM, and a new start accepts jobs | Pass |
+| Crash | After SIGKILL no VM keeps memory once it starts again. A lost job is recorded, not hidden | Pass: the leftover VM was removed at the next start and a new job passed. The lost job failed |
+
+**Decision: go.** Every condition passed and nothing needs code around runscaler. The services and the launcher are restored, and one AI job ran through the normal launcher.
+
+After a crash, GitHub kept the lost job for 11 minutes, and runscaler held one spare VM for it until then. That job had a 6-minute limit, so others may take longer. The first connection after the crash also failed for a short time and then recovered by itself.
+
+Not tested: a job over an hour, sleep and restart of the Mac, organization registration, and an AI job beside two busy VMs. Tasks 3.1 to 5.1 cover the last three partly or fully.
 
 The on-demand services must stop during the test, because their host agent refuses AI work beside a VM it does not know. The AI launcher needs that agent, so it runs without its drain during the test and keeps its lock. Both are restored afterwards.
 
