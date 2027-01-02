@@ -59,6 +59,14 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - **Not known.** The run recorded no available memory, growth, history span or `r`, so it cannot show whether the second slot lacked room or only appeared to. Removing any term without a proven `r` could admit into memory that does not exist, so the gates stay.
 
   **Read-only follow-up on the idle host.** Reported by the thread that coordinates this pilot. The preflight was clear with zero guests. Available memory was between `M + B + 2c + D` and `M + B + 3c + max(D, c)`, so the result is inconclusive about the held tick. The retained event order showed `attribution` both before and after the `memory` refusal.
+
+  **2027-01-02: diagnostic window stopped by an AI process.** One window ran with the host at `235c2fd` (#95), the #89 baseline controller and two slots of 1 CPU and 4 GiB each. Both checks queued at 07:46:12 UTC. The first guest was starting at 07:46:28 and observed configured at 07:46:39, and its job ran from 07:46:44 to 07:47:06 and succeeded. An AI process at 07:47:43 stopped the test before a second guest started.
+
+  - **With the first charge held,** the `memory` refusal would still have been 7275 MiB short with no forecast growth above the fixed reservations. Forecast growth alone therefore cannot explain it.
+  - **After the first charge was released,** a refusal with zero guests was 1245 MiB short. That decision would have fit without projected growth.
+  - **Not known.** These figures do not show physical memory exhaustion or a defect.
+
+  Cleanup was verified: no guests, registrations, charges or pending jobs, and the temporary branch and copy were removed. Only the unassigned job was cancelled. The original builds and configs, the AI drain receipt, one configured slot, the unchanged hosted route and zero paid usage were verified. Only one job ran, so this supports no speed claim and R2 stays unchecked. No further unchanged retry.
 - [x] R3. Clean up after the windows and restore one slot and the AI hold.
   - Pass: the temporary branch is gone, guests, registrations and charges are zero, one slot and the AI hold are verified, and routes are unchanged.
   - Stop: any guest, registration or charge cannot be accounted for.
