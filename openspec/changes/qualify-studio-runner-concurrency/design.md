@@ -14,6 +14,8 @@ Decide with live evidence whether Studio can run two, then three, disposable one
 2. R2 has had three windows without a passing comparison ([records](tasks.md#r2-two-slot-comparison)). Reconsider the architecture first: decide whether the [conservative budget](../../../docs/studio-attribution.md#capacity-cost) can admit a second guest on this host at all. Record the decision and the relevant input that changes. Never repeat a window unchanged. Never remove a budget term without proof of what it charges.
 3. A new live approval. The [earlier one](../add-resource-aware-runner-routing/design.md#closed-live-approval) is closed. A request keeps its limits: no new credentials, paid jobs or route changes, stop on pressure or uncertain cleanup, and a new approval for anything else.
 
+The request also settles how many local-priority trials a higher count needs ([open question](#open-questions)).
+
 A code fix that the reconsideration calls for needs its own agreed task first.
 
 ## Two-slot comparison
@@ -28,7 +30,7 @@ Test three slots only after two pass, with at least five paired five-job batches
 
 ## Rollout and rollback
 
-Run fixture tests before live steps and preserve billing blocks throughout. A failed R2 restores one slot. A failed R7 restores two. Otherwise follow the [one-slot rollback](../add-resource-aware-runner-routing/design.md#rollout-and-rollback).
+Run fixture tests before live steps and preserve billing blocks throughout. A failed R2 restores one slot. A failed R7 restores the last count accepted for use beside local work. Otherwise follow the [one-slot rollback](../add-resource-aware-runner-routing/design.md#rollout-and-rollback).
 
 ## Risks / Trade-offs
 

@@ -6,7 +6,7 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ### Requirement: Bound the on-demand Linux trial
 
-Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each disposable guest. Each guest SHALL serve at most one job. The qualification SHALL configure one slot. A higher count SHALL require a separately qualified change.
+Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for its one configured disposable guest. Each guest SHALL serve at most one job. The qualification SHALL configure one slot. A higher count SHALL require a separately qualified change.
 
 #### Scenario: Cold demand arrives
 

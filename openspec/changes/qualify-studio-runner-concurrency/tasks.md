@@ -6,6 +6,8 @@ Every step records queue time, guest startup, job start, finish, actual runner a
 
 R2 already has three windows without a passing comparison: one stopped before dispatch, one ran without overlap and one diagnostic window was stopped. Do not repeat any of them unchanged. Before the next window, reconsider the architecture as [design.md](design.md#preconditions-for-the-next-window) describes. Every live step needs a new approval.
 
+A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted beside local work until local-priority trials at that count, sized in the live approval, meet every 5% limit.
+
 ## R2: two-slot comparison
 
 - [ ] R2. Only after the one-slot change's [R8](../add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go) records go, with R1 passed, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
@@ -48,7 +50,8 @@ R2 already has three windows without a passing comparison: one stopped before di
 - [ ] R7. Only after R2 passes, with R4, R5 and R6 still passed and R8 still go in the one-slot change, test three slots with five paired five-job bursts and hosted allowances exhausted.
   - Pass: three jobs overlap, two wait, all five finish once, throughput improves, p95 queue time is no worse and no paid minutes are used.
   - Stop: any safety failure or three unsuccessful iterations.
-  - Rollback: restore two slots and record the blocker.
+  - Record, whether R2 or R7 passes or fails: the proven count and open blockers. Verify routes, the sole polling scheduler and zero paid minutes, and run `openspec validate --all --strict`.
+  - Rollback: restore the last count accepted for use beside local work, which is one slot unless two has passed its local-priority trials, and record the blocker.
 
 ## Earlier idle comparisons
 
