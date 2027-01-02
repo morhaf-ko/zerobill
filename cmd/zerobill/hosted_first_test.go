@@ -456,6 +456,8 @@ func TestHostedFirstParkedJobStartsDynamicCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := h.enrollment.start(h.url)
+	// Casa takes the job if it accepts its lease first, so close it.
+	r.drivers["casa"].pressure = 2
 	r.wait("one guest", func() bool { return len(r.drivers["studio"].guests) == 1 })
 	r.settle()
 	r.guests(1, 0)
@@ -485,6 +487,8 @@ func TestHostedFirstSpillSurvivesHostPressure(t *testing.T) {
 	}
 	r := h.enrollment.start(h.url)
 	studio := r.drivers["studio"]
+	// As above: only Studio may take the job.
+	r.drivers["casa"].pressure = 2
 	r.wait("one guest", func() bool { return len(studio.guests) == 1 })
 	guest := studio.guests[0]
 	if guest.Want != (supervisor.Job{Repo: 10, Run: 7, ID: 70, Attempt: 1, Profile: "standard"}) {
