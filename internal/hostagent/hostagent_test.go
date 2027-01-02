@@ -197,6 +197,7 @@ type fixture struct {
 	meter        *hostmeter.Meter
 	sup          *supervisor.Supervisor
 	key          ed25519.PrivateKey
+	launcher     ed25519.PrivateKey
 	stopWatchdog func()
 
 	mu     sync.Mutex
@@ -239,11 +240,16 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.key = private
+	launcher, launcherKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.launcher = launcherKey
 	ledger := filepath.Join(dir, "ledger.json")
 	if err := supervisor.Init(ledger); err != nil {
 		t.Fatal(err)
 	}
-	if f.sup, err = supervisor.Open(supervisor.Config{Host: "casa", Owners: map[int64]supervisor.Owner{1: {Key: public, Repos: []int64{10}}},
+	if f.sup, err = supervisor.Open(supervisor.Config{Host: "casa", Owners: map[int64]supervisor.Owner{1: {Key: public, Repos: []int64{10}}}, Launcher: launcher,
 		Profiles: map[string]supervisor.Profile{"linux": {RAMMiB: 4096, CPUs: 2, OverheadMiB: 256}}, Linux: 1,
 		OSMarginMiB: 1024, ServiceLimit: time.Second, ServiceRecover: time.Second}, ledger, host); err != nil {
 		t.Fatal(err)
@@ -279,11 +285,15 @@ func (f *fixture) warm() {
 
 // start runs the loop. stop cancels it, and stopped yields what it returned.
 func (f *fixture) start(limit time.Duration) (stop context.CancelFunc, stopped <-chan error) {
+	return f.startEvery(pace, limit)
+}
+
+func (f *fixture) startEvery(every, limit time.Duration) (stop context.CancelFunc, stopped <-chan error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done, ended := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(ended)
-		done <- run(ctx, pace, limit, f.agent, f.meter, f.sup, func(r supervisor.Report, err error) {
+		done <- run(ctx, every, limit, f.agent, f.meter, f.sup, func(r supervisor.Report, err error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.last, f.err, f.alerts = r, err, append(f.alerts, r.Alerts...)
@@ -343,6 +353,18 @@ func (f *fixture) send(seq uint64, lifetime time.Duration) error {
 		f.t.Fatal(err)
 	}
 	return f.server.Send(context.Background(), "casa", raw, sig)
+}
+
+func (f *fixture) drain(holder string) {
+	f.t.Helper()
+	raw, sig, err := supervisor.SignDrain(f.launcher, supervisor.DrainRequest{Host: "casa", Boot: "boot-1", Holder: holder,
+		Seq: 1, Expires: time.Now().Add(20 * time.Second)})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.sup.Drain(time.Now(), raw, sig); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // listen has the controller lease one job and waits for its idle listener.
@@ -438,6 +460,54 @@ func TestHostSupervisesWithoutItsController(t *testing.T) {
 	if got := f.commands(); slices.ContainsFunc(got[1:], func(c string) bool { return c != "stop" }) {
 		t.Fatalf("commands %v", got)
 	}
+}
+
+// TestDrainOfAnEmptyHostDoesNotWaitForTheSamplingInterval drains a host whose
+// interval never comes round, so only samples taken on demand can release it.
+func TestDrainOfAnEmptyHostDoesNotWaitForTheSamplingInterval(t *testing.T) {
+	f := newFixture(t)
+	f.warm()
+	warmed := f.collections()
+	f.startEvery(time.Hour, 5*time.Second)
+	f.wait("the first tick", func() bool {
+		return f.reported(func(r supervisor.Report, _ error) bool { return r.Reason != "" })
+	})
+	f.drain("ai")
+	f.wait("a receipt", func() bool { return f.sup.Released(time.Now(), "ai") })
+	// The first tick, then the three distinct samples a receipt needs, and no more.
+	time.Sleep(1500 * time.Millisecond)
+	if got := f.collections() - warmed; got != 4 {
+		t.Fatalf("%d collections, want 4", got)
+	}
+}
+
+// TestAnEarlySampleRestartsTheInterval has the interval come round half a second
+// after an early sample. A collection that close would replace a history point.
+func TestAnEarlySampleRestartsTheInterval(t *testing.T) {
+	f := newFixture(t)
+	f.warm()
+	var at []time.Time
+	f.m.set(func() {
+		f.m.probe = func(context.Context) error {
+			f.m.set(func() { at = append(at, time.Now()) })
+			time.Sleep(time.Millisecond)
+			return nil
+		}
+	})
+	f.startEvery(1500*time.Millisecond, 5*time.Second)
+	f.wait("the first tick", func() bool {
+		return f.reported(func(r supervisor.Report, _ error) bool { return r.Reason != "" })
+	})
+	f.drain("ai")
+	f.wait("a collection after the early ones", func() bool { return f.m.is(func() bool { return len(at) == 5 }) })
+	f.m.is(func() bool {
+		for i := 1; i < len(at); i++ {
+			if gap := at[i].Sub(at[i-1]); gap < 900*time.Millisecond {
+				t.Errorf("collection %d followed the one before after %s", i, gap)
+			}
+		}
+		return true
+	})
 }
 
 // TestCancelKeepsListenersAndTicksDoNotOverlap cancels the loop inside a tick and

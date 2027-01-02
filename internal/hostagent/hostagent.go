@@ -19,6 +19,12 @@ import (
 
 const (
 	every = 5 * time.Second
+	// soon is the least time from the start of one collection to the start of an
+	// early one. The meter's history keeps one point per clock second.
+	soon = time.Second
+	// early bounds those samples per drain, so evidence that cannot be read is
+	// not retried faster than every.
+	early = 3
 	// limit bounds one tick, so a hung host or GitHub call cannot end
 	// supervision.
 	limit = 10 * time.Second
@@ -26,7 +32,9 @@ const (
 
 // Run collects a measurement and ticks sup every five seconds, and keeps agent
 // connected, until ctx ends. Ticks never overlap and never wait for the
-// controller. A failed measurement still ticks, which shuts admission.
+// controller. A failed measurement still ticks, which shuts admission. While a
+// drain of an empty host waits for its receipt, up to three ticks come early
+// and the interval starts again after each.
 //
 // agent must answer for sup, and sup's host must sample meter. The caller opens
 // and closes them, and runs the watchdog in a process of its own.
@@ -51,7 +59,9 @@ func run(ctx context.Context, every, limit time.Duration, agent *control.Agent, 
 
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
+	hurry := 0
 	for {
+		began := time.Now()
 		collected := meter.Collect(ctx)
 		// A cancelled collection says nothing about the host.
 		if ctx.Err() != nil {
@@ -61,10 +71,24 @@ func run(ctx context.Context, every, limit time.Duration, agent *control.Agent, 
 		r, err := sup.Tick(tick, time.Now())
 		cancel()
 		report(r, errors.Join(collected, err))
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
+		for waiting := true; waiting; {
+			var next <-chan time.Time
+			if hurry > 0 && sup.AwaitsSamples() {
+				next = time.After(time.Until(began.Add(soon)))
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-sup.Drained():
+				hurry = early
+			case <-next:
+				hurry--
+				// Else the interval could end right after this sample.
+				ticker.Reset(every)
+				waiting = false
+			case <-ticker.C:
+				waiting = false
+			}
 		}
 	}
 }
