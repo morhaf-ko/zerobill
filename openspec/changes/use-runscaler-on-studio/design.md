@@ -96,6 +96,10 @@ The organization's router is a deployment in the platform repository. Its settin
 
 Self-hosted routing is paused today. Keep it paused until runscaler accepts jobs, then resume it. That order never sends a job to a label nobody serves.
 
+Pausing the self-hosted route does not pause the last resort. To stop all routing to the Mac, pause `runner` and `fallback`.
+
+When another route opens, the router cancels runs that still wait on the last-resort label and reruns them there, so they lose their place in the queue. Runs with a job on a runner are left alone. This happens only after the free minutes are spent, and jobs on `zerobill-wait` are moved the same way, so it is accepted.
+
 **Image.** The test image has Docker, Buildx and amd64 emulation. The organization's jobs also expect what the earlier runners had: PostgreSQL 18, browser libraries, `ffmpeg`, `rsync`, a current `gh`, and Node and Bun. Add them with the packages and acceptance checks the organization already uses for its runners. Jobs have passwordless sudo inside their own VM.
 
 **Found while preparing.** The image stays on Ubuntu 24.04, which hosted jobs use today, and takes only PostgreSQL 18 and what it needs from PostgreSQL's own repository, because 24.04 has no such package. A fresh clone passed the shared database and browser checks and ran an amd64 container, with the tools on the PATH a job gets. The settings and service file passed every check that works without a token.
