@@ -2,7 +2,7 @@
 
 This change qualifies one disposable Studio Linux runner: it starts on verified demand, keeps zero standby VMs and returns to zero for AI work. The [usage check](#usage-check-before-more-runner-work) found a shortfall and the slot [qualified](#r8-one-slot-go-or-no-go) on 2027-01-02. Completed evidence follows. Backlog items are in [proposal.md](proposal.md#backlog) and are not tasks.
 
-Two and three slots are not tasks here. R2, R7 and their records moved unchanged in substance to [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/tasks.md), which starts only after [R8](#r8-one-slot-go-or-no-go) records go. IDs are not renumbered.
+Two and three slots are not tasks here. R2, R7 and their records moved unchanged in substance to [qualify-studio-runner-concurrency](../2027-01-02-qualify-studio-runner-concurrency/tasks.md), which starts only after [R8](#r8-one-slot-go-or-no-go) records go. IDs are not renumbered.
 
 Every step records queue time, guest startup, job start, finish, actual runner and cleanup. Change one measured bottleneck at a time. Stop on the first safety failure or after three unsuccessful iterations. A failed comparison restores the last proven capacity, records the blocker and stays unchecked.
 
@@ -30,7 +30,7 @@ Every step records queue time, guest startup, job start, finish, actual runner a
 
 R1 and R3 to R6 passed and R8 is go for one slot.
 
-The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and the moved [R2](../../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison), needs a new approval.
+The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and the moved [R2](../2027-01-02-qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison), needs a new approval.
 
 - [x] R1. Drain Studio, update its host and controller to the build from #89, then run the one-slot baseline in one idle 15-minute window with two read-only full checks on a temporary branch.
   - Pass: both checks succeed once on the pilot runner, times are recorded, and guests and registrations reach zero.
@@ -43,7 +43,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   **Manual cleanup after the rollback.** The operator separately approved cancelling the stranded trial run, and only that run. Before cancelling, the parent thread that coordinates this pilot rechecked that it held one unfinished job with no assignment. Afterwards it verified that the first job was still successful, the other was cancelled without ever being assigned, no runners remained and no workflow was queued, pending, requested, waiting or running. This is recorded from that report. It was a manual step: ZeroBill cancelled nothing, it grants no further cancellation authority and it does not make R1 pass.
 
-  **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or [R2](../../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison) pass and does not complete R3, which follows the windows.
+  **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or [R2](../2027-01-02-qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison) pass and does not complete R3, which follows the windows.
 
   R1 and R2 stayed unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
 
@@ -56,7 +56,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   | First | 06:02:48 | 06:03:01 | 06:03:04 to 06:03:23 |
   | Second | 06:03:47 | 06:03:59 | 06:04:03 to 06:04:21 |
 
-  Cleanup was verified with the checks listed in the [moved R2 record](../../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison).
+  Cleanup was verified with the checks listed in the [moved R2 record](../2027-01-02-qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison).
 - [x] R3. Clean up after the windows and restore one slot and the AI hold.
   - Pass: the temporary branch is gone, guests, registrations and charges are zero, one slot and the AI hold are verified, and routes are unchanged.
   - Stop: any guest, registration or charge cannot be accounted for.
@@ -159,13 +159,13 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 ### R8: one-slot go or no-go
 
 - [x] R8. Record an explicit one-slot go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
-  - Go: R1, R3, R4, R5 and R6 passed. One slot and the one pilot repository stay. No route, repository or capacity is promoted. Only then may [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/tasks.md) start, with its own approvals.
+  - Go: R1, R3, R4, R5 and R6 passed. One slot and the one pilot repository stay. No route, repository or capacity is promoted. Only then may [qualify-studio-runner-concurrency](../2027-01-02-qualify-studio-runner-concurrency/tasks.md) start, with its own approvals.
   - No-go: any of them failed or is unproven. Name each blocker. The follow-up stays closed.
   - Pass: the record matches the evidence above and routes, the sole polling scheduler and zero paid minutes are verified.
   - Stop: evidence for a claimed result is missing.
   - Rollback: keep the last proven capacity and record no-go.
 
-  **2027-01-02: go for one slot.** R1, R3, R4, R5 and R6 passed, with the two limits on R6 that the operator changed that day. One slot and the one pilot repository stay. No route, repository or capacity is promoted. The pilot build and configuration were restored to what ran before the window, with the AI hold on. `openspec validate --all --strict` passed. [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/tasks.md) may now be considered, with its own approvals.
+  **2027-01-02: go for one slot.** R1, R3, R4, R5 and R6 passed, with the two limits on R6 that the operator changed that day. One slot and the one pilot repository stay. No route, repository or capacity is promoted. The pilot build and configuration were restored to what ran before the window, with the AI hold on. `openspec validate --all --strict` passed. [qualify-studio-runner-concurrency](../2027-01-02-qualify-studio-runner-concurrency/tasks.md) may now be considered, with its own approvals.
 
   **2027-01-02: no-go, earlier the same day.** One slot was not qualified. R1, R3 and R4 passed. R5 was partial and R6 had failed.
 

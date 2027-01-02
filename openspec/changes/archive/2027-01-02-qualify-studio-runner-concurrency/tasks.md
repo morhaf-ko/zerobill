@@ -1,6 +1,8 @@
 # Tasks
 
-Nothing here may start until the [one-slot change](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md) records go at [R8](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go). Task IDs R2 and R7 come from that change, and their text and records moved here. The records are live evidence unless a paragraph says offline.
+**Closed on 2027-01-02 without a result.** Neither comparison passed and the on-demand pool stays at one slot. [use-runscaler-on-studio](../../use-runscaler-on-studio/proposal.md) explains why. The unchecked tasks stay unchecked and will not run.
+
+Nothing here may start until the [one-slot change](../2027-01-02-add-resource-aware-runner-routing/tasks.md) records go at [R8](../2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go). Task IDs R2 and R7 come from that change, and their text and records moved here. The records are live evidence unless a paragraph says offline.
 
 Every step records queue time, guest startup, job start, finish, actual runner and cleanup. Change one measured bottleneck at a time. Stop on the first safety failure or after three unsuccessful iterations. A failed comparison restores the last proven capacity, records the blocker and stays unchecked.
 
@@ -10,7 +12,7 @@ A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted be
 
 ## R2: two-slot comparison
 
-- [ ] R2. Only after the one-slot change's [R8](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go) records go, with R1 passed, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
+- [ ] R2. Only after the one-slot change's [R8](../2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go) records go, with R1 passed, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
   - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
   - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
   - Rollback: restore one slot and record the blocker.
@@ -32,7 +34,7 @@ A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted be
 
   - **Demand was real.** `memory` is reported only for a queued job that no guest has claimed. Both jobs queued at once, and the second guest started 20 seconds after the first job finished.
   - **`attribution` is expected at guest transitions.** Conservative accounting allows another start beside a running guest only once its runner is online and until its job ends. While the guest boots or exits, further starts wait. This is a deliberate gate, not a defect.
-  - **`memory` follows the [conservative budget](../../../docs/studio-attribution.md#capacity-cost).** A second start needs idle available memory of at least `M + B + 2c + r + max(D, k·r)`: OS margin `M`, background VM reservations `B`, full charge `c` per guest including overhead, the first guest's resident memory `r`, declared growth `D`, and `k = max(1, horizon / history span)`. This assumes no other local rise. The guest's `r` counts in available memory and again as measured growth, on top of its full charge. With history shorter than the horizon, the rise is scaled up further. A temporary replay with one guest holding 4 GiB, no background VM and `k` of about 3 refused the second start with `memory`. With `k` of 1 the same host started it.
+  - **`memory` follows the [conservative budget](../../../../docs/studio-attribution.md#capacity-cost).** A second start needs idle available memory of at least `M + B + 2c + r + max(D, k·r)`: OS margin `M`, background VM reservations `B`, full charge `c` per guest including overhead, the first guest's resident memory `r`, declared growth `D`, and `k = max(1, horizon / history span)`. This assumes no other local rise. The guest's `r` counts in available memory and again as measured growth, on top of its full charge. With history shorter than the horizon, the rise is scaled up further. A temporary replay with one guest holding 4 GiB, no background VM and `k` of about 3 refused the second start with `memory`. With `k` of 1 the same host started it.
   - **Not known.** The run recorded no available memory, growth, history span or `r`, so it cannot show whether the second slot lacked room or only appeared to. Removing any term without a proven `r` could admit into memory that does not exist, so the gates stay.
 
   **Read-only follow-up on the idle host.** Reported by the thread that coordinates this pilot. The preflight was clear with zero guests. Available memory was between `M + B + 2c + D` and `M + B + 3c + max(D, c)`, so the result is inconclusive about the held tick. The retained event order showed `attribution` both before and after the `memory` refusal.
@@ -58,6 +60,6 @@ A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted be
 None of these qualifies concurrency.
 
 - The earlier sequential sleep jobs did not overlap, and the cancelled Node pair never started.
-- One idle slot ([task 2.5a](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#implementation-and-offline-checks)) completed two Node jobs in 140 seconds.
+- One idle slot ([task 2.5a](../2027-01-02-add-resource-aware-runner-routing/tasks.md#implementation-and-offline-checks)) completed two Node jobs in 140 seconds.
 - Two slots completed the same pair in 105 seconds. Both jobs passed once, but the second started 20 seconds after the first finished. GitHub API timeouts delayed cleanup. Both guests and registrations cleared.
 - The latest full checks both succeeded. One slot took 119 seconds and two took 84 seconds. The second job started 13 seconds after the first ended, so the shorter time does not prove overlap. One slot stays as rollback.
