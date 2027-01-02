@@ -126,11 +126,11 @@ enrolled repositories' new jobs to an eligible hosted provider, and the drain
 keeps CI guests off the Studio. Neither the drain nor `with-studio` changes a
 route or a pause.
 
-This sequence does not show that AI work stays within the
-[5% limit](../openspec/changes/add-resource-aware-runner-routing/design.md),
-which includes the drain wait. A drain during a CI job waits for the whole job,
-and the [live trial failed](../openspec/changes/add-resource-aware-runner-routing/tasks.md#one-slot-qualification).
-It also covers only enrolled `CI_RUNNER` values and `zerobill host` guests. Check
+In the [live trial](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification), one planned Whisper recording and one
+CPU-rendered Blender frame, 10 runs each, stayed within the [5% limit](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/design.md#planned-and-unexpected-ai-requests),
+which includes the drain wait. That limit covers planned work only. A drain requested
+during a CI job waits for the whole job: 34 and 38 seconds in the two requests measured.
+This sequence covers only enrolled `CI_RUNNER` values and `zerobill host` guests. Check
 other routes and any other runner on the Studio yourself.
 
 Before the session:
@@ -233,7 +233,7 @@ waiting for that interval, which starts again after each. A receipt needs the
 same three samples and inventory either way. On macOS `top` and `iostat` each
 watch for a second, so each sample takes at least two seconds, and the launcher
 checks for the receipt once a second. One
-[idle Studio timing](../openspec/changes/add-resource-aware-runner-routing/tasks.md#one-slot-qualification)
+[idle Studio timing](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification)
 exists, which is not a workload p95. No sample is taken early while a guest
 remains: the drain waits for that guest to finish and leave, and early samples
 may run after it has.

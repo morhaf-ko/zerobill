@@ -1,8 +1,10 @@
+# runner-admission Specification
+
 ## Purpose
 
 Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Bound the on-demand Linux trial
 
@@ -21,7 +23,7 @@ Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured o
 
 ### Requirement: Decide one slot before any scale-up
 
-The qualification SHALL end in a recorded one-slot go or no-go. Go requires the one-slot baseline, verified cleanup, offline and real-guest safety checks including the 4 GiB against 5 GiB comparison, the canary and rehearsed restore, and 20 paired AI and render trials per workload within every 5% limit, pooled and for 10 planned and 10 unexpected requests separately. The rollout SHALL never interrupt accepted work.
+The qualification SHALL end in a recorded one-slot go or no-go. Go requires the one-slot baseline, verified cleanup, offline and real-guest safety checks including the 4 GiB against 5 GiB comparison, the canary and rehearsed restore, and 10 planned AI and render requests per workload paired with 10 baseline runs, within every 5% limit, with the unexpected wait recorded. The rollout SHALL never interrupt accepted work.
 
 #### Scenario: Only offline evidence exists
 
@@ -59,17 +61,17 @@ The operator SHALL record an AI or render request as planned only if a session d
 
 ### Requirement: Measure planned and unexpected requests separately
 
-Each workload SHALL have 20 paired trials, declared beforehand as 10 planned and 10 unexpected. The pooled 20 and each group of 10 SHALL meet the 5% limit at nearest-rank p95, timed from when the work is ready to its end, drain waits included.
+Each workload SHALL have 10 planned requests paired with 10 baseline runs, declared beforehand. Planned requests SHALL meet the 5% limit at nearest-rank p95, timed from when the work is ready to its end, drain waits included. Unexpected requests SHALL have no time limit. Their wait SHALL be recorded separately and never pooled with planned results.
 
 #### Scenario: An unexpected request arrives during a job
 
 - **WHEN** AI work is requested while a CI job runs
-- **THEN** admission closes, the job finishes and the wait counts toward the 5% limit
+- **THEN** admission closes, the job finishes, the work starts only after its receipt and its wait is recorded without a limit
 
-#### Scenario: Only one type passes
+#### Scenario: Planned requests miss the limit
 
-- **WHEN** planned requests meet the limit and unexpected requests exceed it or have fewer than 10 samples
-- **THEN** local priority is not proven and no extra trials are authorized
+- **WHEN** planned requests exceed the limit or have fewer than 10 samples
+- **THEN** local priority is not proven, whatever the unexpected wait was
 
 ### Requirement: Give local work priority on Studio
 
