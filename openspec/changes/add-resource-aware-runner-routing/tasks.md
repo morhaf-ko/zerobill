@@ -12,6 +12,12 @@ R1 to R3 are covered by the [current live approval](design.md#current-live-appro
   - Pass: both checks succeed once on the pilot runner, times are recorded, and guests and registrations reach zero.
   - Stop: pressure, uncertain drain or cleanup, a failed or repeated check, or the window ends.
   - Rollback: restore the previous build, one slot and the AI hold. Leave queued jobs in place.
+
+  **2027-01-02: #89 baseline interrupted.** Two earlier service start attempts rolled back because of a duplicated executable argument. The corrected step checks that only `argv[0]` differs. Both services then ran `df95214` with a verified drain. One job queued for 37 seconds, then ran for 18 seconds and succeeded. Its guest was first seen starting 21 seconds after the job queued and was configured 12 seconds later. The combined local safety monitor stopped the run without reporting which condition fired, so no pressure cause is proven. The second job was still unassigned at cleanup and was not cancelled.
+
+  Rollback verified, which does not pass the comparison: prior binaries, one slot and the AI hold restored, zero guests and registrations, temporary branch removed and hosted route unchanged.
+
+  R1 and R2 stay unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
 - [ ] R2. Only after R1 passes, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
   - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
   - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
