@@ -126,15 +126,17 @@ type event struct {
 	Reason  string   `json:"reason,omitempty"`
 	Started string   `json:"started,omitempty"`
 	Alerts  []string `json:"alerts,omitempty"`
+	// Memory is what a "memory" tick compared.
+	Memory *supervisor.MemoryBudget `json:"memory,omitempty"`
 	// Gaps says why the meter could not prove a slot or the watchdog.
 	Gaps  map[string]string `json:"gaps,omitempty"`
 	Held  int               `json:"held"` // guests still charged
 	Error string            `json:"error,omitempty"`
 }
 
-// output writes events. A tick that repeats the last one is left out; a lost
-// controller never is, since it may have connected again in between. A failed
-// write does not end supervision.
+// output writes events. A tick that repeats the last one is left out. Memory
+// figures move with every sample, so only their presence counts. A lost
+// controller is never left out, since it may have connected again in between. A failed write does not end supervision.
 type output struct {
 	mu   sync.Mutex
 	w    io.Writer
@@ -149,10 +151,14 @@ func (o *output) write(e event) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if e.Event == "tick" {
-		if bytes.Equal(raw, o.tick) {
+		if e.Memory != nil {
+			e.Memory = &supervisor.MemoryBudget{}
+		}
+		same, err := json.Marshal(e)
+		if err != nil || bytes.Equal(same, o.tick) {
 			return
 		}
-		o.tick = raw
+		o.tick = same
 	}
 	_, _ = o.w.Write(append(raw, '\n'))
 }
@@ -220,7 +226,7 @@ func (c *Config) Serve(ctx context.Context, out io.Writer, p Platform) (err erro
 	}
 	events.write(event{Event: "running", Held: held()})
 	_ = run(ctx, cmp.Or(p.Interval, every), limit, agent, h.meter, sup, func(r supervisor.Report, err error) {
-		e := event{Event: "tick", Reason: r.Reason, Started: r.Started, Alerts: r.Alerts, Gaps: h.meter.Gaps(), Held: held()}
+		e := event{Event: "tick", Reason: r.Reason, Started: r.Started, Alerts: r.Alerts, Memory: r.Memory, Gaps: h.meter.Gaps(), Held: held()}
 		if err != nil {
 			e.Error = err.Error()
 		}
