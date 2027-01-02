@@ -27,7 +27,9 @@ A throwaway test of the current routing code with both labels gave these results
 
 Runscaler names every runner `runner-` and eight characters, whatever its set. ZeroBill's two name prefixes must not overlap, so they cannot tell two sets apart. Use one set with both labels.
 
-The test showed that GitHub accepts jobs for both labels but lists these runners with no labels at all. Set `self_hosted_name_prefix: runner-` for the first choice, so the router sees a busy Mac, and no prefix for the last resort. The router's own decision code then gave the right label in five cases: empty pool, running with nothing waiting, busy for over 2 minutes, busy with no free minutes, and busy with the last resort also waiting. No runner in the organization outside this set may have a name that starts with `runner-`.
+The test showed that GitHub accepts jobs for both labels but lists these runners with no labels at all. Set `self_hosted_name_prefix: runner-` for the first choice, so the router sees a busy Mac, and no prefix for the last resort. The router's own decision code then gave the right label in five cases: empty pool, running with nothing waiting, busy for over 2 minutes, busy with no free minutes, and busy with the last resort also waiting. No runner in the organization outside this set may have a name that starts with `runner-`. Recent jobs show none. The full list needs organization administration rights, so task 3.4 checks it.
+
+The same five cases pass with the code of v0.16.0. Its decision code is the same as in v0.15.0, which routes the organization today. All needed settings exist there as environment variables.
 
 ## Is runscaler safe to run
 
@@ -88,6 +90,18 @@ Not tested: a job over an hour, sleep and restart of the Mac, organization regis
 
 The on-demand services must stop during the test, because their host agent refuses AI work beside a VM it does not know. The AI launcher needs that agent, so it runs without its drain during the test and keeps its lock. Both are restored afterwards.
 
+## Going live for the organization
+
+The organization's router is a deployment in the platform repository. Its settings change through a pull request there, and merging it deploys. The change sets two new labels, the `runner-` prefix, `on demand` and the last-resort label. The platform repository stays hosted-only until task 4.1.
+
+Self-hosted routing is paused today. Keep it paused until runscaler accepts jobs, then resume it. That order never sends a job to a label nobody serves.
+
+**Image.** The test image has Docker, Buildx and amd64 emulation. The organization's jobs also expect what the earlier runners had: PostgreSQL 18, browser libraries, `ffmpeg`, `rsync`, a current `gh`, and Node and Bun. Add them with the packages and acceptance checks the organization already uses for its runners. Jobs have passwordless sudo inside their own VM.
+
+**Earlier runners.** Three older runner VMs on the Mac are stopped and their start-up is disabled, so they hold no memory. Leave them as they are for the recorded week, as a way back. The spare machine's runners are retired from routing. Use new labels, so none of these can take a job meant for runscaler.
+
+**Service.** Run runscaler as a login service, like the services it replaces. Its stop timeout must be longer than runscaler's own drain, or the system kills it while jobs run.
+
 ## Size
 
 Each VM has 2 CPUs and 5 GiB. A replay of the month, with 30 seconds to start and 10 to clean up:
@@ -133,5 +147,7 @@ Start with two. It excludes personal repositories and the spare VM that `min-run
 
 - The router checks once a minute, so a sudden burst can queue on the Mac first.
 - If the Mac is off and the free minutes are spent, jobs wait for the Mac. GitHub drops a job after 24 hours in the queue.
+- After a restart or power cut, runners return only when the operator logs in, because the disk is encrypted and automatic login is off. Until then the Mac counts as off.
+- The router cannot tell an idle pool from a Mac that is off. The first job then waits 2 minutes before new jobs go hosted, and it stays queued on the Mac until the router recovers it or the Mac returns.
 - If the Mac sleeps or crashes, the jobs running on it fail and must run again.
 - In runscaler, one set that fails for good stops the others. Check this before adding personal repositories.

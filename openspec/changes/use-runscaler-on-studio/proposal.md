@@ -16,7 +16,11 @@ Measured on one month of the operator's recorded jobs:
 | Do idle runners cost memory? | Yes. Two idle VMs on the same Mac held 4.1 GB and 6.2 GB while using 0.9 GB and 2.7 GB |
 | Would runners on demand give it back? | In a replay with at most two VMs, no VM existed 77% of the month. Two always-on VMs would hold about 10 GB all month |
 
-Without local runners, private CI stops or costs money before the month ends. That is worth solving. Paying a cheap hosted provider would also solve it for a modest monthly amount, so the solution must stay small: no new custom runner code, one test, and a stop rule.
+Without local runners, private CI stops or costs money before the month ends. That is worth solving. Paying a cheap hosted provider would also solve it for a modest monthly amount, so the solution must stay small: no new custom runner code.
+
+## Does it work
+
+Yes. On 2 January 2027 runscaler passed all eight conditions of one test on the Mac, and the decision is **go**. A job started 12 seconds after it was queued, and its VM and memory were gone afterwards. The design holds the results and what was not tested.
 
 ## What Changes
 
@@ -24,6 +28,7 @@ Without local runners, private CI stops or costs money before the month ends. Th
 - Run a pinned, self-built runscaler on the Mac: at most two VMs at first, none when idle.
 - Cover the organization first, then its platform repository, then personal private repositories.
 - Let AI work start without waiting for CI. The AI launcher keeps its one-job-at-a-time lock and loses its CI drain.
+- Give the runner image the tools the organization's jobs already rely on, such as PostgreSQL 18, browser libraries and a current `gh`.
 - Stop the on-demand controller, host agent and watchdog on the Mac. Delete their code in a separate change after one good week.
 - Drop the 5% limit on AI slowdown, the paired trials, the usage freeze and the gates for two and three slots.
 
@@ -41,4 +46,4 @@ None.
 
 ## Impact
 
-No Go code changes in this change. It adds one third-party program on the Mac. The token, runner registrations, AI launcher, services and router settings are live steps, and each needs the operator's approval.
+No Go code changes in this change, and no new ZeroBill release: the version that routes the organization already has every setting. It adds one third-party program on the Mac. The token, runner registrations, AI launcher, services and router settings are live steps, and each needs the operator's approval.
