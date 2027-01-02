@@ -1,12 +1,34 @@
 # Tasks
 
-This change qualifies one disposable Studio Linux runner: it starts on verified demand, keeps zero standby VMs and returns to zero for AI work. Remaining tests come first, in order. Completed evidence follows. Backlog items are in [proposal.md](proposal.md#backlog) and are not tasks.
+This change qualifies one disposable Studio Linux runner: it starts on verified demand, keeps zero standby VMs and returns to zero for AI work. The [usage check](#usage-check-before-more-runner-work) comes first. All other open work is frozen until it is complete for every owner and shows a shortfall for at least one. Completed evidence follows. Backlog items are in [proposal.md](proposal.md#backlog) and are not tasks.
 
 Two and three slots are not tasks here. R2, R7 and their records moved unchanged in substance to [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/tasks.md), which starts only after [R8](#r8-one-slot-go-or-no-go) records go. IDs are not renumbered.
 
 Every step records queue time, guest startup, job start, finish, actual runner and cleanup. Change one measured bottleneck at a time. Stop on the first safety failure or after three unsuccessful iterations. A failed comparison restores the last proven capacity, records the blocker and stays unchecked.
 
+## Usage check before more runner work
+
+- [ ] R9. For each owner, compare private CI demand in the three most recent complete billing months with the free hosted allowance verified for that month. This is read-only and the operator runs it separately.
+  - Count the included hosted minutes used, jobs that were blocked, waited or were cancelled because the allowance ran out, and eligible jobs that ran on Studio or other self-hosted runners. Hosted usage alone can hide a shortfall that local runners absorbed. Label converted local minutes as estimates.
+  - Verify the plan, the billing account and its cycle. Count a shared allowance once. Use the account's billing months even where they differ from ZeroBill's UTC months.
+  - Mark every gap unknown. Do not fill it with zero, an average or a current reading.
+  - A shortfall is demand above the verified allowance, or any job blocked because a verified allowance ran out. Being close to it is not one, and no percentage cutoff applies.
+  - Pass: every owner has three known months and a recorded result of shortfall or no shortfall. Record only anonymous results here, without names, account details or raw figures.
+  - Stop: a required figure is missing or the allowance cannot be verified. Leave R9 open.
+  - Rollback: none needed, since nothing is changed.
+
+  **2027-01-02: partial, result unknown.** The operator ran the read-only check separately and reported these results.
+
+  | Owner | Known | Unknown | Result |
+  | --- | --- | --- | --- |
+  | A | Reported GitHub usage reached the current plan's included minutes in each of the three months. Third-party and local jobs were sampled | The allowance in force in each month, full third-party usage and local demand converted to hosted minutes | Unknown |
+  | B | Nothing | Billing history was not accessible | Unknown |
+
+  Owner A's usage suggests pressure on the allowance. It does not prove a shortfall, because the current allowance cannot stand in for past months and the samples are not totals. R9 stays open and the freeze stays.
+
 ## One-slot qualification
+
+R5 is partial, R6 failed and R8 is no-go. R5 and R6 stay open but frozen under R9, and scaling stays blocked.
 
 The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and the moved [R2](../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison), needs a new approval.
 
@@ -85,7 +107,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
   - Rollback: close admission, let accepted jobs finish and restore the AI hold.
-  - Scope: these trials run at one slot and qualify one slot only.
+  - Scope: these trials run at one slot and qualify one slot only. The 20 trials per workload are the whole budget, declared beforehand as 10 [planned and 10 unexpected](design.md#planned-and-unexpected-ai-requests). The pooled 20 and each group of 10 must meet the 5% limit. A type with fewer than 10 samples is unproven. No extra trials or windows are authorized. Nested launches keep their own receipts.
 
   **Partial live evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
 

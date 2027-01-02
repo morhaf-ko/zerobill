@@ -10,6 +10,18 @@ Qualify one disposable Studio Linux runner for one private repository: start it 
 
 ## Decisions
 
+### Hosted-only, polling or native scale sets
+
+| Option | When free minutes last | When they run out | Effect on Studio | Decision |
+| --- | --- | --- | --- | --- |
+| Hosted CI only, with a spending block | Jobs run at no cost | Private jobs stop until the allowance resets | None | The baseline, and enough if no shortfall appears |
+| Existing polling with one Studio slot | The same hosted routes | New jobs can wait for the Studio slot | AI work can wait for a running job. R6 failed | Keep as built and do not extend |
+| GitHub scale sets | The same hosted routes | The same Studio slot | The same wait for a running job | [No-go](#native-scale-set-client-no-go): a lost acquisition reply cannot be resolved |
+
+Scale sets could start jobs sooner, but they add no free minutes and do not shorten a drain.
+
+**Freeze.** Do no further runner work until [R9](tasks.md#usage-check-before-more-runner-work) is complete for every owner and shows a shortfall for at least one. This covers new R5 and R6 windows, scaling and the backlog. Missing months are unknown and do not lift the freeze. A shortfall only allows the operator to consider the next step, which still needs its own approval. If no owner has a shortfall, hosted CI alone meets the need and the operator decides whether to close this change.
+
 ### Frozen pilot architecture
 
 Keep the current architecture: one scheduler (the existing polling controller), one private Linux test repository and disposable one-job guests on Studio. Add no component during the pilot. For every job record queue time, guest startup, job start, finish and cleanup. Change one measured bottleneck at a time and repeat the same comparison. Stop on the first safety failure, or after three unsuccessful iterations and reconsider the architecture.
@@ -48,6 +60,22 @@ Enroll repositories explicitly after inventorying all consumers including reusab
 
 Reuse provider pauses, existing 15-minute hosted switching hold, quota comparison and verified writes. An exhausted or unsafe tier loses eligibility immediately. A zero reserve permits using the last included minutes only with verified provider-side blocking of paid work. Attribute usage to the actual billing account and period. Never pool unrelated allowances or multiply a shared subscription. Serialize shared billing claims or disable that provider for additional owners. Deduct outstanding estimates once and reconcile them against reported usage. Treat missing provider entitlement, unknown job cost or stale usage as ineligible for new hosted work. A failed required read still blocks writes. Alert on stale hosted variables since an old value can remain live. A hard spending block can reject a queued job. Preserve the existing guarded recovery path and report ineligible runs. No silent retries or new paid routes.
 
+#### Missing usage is not exhaustion
+
+| State | Evidence | New hosted work on that provider |
+| --- | --- | --- |
+| Available | Fresh, complete usage below the usable allowance | Allowed with the spending block |
+| Exhausted | Fresh, complete usage at or above the usable allowance, after claims | None until fresh usage shows capacity |
+| Unknown | Usage or the allowance is missing, stale, incomplete or unbounded | None until a fresh, complete read. Never report it as exhausted or available |
+
+The operator tells these states apart from the existing log and `status --refresh`. An old figure decides nothing.
+
+If no hosted provider is available while Studio is held for AI work, keep the hold and start no guest. New selections may only use a label that cannot spend: the pool label, or `zerobill-wait` where local work is prohibited. The operator then restores the usage read or waits. Do not assume that a route change moves queued jobs. Existing guarded recovery still applies outside the pilot, but it skips ineligible runs. GitHub cancels a job that waits 24 hours for a self-hosted runner, so check the age of queued jobs.
+
+A failed required read still blocks writes, so a variable can stay on a hosted label. The existing warning covers this. Only the provider's spending block prevents a charge then.
+
+`run` reads the controller's config and not its state, so it cannot see a Studio hold. The operator checks the hold by hand with the existing [planned session checks](../../../docs/local-drain.md#planned-sessions-with-hosted-ci). This adds no telemetry or combined report.
+
 Studio serves the local Linux label. GitHub can assign any compatible idle listener, so require every matching slot to guarantee the job minimum at full concurrency. Jobs beyond the free slots wait on the same label until slots return. If Studio is drained or unavailable, start nothing. Keep an eligible local queue even at zero warm slots. Use the waiting route for future selections when local work is prohibited. A hosted allowance reset affects future selections only. Preserve existing grace periods, verified replacements, journal and eligibility checks. Saturation, sleeping guests and pressure alone never trigger recovery cancellation.
 
 Select Studio alone explicitly. Reuse the controller, authenticated leases and polling. Pin only Studio’s certificate, reject a second host or a conflicting mode and isolate dispatch state by mode. Require a fresh Studio guarantee after controller startup or a host reboot. Do not query Casa, count infrastructure jobs or require a Casa report. Remove the Casa memory ceiling only for this mode. Keep the existing two-host default and dedicated Casa-only option intact for legacy installations. Legacy deployments keep their restricted routes, infrastructure reservations, two-container 5 GiB ceiling, pressure checks and separate approval and benchmark for a third lightweight slot. A missing pin never selects a different mode.
@@ -78,6 +106,21 @@ This change configures one slot on the Standard Linux row. The other rows are ba
 With no existing commitments and 15 GiB safely available after Linux overhead, three standard guests fit if six CPUs are available. With 10 GiB, two fit. With less than 4 GiB, no standard guest fits. A 10 GiB Apple guest plus 2 GiB overhead leaves 3 GiB from a 15 GiB budget before Linux overhead. It cannot coexist with a standard guest there. Cap Linux at three, macOS at one, and enforce the combined CPU and memory envelope even when both owners request work simultaneously. Untrusted jobs cannot request arbitrary sizes. Start with a uniform standard pool. Add other sizes only with verified class-specific matching, otherwise GitHub could send a build to a small guest.
 
 Sample macOS pressure, compression, swap growth, CPU headroom, I/O and declared AI or render demand. Forecast positive growth over boot and drain time, taking the larger of measured growth and declared additional demand. Disable admission without calibrated thresholds. Keep the infrastructure route independent of Studio pressure.
+
+### Planned and unexpected AI requests
+
+| Request | What happens | What it still needs |
+| --- | --- | --- |
+| Planned | The operator takes one [session drain](../../../docs/local-drain.md#planned-sessions-with-hosted-ci), gets its receipt before AI work is ready and holds it until the session ends | A fresh receipt for every nested launch |
+| Unexpected | AI work is ready before a session receipt exists. Admission closes at once, and the work waits for any running job | The same fresh receipt |
+
+This split is for procedure and measurement. It adds no setting or priority, and neither type skips a safety check or interrupts an accepted job.
+
+The 5% limit applies to each type on its own samples, so a fast planned result cannot hide a slow unexpected one. Time runs from when the AI work is ready to when it ends, including every drain wait in between. If the session receipt is late, the request counts as unexpected. Record the session drain's own wait beside the planned samples. Unexpected samples must include requests made while a CI job runs.
+
+The budget stays at 20 paired trials per workload. Declare the split before the first trial: 10 planned and 10 unexpected. Three limits apply, all nearest-rank p95 within 5% of baseline: the pooled 20, where it is the 19th value, and each type's 10, where it is the slowest one. Ten samples support this trial decision only and guarantee nothing about AI work in general. A type with fewer than 10 samples is unproven. This design authorizes no extra trials or windows.
+
+A planned session does not need hosted capacity to protect AI work. Without verified free hosted capacity, new CI waits until the session ends.
 
 ### Drain, stop and restore
 

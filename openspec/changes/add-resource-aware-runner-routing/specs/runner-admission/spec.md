@@ -21,7 +21,7 @@ Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured o
 
 ### Requirement: Decide one slot before any scale-up
 
-The qualification SHALL end in a recorded one-slot go or no-go. Go requires the one-slot baseline, verified cleanup, offline and real-guest safety checks including the 4 GiB against 5 GiB comparison, the canary and rehearsed restore, and 20 paired AI and render trials per workload within every 5% limit. The rollout SHALL never interrupt accepted work.
+The qualification SHALL end in a recorded one-slot go or no-go. Go requires the one-slot baseline, verified cleanup, offline and real-guest safety checks including the 4 GiB against 5 GiB comparison, the canary and rehearsed restore, and 20 paired AI and render trials per workload within every 5% limit, pooled and for 10 planned and 10 unexpected requests separately. The rollout SHALL never interrupt accepted work.
 
 #### Scenario: Only offline evidence exists
 
@@ -33,6 +33,43 @@ The qualification SHALL end in a recorded one-slot go or no-go. Go requires the 
 - **WHEN** all gates pass with zero paid minutes, unchanged routes and one polling scheduler
 - **THEN** go keeps one slot and the pilot repository only
 - **AND** it grants no new route, repository, capacity or live approval
+
+### Requirement: Require a usage shortfall before more runner work
+
+Further runner work SHALL stay frozen until a comparison of three complete billing months with verified free allowances is known for every owner and shows a shortfall for at least one. Gaps SHALL be recorded as unknown. A shortfall SHALL NOT by itself approve a live step.
+
+#### Scenario: A month is missing
+
+- **WHEN** usage or the allowance for one of the three months cannot be verified
+- **THEN** that month is unknown, the comparison stays open and the freeze remains
+
+#### Scenario: Usage is close to the allowance
+
+- **WHEN** demand in every month is known and within the verified allowance, however close
+- **THEN** no shortfall is recorded and the freeze remains
+
+### Requirement: Separate planned and unexpected AI requests
+
+The operator SHALL record an AI or render request as planned only if a session drain has its receipt before the work is ready and is held until the session ends. Any other request is unexpected. Both SHALL require fresh safety evidence and a fresh receipt for every launch, including launches nested in a session drain. Neither SHALL interrupt an accepted job.
+
+#### Scenario: A planned session launches a workload
+
+- **WHEN** a session drain already holds Studio and a workload starts inside it
+- **THEN** the launch still waits for its own receipt from fresh samples and inventory
+
+### Requirement: Measure planned and unexpected requests separately
+
+Each workload SHALL have 20 paired trials, declared beforehand as 10 planned and 10 unexpected. The pooled 20 and each group of 10 SHALL meet the 5% limit at nearest-rank p95, timed from when the work is ready to its end, drain waits included.
+
+#### Scenario: An unexpected request arrives during a job
+
+- **WHEN** AI work is requested while a CI job runs
+- **THEN** admission closes, the job finishes and the wait counts toward the 5% limit
+
+#### Scenario: Only one type passes
+
+- **WHEN** planned requests meet the limit and unexpected requests exceed it or have fewer than 10 samples
+- **THEN** local priority is not proven and no extra trials are authorized
 
 ### Requirement: Give local work priority on Studio
 
