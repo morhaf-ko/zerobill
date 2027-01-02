@@ -216,6 +216,21 @@ type Report struct {
 	Reason  string
 	Started string
 	Alerts  []string
+	// Memory holds what was compared when Reason is "memory" because the
+	// sampled memory ran out, and is nil otherwise.
+	Memory *MemoryBudget
+}
+
+// MemoryBudget is one refused comparison, in MiB. A guest needs
+// request <= available + resident - os_margin - growth - committed, where the
+// margin cannot take the first two below zero.
+type MemoryBudget struct {
+	AvailableMiB int `json:"available_mib"`
+	ResidentMiB  int `json:"resident_mib"` // committed guests' memory, added back
+	OSMarginMiB  int `json:"os_margin_mib"`
+	GrowthMiB    int `json:"growth_mib"` // as sampled, background reservations included
+	CommittedMiB int `json:"committed_mib"`
+	RequestMiB   int `json:"request_mib"`
 }
 
 func (r *Report) alert(format string, args ...any) {
@@ -505,7 +520,7 @@ func (s *Supervisor) Tick(ctx context.Context, now time.Time) (Report, error) {
 	case saveErr != nil || s.unsaved != nil:
 		r.Reason = "ledger"
 	default:
-		r.Reason, saveErr = s.admit(ctx, current, o, sample, &r)
+		r.Reason, saveErr = s.admit(ctx, current, o, sample, resident, &r)
 	}
 	return r, errors.Join(saveErr, s.unsaved, s.save())
 }
@@ -879,7 +894,7 @@ func (s *Supervisor) claims() map[string]bool {
 // admit reserves and starts one guest. Every gate is read in the same hold of mu
 // that writes the charge, and the charge is durable before the host is asked to
 // start the guest.
-func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Observation, h policy.HostSample, r *Report) (string, error) {
+func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Observation, h policy.HostSample, resident int, r *Report) (string, error) {
 	verified, ineligible := map[string]bool{}, map[string]bool{}
 	for {
 		now := current()
@@ -907,6 +922,11 @@ func (s *Supervisor) admit(ctx context.Context, current func() time.Time, o Obse
 		if key == "" {
 			if len(ineligible) > 0 {
 				reason = "ineligible"
+			}
+			if reason == "memory" && found.Memory != nil {
+				b := *found.Memory
+				b.AvailableMiB, b.ResidentMiB, b.OSMarginMiB = o.AvailableMiB, resident, s.cfg.OSMarginMiB
+				r.Memory = &b
 			}
 			return reason, nil
 		}
@@ -983,6 +1003,7 @@ func (s *Supervisor) next(now time.Time, h policy.HostSample, ineligible map[str
 			// what remains.
 			free = min(free, ceiling-u.linux-u.macOS, lease.Limit-len(s.owned(owner, func(*Guest) bool { return true })))
 			n, why := 0, "slots"
+			var budget *MemoryBudget
 			switch {
 			case p.RAMMiB <= 0 || p.CPUs <= 0 || p.OverheadMiB <= 0 || p.OverheadCPUs < 0:
 				why = "uncalibrated"
@@ -996,10 +1017,12 @@ func (s *Supervisor) next(now time.Time, h policy.HostSample, ineligible map[str
 						break
 					}
 				}
-				n, why = policy.ShadowLimit(now, h, p.RAMMiB+p.OverheadMiB, p.CPUs+p.OverheadCPUs, free)
+				if n, why = policy.ShadowLimit(now, h, p.RAMMiB+p.OverheadMiB, p.CPUs+p.OverheadCPUs, free); why == "memory" {
+					budget = &MemoryBudget{GrowthMiB: h.GrowthMiB, CommittedMiB: h.CommittedMiB, RequestMiB: p.RAMMiB + p.OverheadMiB}
+				}
 			}
 			if n == 0 {
-				reason = why
+				reason, r.Memory = why, budget
 				continue
 			}
 			jobs = append(jobs, policy.ShadowJob{Owner: strconv.FormatInt(owner, 10), Key: key, Studio: true})

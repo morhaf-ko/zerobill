@@ -352,11 +352,39 @@ verified active-job drain and resume on one slot.
   socket path to about 100 bytes.
 - It writes one JSON line when what it reports changes: `running`, `tick`,
   `controller_lost` and `stopped`, each with `held`, the guests still charged.
+  A `tick` refused for [memory](#memory-refusals) also shows the figures.
 - On `SIGINT` or `SIGTERM` it finishes the tick in progress, closes the socket
   and exits. **It leaves every guest as it is**, so an idle listener stays
   registered with nothing watching the host and can still take a job. Drain and
   check for `held: 0` before you stop it. A second signal ends the process at
   once.
+
+### Memory refusals
+
+A `tick` with `"reason":"memory"` carries `memory`, in MiB, when the sampled
+memory ran out. A profile or shared-ceiling refusal carries none.
+
+```json
+{"event":"tick","reason":"memory","memory":{"available_mib":15000,"resident_mib":0,"os_margin_mib":2048,"growth_mib":6000,"committed_mib":4352,"request_mib":4352},"held":1}
+```
+
+The guest needs `request_mib` to fit in
+`available_mib + resident_mib - os_margin_mib - growth_mib - committed_mib`. In
+the example 2600 MiB are left, and without the growth the guest would fit.
+
+- `resident_mib` is the committed guests' memory added back. Conservative
+  accounting adds nothing for a guest it cannot read.
+- `growth_mib` is the larger of the declared and the
+  [forecast](hostmeter.md) growth, plus each background VM's `memory_mib` and
+  `overhead_mib` from the config. Subtract those: a rest above
+  `declared_growth_mib` is forecast.
+- The forecast does not say whose memory rose. A guest booted within the
+  horizon and its history can be all of it.
+
+A later tick that differs only in the figures writes nothing, so a held refusal
+shows those of the first tick that had them. A refusal that gains or loses
+figures writes a new line. A restart of `run` prints them again but also loses
+the history behind the forecast.
 
 ## Not wired yet
 
