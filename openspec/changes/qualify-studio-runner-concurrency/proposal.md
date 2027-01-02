@@ -16,14 +16,14 @@ One slot runs one job at a time, so a second queued job waits. Running two at on
 
 ### New Capabilities
 
-Both capabilities are introduced by the [one-slot change](../archive/2027-01-02-add-resource-aware-runner-routing/proposal.md#capabilities) and are not in `openspec/specs/` yet. This change only adds requirements that change does not have. Sync or archive that change first.
-
-- `runner-admission`: qualifying more than one concurrent guest.
-- `compatible-job-routing`: overlap and queueing on one shared label.
+None.
 
 ### Modified Capabilities
 
-None.
+The [one-slot change](../archive/2027-01-02-add-resource-aware-runner-routing/proposal.md#capabilities) introduced both capabilities. This change only adds requirements to them.
+
+- `runner-admission`: qualifying more than one concurrent guest.
+- `compatible-job-routing`: overlap and queueing on one shared label.
 
 ## Impact
 

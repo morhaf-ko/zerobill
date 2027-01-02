@@ -94,8 +94,8 @@ enrolled repositories' new jobs to an eligible hosted provider, and the drain
 keeps CI guests off the Studio. Neither the drain nor `with-studio` changes a
 route or a pause.
 
-In the [live trial](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification), planned AI and render work
-in such a session stayed within the [5% limit](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/design.md#planned-and-unexpected-ai-requests),
+In the [live trial](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification), one planned Whisper recording and one
+CPU-rendered Blender frame, 10 runs each, stayed within the [5% limit](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/design.md#planned-and-unexpected-ai-requests),
 which includes the drain wait. That limit covers planned work only. A drain requested
 during a CI job waits for the whole job: 34 and 38 seconds in the two requests measured.
 This sequence covers only enrolled `CI_RUNNER` values and `zerobill host` guests. Check

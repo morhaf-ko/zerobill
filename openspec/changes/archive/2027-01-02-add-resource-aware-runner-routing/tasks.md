@@ -24,7 +24,7 @@ Every step records queue time, guest startup, job start, finish, actual runner a
   | A | More than twice the free GitHub and Blacksmith minutes together. Self-hosted runners absorbed more than half of it. GitHub reported every hosted minute as fully discounted | Shortfall |
   | B | Below the smallest GitHub plan's included minutes, with almost no self-hosted jobs | No shortfall |
 
-  Local minutes are estimates of hosted minutes, rounded up per job. Blacksmith publishes no history of its allowance, so the current one is assumed for all three months. Owner A's result would hold even at twice that allowance. Private repositories deleted since then are missing and could only add demand.
+  Local minutes are estimates of hosted minutes, rounded up per job. Blacksmith publishes no history of its allowance, so the current one is assumed for all three months. That is an exception to the rule above against filling a gap with a current reading. Owner A's result would hold even at twice that allowance. Private repositories deleted since then are missing and could only add demand.
 
 ## One-slot qualification
 
@@ -152,6 +152,8 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - **Unexpected requests.** Whisper requested during the second job waited 34.1 seconds and Blender during the third 38.1, against 6 to 9 for a planned launch. The jobs finished first. These two samples have no limit and support no p95.
   - **Host.** Memory pressure stayed normal and swap fell. The receipt needs verified memory return, and each drain got one.
 
+  R6 first asked to include unannounced pressure. The run started AI work without a drain instead, and memory pressure stayed normal. Closing admission on measured pressure is therefore unproven live. The [offline checks in R4](#one-slot-qualification) cover it.
+
   Ten samples per arm support this decision only.
 
 ### R8: one-slot go or no-go
@@ -163,7 +165,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Stop: evidence for a claimed result is missing.
   - Rollback: keep the last proven capacity and record no-go.
 
-  **2027-01-02: go for one slot.** R1, R3, R4, R5 and R6 passed, with the two limits on R6 that the operator changed that day. One slot and the one pilot repository stay. No route, repository or capacity is promoted. The pilot build and configuration were restored to what ran before the window, with the AI hold on. [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/tasks.md) may now be considered, with its own approvals.
+  **2027-01-02: go for one slot.** R1, R3, R4, R5 and R6 passed, with the two limits on R6 that the operator changed that day. One slot and the one pilot repository stay. No route, repository or capacity is promoted. The pilot build and configuration were restored to what ran before the window, with the AI hold on. `openspec validate --all --strict` passed. [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/tasks.md) may now be considered, with its own approvals.
 
   **2027-01-02: no-go, earlier the same day.** One slot was not qualified. R1, R3 and R4 passed. R5 was partial and R6 had failed.
 
