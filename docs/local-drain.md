@@ -132,6 +132,13 @@ If `acquire` exits with any other status, load nothing and run `resume` with
 [job check](#job-check) again. If a job is queued on the pool label or a check
 does not complete, load nothing, run `resume` and start over. Then run each job
 through `with-studio`.
+Each call still drains under its own holder, so it waits for a new receipt from
+fresh samples and inventory, although your session already holds the host.
+
+If the Studio reboots, the session drain is gone and CI can start again. Stop AI
+work. A successful `resume` proves nothing, because it also succeeds for a name
+that holds nothing. Once the host agent is sampling again, check `Holders`, then
+start over from "Before the session".
 
 During the session, ZeroBill can still change a route. If no hosted provider is
 eligible, new jobs queue on the pool label and wait for the drain to end, unless
