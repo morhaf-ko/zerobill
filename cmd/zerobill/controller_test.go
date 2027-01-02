@@ -93,7 +93,7 @@ func (q *queueAPI) serve(t *testing.T) string {
 			body = []m{{"full_name": "acme/app", "private": true, "owner": m{"login": "acme"}}}
 		case "/repos/acme/app/actions/runs":
 			runs := []m{}
-			if q.queued && r.URL.Query().Get("status") == "queued" {
+			if status := r.URL.Query().Get("status"); q.queued && (status == "" || status == "queued") {
 				runs = append(runs, m{"id": 7, "run_attempt": 2, "status": "queued", "event": "push",
 					"path": ".github/workflows/ci.yml", "head_sha": "abc", "head_repository": m{"id": 10}})
 			}

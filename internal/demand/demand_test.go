@@ -67,7 +67,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"sha": p.blob})
 	case parts[2] == "actions/runs":
 		runs := []map[string]any{}
-		if r.URL.Query().Get("status") == "queued" && len(p.jobs) > 0 {
+		if status := r.URL.Query().Get("status"); (status == "" || status == "queued") && len(p.jobs) > 0 {
 			runs = append(runs, map[string]any{"id": p.id, "run_attempt": p.attempt, "status": "queued", "event": "push",
 				"path": workflow, "head_sha": "abc", "head_repository": map[string]any{"id": p.id}})
 		}

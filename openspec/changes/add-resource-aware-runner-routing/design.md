@@ -2,7 +2,7 @@
 
 ## Context
 
-ZeroBill 0.15 selects repository variables. An online primary remains usable until the queue timeout even when every listener is busy. The hosted-first bot route already compares the share of each allowance used. Reuse that ordering for enrolled Linux CI. One-minute checks can observe later jobs but cannot retarget jobs already queued.
+ZeroBill 0.15 selects repository variables. An online primary remains usable until the queue timeout even when every listener is busy. The hosted-first bot route already compares the share of each allowance used. Keep that ordering for existing hosted-first routes. One-minute checks can observe later jobs but cannot retarget jobs already queued.
 
 ## Goals / Non-Goals
 
@@ -10,7 +10,15 @@ Minimize paid usage and idle Studio time while protecting local work. Measure su
 
 ## Decisions
 
-### Studio pilot scope
+### Isolated Scale Set Client trial
+
+Use one trusted private Linux repository, a dedicated label and one scheduler. Keep production routes unchanged and defer hosted overflow. Never let polling and the native client compete for the same work.
+
+First replay a restart after GitHub accepts work but before a guest starts. Check what the new session and existing local records prove if the acquisition reply was lost. Account for running guests and pending starts. If capacity falls to zero, preserve accepted work without starting a guest. Require evidence that work can finish once when capacity returns. If the result is ambiguous, stop before building a scheduler or adding infrastructure. Keep the existing polling pilot.
+
+Only after recovery passes, advertise capacity within current host limits while keeping zero standby VMs. Measure one cold start, then three overlapping jobs, then an AI drain. Charge 4 GiB and two CPUs plus measured overhead per guest. Light AI work permits at most one safe guest. Heavy work closes admission immediately. Let running jobs finish and verify deregistration, guest exit, memory return and zero charges before reporting release. Reconcile all trial work before restoring the sole polling scheduler.
+
+### Existing Studio pilot and rollback
 
 Reuse verified queue polling and a repository-scoped GitHub one-job registration. Start with one fixed 4 GiB, 2 CPU ARM64 Tart guest with Softnet and zero warm guests. Keep existing free-only routing and guarded recovery. Measure real headroom before expanding concurrency.
 
@@ -32,7 +40,7 @@ A host supervisor owns its physical slots. Both owner loops send bounded demand 
 | Enrolled private unsigned Apple jobs | Use only the fixed Studio macOS label after the disabled trial passes and the operator approves activation. Queue through pressure or unavailability. Preserve all other Apple routes. |
 | Private infrastructure in the Studio-only rollout | Keep the hosted-only restriction. Use verified included capacity or wait on `zerobill-wait`. Never register a local listener for this work. |
 | Hosted-only or legacy | Preserve existing restrictions, variables and order. Reject overlapping policies. |
-| Enrolled private Linux | Prefer a compatible, verified free provider. Otherwise use the shared local primary when permitted, even at zero warm slots. If prohibited, use the existing waiting route. |
+| Deferred hosted-first enrollment | Prefer a compatible, verified free provider. Otherwise use the shared local primary when permitted, even at zero warm slots. If prohibited, use the existing waiting route. |
 
 Enroll repositories explicitly after inventorying all consumers including reusable workflows, Docker requirements, architecture, toolchains and release jobs. Replace literal hosted Linux labels with the managed variable through reviewed workflow changes. A mixed repository can keep Apple jobs on their dedicated label. All consumers of a single variable must agree on eligibility. Do not silently convert incompatible jobs or release routes. A distinct managed variable or narrower enrollment is required for mixed classes. Do not give a general Linux listener the Apple label.
 
@@ -50,7 +58,7 @@ Use one scheduler per pool. For scale sets, reconcile TotalAssignedJobs (includi
 
 For polling, verify current attempt, labels, visibility, trusted workflow and ownership through GitHub even with unchanged parent lists. Deduplicate by owner, repository, run, attempt and job ID. Subtract pending starts and eligible idle listeners. Grant each request at most one start across hosts using one owner coordinator and expiring claims. Test duplicate, cancelled, missed and out-of-order events. Consider signed workflow_job hints only after measured delay. Reuse pagination and conditional reads within each credential scope. Bound reads during outages. Never start a competing scheduler on session loss. Freeze, reconcile, drain outstanding labels and verify the previous writer has stopped before switching.
 
-Both paths must enforce scope before registration and reconcile actual assignments. GitHub may pick any matching listener. For this rollout, keep infrastructure outside the pool. After any legacy infrastructure reservations, alternate waiting owners with oldest eligible work first within each owner. Age blocked work and alert before queue expiration. Let other compatible jobs proceed if one profile cannot fit. A zero-demand host starts nothing.
+Both paths must enforce scope before registration and reconcile actual assignments. GitHub may pick any matching listener. For this rollout, keep infrastructure outside the pool. After any legacy infrastructure reservations, alternate waiting owners with oldest eligible work first within each owner. Age blocked work and alert before queue expiration. Let other compatible jobs proceed if one profile cannot fit.
 
 ### Budget the host once
 
@@ -79,7 +87,7 @@ With no existing commitments and 15 GiB safely available after Linux overhead, t
 
 Sample macOS pressure, compression, swap growth, CPU headroom, I/O and declared AI or render demand. Forecast positive growth over boot and drain time, taking the larger of measured growth and declared additional demand. Disable admission without calibrated thresholds. Keep the infrastructure route independent of Studio pressure.
 
-### Learn Linux memory needs before changing assignments
+### Deferred work: learn Linux memory needs before changing assignments
 
 Start in observation mode. Record one trusted host measurement per job attempt, keyed by owner and repository IDs, workflow path and definition fingerprint, declared job ID, matrix variant, host type, architecture and execution environment including toolchain and service images. Resolve these from trusted metadata. If identity is ambiguous, keep the approved compatible baseline. Exclude measurements from other machines. Invalidate recommendations when inputs change or evidence expires under the trial's documented freshness policy.
 
@@ -95,7 +103,7 @@ Replay predictions against later attempts without using future samples. Compare 
 
 ### Start without history
 
-For enrolled general Linux jobs, check verified included hosted capacity first. Without 20 fresh comparable successes, keep the approved compatible local baseline. Start Studio trials from today's 5 GiB where safe. Never assume an unknown job fits that size. If compatibility, safety or capacity is unproven, wait and report the reason. Infrequent jobs may stay on the baseline indefinitely. Hosted runs lacking equivalent telemetry do not advance the count. Changes to dependencies, images or hardware invalidate comparability. Recheck safety exclusions independently of the measurement key.
+For deferred hosted-first enrollment, check verified included hosted capacity first. Without 20 fresh comparable successes, keep the approved compatible local baseline. Compare against today's 5 GiB where safe. Never assume an unknown job fits that size. If compatibility, safety or capacity is unproven, wait and report the reason. Infrequent jobs may stay on the baseline indefinitely. Hosted runs lacking equivalent telemetry do not advance the count. Changes to dependencies, images or hardware invalidate comparability. Recheck safety exclusions independently of the measurement key.
 
 ### Bound learning storage and protect exclusions
 
@@ -109,7 +117,7 @@ Keep a separate bounded, versioned safety record per owner using durable atomic 
 
 ### Drain, stop and restore
 
-Proposed trial timings are five-second samples, expiry at 15 seconds and a 30-second control lease renewed every ten seconds. Reduce admission immediately on pressure. Close all new Studio admissions on exclusive local demand. Allow normal cold starts from a fresh healthy history. After pressure, require three continuous healthy minutes below lower thresholds, then add one slot per recovery window. Start only with verified demand. Withdraw unused listeners and stop idle CI guests after a proposed 60 seconds, immediately on pressure. Shutdown applies to CI guests only. Lima CI guests keep their behaviour, isolated Tart Linux trial guests may be stopped the same way, and no other VM is touched. A completed one-job guest must be cleaned before reuse. An Apple clone is always discarded after verified shutdown. Retain no permanent warm floor.
+Proposed trial timings are five-second samples, expiry at 15 seconds and a 30-second control lease renewed every ten seconds. Reduce admission immediately on pressure. Close all new Studio admissions on exclusive local demand. Allow normal cold starts from a fresh healthy history. After pressure, require three continuous healthy minutes below lower thresholds, then add one slot per recovery window. Start only with verified demand. Where safe withdrawal is proven, withdraw excess listeners and stop idle CI guests after a proposed 60 seconds, immediately on pressure. Shutdown applies to CI guests only. Lima CI guests keep their behaviour, the polling pilot waits for natural exit and deregistration, and no other VM is touched. Discard each completed trial guest and provision a clean replacement only if eligible. An Apple clone is always discarded after verified shutdown. Retain no permanent warm floor.
 
 Use outbound authenticated private control, bound to host identity, boot session and monotonic sequence. Reject replay, excess scope, stale sessions and competing writers. Keep broker credentials, management sockets, personal files and signing keys outside guests. Permit only fixed supervised units and named guests. Block LAN, host and management access from jobs. No arbitrary commands. Retain an independent local watchdog. A missing lease prevents new assignments. Never stop an accepted job. On withdrawal reconcile listener exit, worker state and remote assignment. Quarantine uncertain slots, retain their full charge and alert. Require confirmed shutdown and memory return before releasing the charge. An authenticated local AI or render launcher can request an exclusive drain and wait for this receipt before loading a model or starting a render. Unannounced rapid growth can still outpace a drain.
 
@@ -121,13 +129,15 @@ Replace unconditional VM boot with supervisor startup only during approved activ
 - The native client is in preview. Pin and test its interface before adoption. Kubernetes would still need local admission for native Mac workloads.
 - A later route change cannot move a queued job. Report aging work and verify the hosted-only infrastructure queue separately.
 
-## Idle comparison before expansion
+## Polling pilot comparison before expansion
 
 Use the same application commit, two identical read-only Node jobs, clean caches and 4 GiB per guest. Run them first on one 2-vCPU slot, then on two 1-vCPU slots. Use the same host, background services, network policy and spending blocks. Verify the workflow hashes on the host and controller before dispatch. Start only with no active AI or render workload, normal pressure and enough measured capacity. Record the time from dispatch to the last completion, each queue delay and runtime, overlap of the two job intervals, and time to zero guests and registrations. Compare the setups as a whole. A single pair can show overlap but cannot establish a sustained throughput gain.
 
 A sequential sleep test established no overlap. A later Node pair lost capacity before either job started. Neither is an idle Node baseline. If local demand returns, record the interruption, drain safely and exclude the run from the idle comparison. Keep the prior configuration if either job fails, runs twice, fails to overlap in the two-slot trial or the pair takes as long or longer. If the two-slot candidate passes, test AI and render impact separately under the existing limits. These checks precede the larger qualification batches.
 
 ## Migration Plan
+
+The isolated trial ends with rollback and a go or no-go report. The following rollout gates remain separate. Five-job batches use at most three runners. Learning, SQLite and Apple trials remain deferred.
 
 Require approval for live trials, preserve billing blocks from the first test and rehearse rollback at each milestone. Keep hosted policy unchanged through milestone 2. Run fixture tests before isolated live canaries.
 

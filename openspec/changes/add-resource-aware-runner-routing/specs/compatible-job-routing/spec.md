@@ -4,6 +4,22 @@ Distribute eligible private work across free hosted capacity and trusted local h
 
 ## ADDED Requirements
 
+### Requirement: Isolate native job recovery
+
+The trial SHALL use one private repository, a dedicated label and one scheduler. It SHALL preserve production routes and defer hosted overflow experiments.
+
+#### Scenario: Restart after acceptance and before startup
+
+- **WHEN** the controller restarts with an uncertain acquisition result and no safe capacity
+- **THEN** it SHALL withhold starts and reconcile accepted work against existing commitments
+- **AND** if it cannot establish safe recovery without loss or duplicate execution, it SHALL stop the trial and report no-go
+
+#### Scenario: Trial ends with queued work
+
+- **WHEN** the operator ends the trial
+- **THEN** reconcile assignments and fence the trial scheduler before restoring polling for that label
+- **AND** never move, cancel or rerun queued jobs or allow paid fallback
+
 ### Requirement: Qualify a workload before expanding access
 
 The operator SHALL examine recent runs by event and verify every consumer of the routing variable before enrollment. An unsupported trigger, deployment or reusable workflow SHALL keep its working route.
@@ -36,11 +52,11 @@ ZeroBill SHALL keep one writer per owner, isolate state, access and billing by s
 
 ### Requirement: Prefer verified free capacity for enrolled Linux jobs
 
-Enrolled Linux routes SHALL prefer compatible free hosted providers using existing usage ordering, holds and pauses, followed by the shared local primary. Zero reserve SHALL require confirmed provider spending blocks. The controller SHALL account for in-flight usage and shared billing once. It SHALL preserve verified writes and existing recovery safeguards.
+Outside the isolated trial, hosted-first Linux routes SHALL prefer compatible free hosted providers using existing usage ordering, holds and pauses, followed by the shared local primary. Zero reserve SHALL require confirmed provider spending blocks. The controller SHALL account for in-flight usage and shared billing once. It SHALL preserve verified writes and existing recovery safeguards.
 
 #### Scenario: A provider approaches exhaustion
 
-- **WHEN** one allowance is exhausted after pending claims and another compatible tier has verified included capacity
+- **WHEN** a hosted-first route has one allowance exhausted after pending claims and another compatible tier has verified included capacity
 - **THEN** the next successful reconciliation selects the available tier for future jobs despite an existing hold on the exhausted provider
 
 #### Scenario: Billing data cannot support a decision
@@ -69,7 +85,7 @@ Enrolled Linux routes SHALL prefer compatible free hosted providers using existi
 #### Scenario: A hosted outage affects queued work
 
 - **WHEN** a verified outage changes routing for future jobs
-- **THEN** queued jobs retain their labels and only existing guarded recovery may cancel or rerun an eligible workflow
+- **THEN** queued jobs retain their labels. The trial never cancels or reruns them. Existing guarded recovery remains available outside the trial
 
 ### Requirement: Select Studio as the only local CI host
 
@@ -141,7 +157,7 @@ The controller SHALL evaluate the native scale set client against verified polli
 - **WHEN** both owners have compatible waiting jobs and slots become free repeatedly
 - **THEN** after any legacy infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
 
-### Requirement: Restrict learned sizing to compatible future work
+### Requirement: Restrict deferred learned sizing to compatible future work
 
 ZeroBill SHALL isolate history by verified workload and environment, evaluate all possible matches before offering a smaller listener and preserve queued and running assignments. Predictions SHALL remain advisory until the operator approves a passing trial.
 
@@ -164,7 +180,7 @@ ZeroBill SHALL isolate history by verified workload and environment, evaluate al
 
 ### Requirement: Route without sufficient learning history
 
-Enrolled general Linux jobs SHALL retain hosted-first eligibility and require a verified compatible local baseline until 20 fresh comparable successes support downsizing. Unknown or invalid history SHALL never imply that the smallest guest fits.
+Jobs enrolled in the deferred hosted-first policy SHALL retain hosted-first eligibility and require a verified compatible local baseline until 20 fresh comparable successes support downsizing. Unknown or invalid history SHALL never imply that the smallest guest fits.
 
 #### Scenario: A new workflow has no samples
 

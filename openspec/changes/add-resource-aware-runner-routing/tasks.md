@@ -1,5 +1,25 @@
 # Tasks
 
+## Current trial decision
+
+The latest full checks both succeeded. One slot took 119 seconds and two took 84 seconds. The second job started 13 seconds after the first ended. Neither the shorter elapsed time nor the earlier Node results prove overlap. Keep the existing pilot as rollback.
+
+- [x] A. Decide offline whether the native client can recover a job accepted before a restart with no guest started. Replay a partial acquisition and a capacity drop to zero. Check the reconnect evidence against local records. Stop on uncertainty and record no-go before any live trial.
+
+  **Offline decision — no-go for switching.** Keep polling with zero standby. B through D remain blocked. In the [v0.5.0 fixtures](../../../internal/collect/testdata/scaleset), run `go test -race ./...`. TestAcquisition retries a partial grant. TestPartlyAcquiredOfferIsDeleted acknowledges the offer. TestDrop shows an outstanding poll can still use the old limit. These are separate observations.
+
+  A separate offline replay offered requests 9 and 10 twice, granting 9 in one case and 10 in the other. Assume a crash before saving the reply. The local intent is identical. With one assigned job supplied to each fresh listener at zero capacity, both initial callbacks were identical. Counts can size a pool. They cannot identify the grant. The [session contract](../../../docs/native-lifecycle.md#what-the-listener-can-do) gives no proven way to return that work or guarantee it survives a prolonged drain. The replay models reconnect data and does not establish that GitHub lost a job. Reopen A only with evidence of safe recovery, including a count-based approach if it can prove completion once after resume.
+
+  **Earlier warm trial rejected.** Run `go test -race ./internal/registration -run TestSupervisorDrainAcrossAssignmentAndRestart`. A demand-started listener stayed idle after its queue cleared. The loopback service exposed job 8 during SDK removal and returned 204. After the supervisor, Linux host and registrar reopened their records, the guest kept running. The fixture reported completion. The ledger recorded one served attempt. Job 9 queued again without a replacement. The charge stayed while the probe reported 512 MiB. At zero the supervisor acknowledged the drain with no registrations, guests or charges left.
+
+  The fixture supplies the completion and memory samples. It cannot prove exactly-once execution or rule out an assignment hidden until after shutdown. The [SDK removal contract](../../../docs/sdk-withdrawal.md#what-it-rests-on) gives no such guarantee. Keep zero standby and wait for natural exit and deregistration unless the service can prove that removal excludes racing assignments.
+
+- [ ] B. Only after A proves recovery, obtain one bounded approval covering repository, label, sole scheduler, time, job count and rollback. Verify isolation, inventory and free coverage. Measure queue-to-start for one job with positive safe capacity and zero standby guests. Verify one completion and cleanup.
+- [ ] C. Run three independent full checks only after B passes. Require the latest start before the earliest finish, three successes exactly once and at most three guests. Record timings and resource use.
+- [ ] D. Verify at most one safe guest during light AI work and no new starts during heavy work. Preserve accepted jobs, verify completion after resume and confirm memory return before each drain receipt. Verify zero guests, registrations, charges and paid minutes, unchanged routes and the sole polling scheduler after rollback. Record go or no-go.
+
+Stop at the first safety failure or trial limit. Defer hosted overflow, five runners, SQLite and Apple expansion. The milestones below retain historical evidence and later rollout gates. Fixture results alone do not qualify live use.
+
 ## 1. Native feasibility
 
 - [x] 1.1 Inventory each owner's private workflows, reusable inputs, fixed labels, trust, platform requirements, provider eligibility and billing boundaries. Document enrollment and test unchanged legacy defaults, transfers, visibility changes, collisions and incompatible routes.
@@ -14,11 +34,11 @@
 
 ## 2. Dynamic capacity
 
-Run the single-guest pilot before concurrency or later milestones. With existing protections enabled and operator approval, observe a private job wake a guest from zero and finish once. During a separate active job, queue a second job and request an AI drain. Verify the active job finishes, the queued job waits, the guest and registration disappear, and measured memory returns before the drain receipt. Clear the drain and verify the same queued job runs once. Exercise withdrawal uncertainty and restart offline first. Production activation requires a verified completion-only driver path, measured local impact, and verified rollback. Prove an idle registered runner stays charged with no removal request. Keep the existing concurrency and performance gates for expansion.
+For the polling path, run the single-guest pilot before concurrency or later milestones. With existing protections enabled and operator approval, observe a private job wake a guest from zero and finish once. During a separate active job, queue a second job and request an AI drain. Verify the active job finishes, the queued job waits, the guest and registration disappear, and measured memory returns before the drain receipt. Clear the drain and verify the same queued job runs once. Exercise withdrawal uncertainty and restart offline first. Production activation requires a verified completion-only driver path, measured local impact, and verified rollback. Prove an idle registered runner stays charged with no removal request. Keep the existing concurrency and performance gates for expansion.
 
 - [x] 2.1 Implement authenticated leases and host-local atomic accounting. Replay cross-owner and cross-OS races, missing calibration, stale boots, watchdog loss, duplicate starts, partial residency and pressure hysteresis.
 - [ ] 2.2 Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown.
-- [x] 2.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. Require zero warm floor and no competing autostart before activation.
+- [x] 2.3 Test startup, sleep, idle expiry, AI demand, memory return and rollback with a fake supervisor. For the polling pilot require zero warm floor and no competing autostart before activation.
 - [ ] 2.4 Compare 4 GiB Studio Linux guests to the current 5 GiB baseline. Reject routes whose minimum any matching slot cannot guarantee at full concurrency. Test Studio's disabled-by-default conservative option with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return after shutdown. Verify Immich and Colima independently in separate Lima homes, including explicit absence of Colima autostart. Preserve the existing single-VM case. Test a missing VM, a changed disk device or inode, size or autostart identifier, a process changing during a measurement, a restart, name overlap, a competing CI autostart, growth reservation, and release that matching counts alone cannot grant. Keep the 5% limits in 2.6.
 - [ ] 2.5 Canary fixed Linux slots without SQLite or hosted routing changes after approval. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff. Verify explicit local AI drain requests and unannounced pressure. Verify restored listeners, startup files, DHCP, privileges and repository routes.
 The earlier sequential sleep jobs and the cancelled Node pair do not qualify concurrency. Run the following in order before the larger batches.
@@ -33,7 +53,7 @@ The earlier sequential sleep jobs and the cancelled Node pair do not qualify con
 - [x] 2.7 Add an opt-in Casa-only controller for one repository on a dedicated label. Prove one job offline from queue to empty slot. Reject missing pins, wider scope and state from the other setting.
 - [x] 2.8 Add explicit Studio-only control. Verify the Studio pin, fresh guarantee after restart and reboot, profile minimum without the Casa ceiling, isolated state, owner fairness and no Casa traffic or infrastructure reservation. Reject missing or extra pins and conflicting modes. Regression-test the two-host default and dedicated Casa-only trial.
 
-## 3. Cost optimization
+## 3. Separate hosted-first evaluation
 
 - [x] 3.1 Reuse hosted-first ordering for enrolled Linux routes. Test pauses, holds, stale reads, pending claims, month boundaries, rejected jobs, hard limits, zero reserve and shared billing.
 - [x] 3.2 Verify route writes and recovery across controller restarts. Cover Studio-only, hosted-only infrastructure, public exclusion, fixed Apple labels, hosted incidents and overflow with no safe slot. Verify jobs wait without paid fallback. Prove pressure cannot trigger cancellation.
