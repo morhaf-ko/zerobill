@@ -57,13 +57,13 @@ if ! lockf -s -t 0 9; then
 	else
 		echo "with-studio: waiting for running job $running $details" >&2
 		lockf -s -t 7200 9 || {
-			echo "with-studio: gave up after 2h, still running: $(head -n 1 "$lock")" >&2
+			echo "with-studio: no lock after waiting up to 2h, running job: $(head -n 1 "$lock")" >&2
 			exit 75
 		}
 	fi
 fi
 if [ -z "$nested" ]; then
-	echo "$holder (pid $$): $*" >"$lock"
+	echo "$holder (pid $$): ${1##*/}" >"$lock" # no arguments: they can hold secrets
 	export WITH_STUDIO_HOLDER="$holder"
 fi
 
@@ -81,12 +81,16 @@ zerobill drain acquire studio "$socket" "$key" "$holder" 2h >&2 || exit
 "$@"
 ```
 
-- **A second job waits its turn.** It names the running job, drains nothing
-  while it waits and gives up with exit status 75 after two hours. A
-  `with-studio` call made by the running job itself does not wait. The lock frees
-  when the script and its job have exited, even after `SIGKILL`. A process the
-  job leaves behind keeps it: `lsof ~/.with-studio.lock` lists the holders. Only
-  jobs started through `with-studio`, by the same user, take turns.
+- **A second job waits its turn.** It names the running job's PID and program,
+  drains nothing while it waits and gives up with exit status 75 after two hours.
+  To stop a waiting job, signal its process group. The lock frees when the script
+  and its job have exited, even after `SIGKILL`. A process the job leaves behind
+  keeps it: `lsof ~/.with-studio.lock` lists the holders. Only jobs started
+  through `with-studio`, by the same user, take turns.
+- **A job may call `with-studio` itself.** Calls that inherit
+  `WITH_STUDIO_HOLDER` from the running job do not wait, not even for each other,
+  so run them one after another. Through `env -i`, `sudo` or a server started
+  outside the job the variable is lost, and the call waits for its own job.
 - **Keep a holder for each invocation.** Resuming a name ends it for everyone who
   used that name.
 - **Keep all the signal traps.** With only the `EXIT` trap, the bash 3.2 that
