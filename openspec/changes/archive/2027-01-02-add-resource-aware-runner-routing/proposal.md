@@ -19,7 +19,7 @@ The supporting code exists and one slot is qualified for one private repository.
 - Start it only on verified demand, with zero standby VMs, and return to zero guests for AI and 3D work.
 - Keep verified polling and free hosted fallback. Keep existing routes and spending blocks.
 - Keep private personal and organization scopes separate, and keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
-- **Split one-runner qualification from scaling.** Two and three slots move to [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/proposal.md), which depends on this change's one-slot go.
+- **Split one-runner qualification from scaling.** Two and three slots move to [qualify-studio-runner-concurrency](../2027-01-02-qualify-studio-runner-concurrency/proposal.md), which depends on this change's one-slot go.
 
 ## Milestones
 

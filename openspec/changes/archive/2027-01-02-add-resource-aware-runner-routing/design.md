@@ -6,7 +6,7 @@ ZeroBill 0.15 selects repository variables. An online primary remains usable unt
 
 ## Goals / Non-Goals
 
-Qualify one disposable Studio Linux runner for one private repository: start it on verified demand, keep zero standby VMs and return to zero guests for AI work. Keep verified polling and free hosted fallback. Running two or three at once is a separate change, [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/design.md), which depends on this one's [R8 go](tasks.md#r8-one-slot-go-or-no-go). Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee that active jobs release memory instantly.
+Qualify one disposable Studio Linux runner for one private repository: start it on verified demand, keep zero standby VMs and return to zero guests for AI work. Keep verified polling and free hosted fallback. Running two or three at once is a separate change, [qualify-studio-runner-concurrency](../2027-01-02-qualify-studio-runner-concurrency/design.md), which depends on this one's [R8 go](tasks.md#r8-one-slot-go-or-no-go). Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee that active jobs release memory instantly.
 
 ## Decisions
 
@@ -140,7 +140,7 @@ Replace unconditional VM boot with supervisor startup only during approved activ
 
 ## One-slot baseline
 
-[R1](tasks.md#one-slot-qualification) is the baseline: two identical read-only full checks of one application commit on a temporary branch, clean caches, one 2-vCPU slot with 4 GiB. It passed on 2027-01-02. The two-slot comparison against it is in the [follow-up design](../../qualify-studio-runner-concurrency/design.md#two-slot-comparison).
+[R1](tasks.md#one-slot-qualification) is the baseline: two identical read-only full checks of one application commit on a temporary branch, clean caches, one 2-vCPU slot with 4 GiB. It passed on 2027-01-02. The two-slot comparison against it is in the [follow-up design](../2027-01-02-qualify-studio-runner-concurrency/design.md#two-slot-comparison).
 
 ## Closed live approval
 
