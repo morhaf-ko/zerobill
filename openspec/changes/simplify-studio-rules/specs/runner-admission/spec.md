@@ -2,8 +2,8 @@
 
 ### Requirement: Decide one slot before any scale-up
 
-**Reason**: The go decision is recorded and no scale-up is planned.
-**Migration**: None. One slot stays the limit.
+**Reason**: The go decision is recorded and the on-demand pool will not grow.
+**Migration**: None. Ordinary runners of a fixed size replace the on-demand pool.
 
 ### Requirement: Require a usage shortfall before more runner work
 
@@ -12,7 +12,7 @@
 
 ### Requirement: Separate planned and unexpected AI requests
 
-**Reason**: AI work does not wait for a fixed-size local runner, so the two kinds need no separate rules.
+**Reason**: AI work does not wait for fixed-size local runners, so the two kinds need no separate rules.
 **Migration**: The on-demand pool keeps its drain and receipt behaviour under "Reclaim guests safely" until it is removed.
 
 ### Requirement: Measure planned and unexpected requests separately

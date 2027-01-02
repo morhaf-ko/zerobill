@@ -1,34 +1,59 @@
 # Design
 
+## How a job finds a runner
+
+| Situation | Label for new jobs |
+| --- | --- |
+| The Mac has room, or its oldest job has waited under 2 minutes | First-choice label on the Mac |
+| A job has waited over 2 minutes and free minutes are left | The less used free hosted provider |
+| A job has waited over 2 minutes and no free minutes are left | Last-resort label on the same Mac runners |
+| The Mac is off | Free hosted minutes, then the last-resort label until it returns |
+
+A throwaway test of the current routing code with both labels gave these results. Without the last-resort label, the third row would be `zerobill-wait`, which no runner serves.
+
+## Why three runners and 2 minutes
+
+A replay of one month of the operator's jobs (about 5,000 free minutes) gave:
+
+| Runners | Hosted minutes used | 95% of Mac-first jobs start within |
+| --- | --- | --- |
+| 1 | all, spent on day 25 | 69 minutes |
+| 2 | 4,002 | 9 minutes |
+| 3 | 2,720 | 5 minutes |
+| 4 | 2,154 | 3 minutes |
+
+Three leaves room for a busier month. A fourth gains little. Waiting 10 minutes instead of 2 before spilling over saves about 500 minutes with three runners and doubles the wait, so the default of 2 stays. The replay uses recorded durations from other machines and ignores dependencies between jobs, so it is an estimate.
+
 ## What stays and what goes
 
 | Rule | Decision | Reason |
 | --- | --- | --- |
-| Free minutes first, never paid | Keep | It is the purpose of the tool |
+| Never paid | Keep | It is the purpose of the tool |
 | Never cancel a running job | Keep | A cancelled job must run again |
-| Jobs cannot reach the host, the home network or its credentials | Keep | A bad dependency in one job could otherwise reach every machine |
+| Jobs cannot reach the host, the home network or its credentials | Keep | One bad dependency could otherwise reach every machine |
 | Private repositories only, one router per owner | Keep | Strangers must not run code at home, and two routers would overwrite each other |
-| A way back for each live step | Keep | It costs one line per step |
-| AI work at most 5% slower at p95 | Drop | With 10 samples, p95 is the slowest run, so one unlucky run decides. A few seconds change nothing for the operator |
-| 10 paired runs per workload | Drop | It existed only for the 5% limit |
-| Separate rules for planned and unexpected AI work | Drop | AI work no longer waits for CI |
+| One AI job at a time | Keep | Two large models at once can exhaust memory |
+| AI work at most 5% slower at p95, with 10 paired runs | Drop | With 10 samples, p95 is the slowest run. A few seconds change nothing for the operator |
+| CI stops while AI runs | Drop | A fixed size bounds CI instead |
 | Freeze until a usage shortfall is shown | Drop | The shortfall is shown |
-| Two and three slots | Drop | Three windows gave no result. Queues can reopen the question |
-| Memory forecasts, leases and drain receipts | Stop using, if the trial passes | A fixed VM size gives the same protection |
+| Gates for two and three on-demand slots | Drop | Three ordinary runners need none of them |
 
 ## Decisions
 
-**A fixed size replaces coordination.** One VM with 2 CPUs and 5 GiB is the most CI can take. The host needs no forecast, and AI jobs need no drain. One measured transcription took about the same time beside a CI job as alone. That is a single run with one workload, so task 1.3 checks a render too.
+**A fixed size replaces coordination.** Each VM has 2 CPUs and 5 GiB, so CI can take at most 6 CPUs and 15 GiB. The Mac has 18 CPUs and 64 GiB. If task 1.3 shows that AI work fails or is disturbed, turn off one VM and repeat. Build automatic scaling only if the operator then still needs it.
 
-**Use the ordinary runner.** The on-demand pool starts a clean VM for each job, but it needs a controller, a host agent, reviewed workflow hashes that change with each workflow edit, and a guest without Docker. The ordinary runner needs none of that. The cost is that consecutive jobs share one VM, so the VM serves one owner's private repositories and is rebuilt from its base image when in doubt.
+**Stop the old services before the new VMs start.** The on-demand host agent refuses work beside a VM it does not know, and the AI launcher waits for that agent. With the new VMs running, every AI launch would be refused. So the launcher loses its drain in the same step.
+
+**One router.** The personal account used well under its free minutes in each of the last three months. Its one enrolled repository returns to `ubuntu-latest` and needs no router.
 
 **Use Tart with Softnet, not the older Lima VMs.** The Lima guests could reach the home network. A Tart guest with the recorded Softnet lists passed the IPv4 tests and kept IPv6 blocked.
 
-**Keep a manual off switch.** If one AI job needs the whole machine, the operator stops the runner after its job. Queued jobs wait. Nothing detects this automatically.
+**Accept a shared VM between jobs.** An ordinary runner does not start clean for each job. The VMs serve one owner's private repositories and are rebuilt from one base image when in doubt. A weekly Docker cleanup keeps their disks from filling.
 
-## Risks
+**Keep the platform repository on hosted minutes.** Its jobs join the private network, which a shared VM must not do. With three runners, the replay never ran out of minutes for it.
 
-- **Slow or failing AI work:** stop the runner service. This is one command and needs no router change.
-- **Jobs that build amd64 images** need emulation on an arm64 guest. Test one before relying on it. Otherwise keep that repository on hosted minutes only.
-- **A reboot** must bring the VM back, or the fallback disappears unnoticed. Task 1.1 tests it.
-- **More work than one runner can do:** jobs wait. Measure the wait for a week before adding a second VM.
+## Known limits
+
+- The router checks once a minute, so a sudden burst can queue on the Mac first. It can move some waiting jobs. The others wait their turn.
+- If the Mac is off and the free minutes are spent, jobs wait for the Mac. GitHub drops a job after 24 hours in the queue.
+- Jobs that build amd64 images need emulation on an arm64 VM. If that fails or is too slow, keep that repository hosted-only.
