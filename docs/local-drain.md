@@ -37,13 +37,35 @@ interrupted can leave the drain in place.
 
 For AI and render work on the Studio, save this as `with-studio`, set
 `DRAIN_SOCKET` and `DRAIN_KEY`, and run each job as
-`with-studio COMMAND [ARG...]`:
+`with-studio COMMAND [ARG...]`. Only one job runs at a time on the machine:
 
 ```bash
 #!/bin/bash
 # with-studio COMMAND [ARG...]: run one local AI or render job with CI drained.
 socket=${DRAIN_SOCKET:?} key=${DRAIN_KEY:?}
 holder="local-$(date +%s)-$$" # new for every invocation
+
+# One job at a time. Wait here, before CI is drained. The job inherits
+# descriptor 9, so the lock lasts until the script and the job have exited.
+lock="$HOME/.with-studio.lock"
+exec 9>>"$lock" || exit
+nested=
+if ! lockf -s -t 0 9; then
+	read -r running details <"$lock"
+	if [ "$running" = "${WITH_STUDIO_HOLDER:-none}" ]; then
+		nested=1 # started by the job that holds the lock
+	else
+		echo "with-studio: waiting for running job $running $details" >&2
+		lockf -s -t 7200 9 || {
+			echo "with-studio: gave up after 2h, still running: $(head -n 1 "$lock")" >&2
+			exit 75
+		}
+	fi
+fi
+if [ -z "$nested" ]; then
+	echo "$holder (pid $$): $*" >"$lock"
+	export WITH_STUDIO_HOLDER="$holder"
+fi
 
 resume() {
 	zerobill drain resume studio "$socket" "$key" "$holder" >&2 ||
@@ -59,6 +81,12 @@ zerobill drain acquire studio "$socket" "$key" "$holder" 2h >&2 || exit
 "$@"
 ```
 
+- **A second job waits its turn.** It names the running job, drains nothing
+  while it waits and gives up with exit status 75 after two hours. A
+  `with-studio` call made by the running job itself does not wait. The lock frees
+  when the script and its job have exited, even after `SIGKILL`. A process the
+  job leaves behind keeps it: `lsof ~/.with-studio.lock` lists the holders. Only
+  jobs started through `with-studio`, by the same user, take turns.
 - **Keep a holder for each invocation.** Resuming a name ends it for everyone who
   used that name.
 - **Keep all the signal traps.** With only the `EXIT` trap, the bash 3.2 that

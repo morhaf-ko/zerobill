@@ -399,9 +399,17 @@ func (s *drainHost) launcher(workload ...string) *exec.Cmd {
 	if err := os.WriteFile(script, blocks[0][1], 0o700); err != nil {
 		s.t.Fatal(err)
 	}
+	// Linux has no lockf; flock takes the same lock on the same descriptor.
+	if _, err := exec.LookPath("lockf"); err != nil {
+		shim := []byte("#!/bin/sh\nexec flock -w \"$3\" \"$4\"\n")
+		if err := os.WriteFile(filepath.Join(bin, "lockf"), shim, 0o700); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 	cmd := exec.Command(script, workload...)
+	// HOME holds the lock: the same for one host's jobs, never the developer's.
 	cmd.Env = append(os.Environ(), "ZEROBILL_TEST_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"),
-		"DRAIN_SOCKET="+s.socket, "DRAIN_KEY="+s.key)
+		"HOME="+filepath.Dir(s.ledger), "DRAIN_SOCKET="+s.socket, "DRAIN_KEY="+s.key, "WITH_STUDIO_HOLDER=")
 	return cmd
 }
 
@@ -462,6 +470,40 @@ func TestDocumentedLauncherResumesOnlyAfterItsWorkloadExits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDocumentedLauncherRunsOneJobAtATime(t *testing.T) {
+	s := newDrainHost(t, "studio")
+	workload, started, finish := job(t)
+	// The running job calls with-studio itself, which must not wait for its own lock.
+	inner := s.launcher("true").Path
+	first := s.launcher(append([]string{"/bin/sh", "-c", `"$0" true && exec "$@"`, inner}, workload...)...)
+	firstEnded := s.launch(first)
+	s.eventually("first job started", func() bool { return exists(started) })
+
+	next, nextStarted, nextFinish := job(t)
+	secondEnded := s.launch(s.launcher(next...))
+	time.Sleep(500 * time.Millisecond)
+	if exists(nextStarted) || len(s.holders()) != 1 {
+		t.Fatal("the second job ran or drained beside the first:", s.holders())
+	}
+	// The lock outlives a killed launcher for as long as its job runs.
+	if err := first.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if exists(nextStarted) {
+		t.Fatal("the second job ran beside the orphaned first")
+	}
+	if err := os.WriteFile(finish, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.eventually("second job started", func() bool { return exists(nextStarted) })
+	if err := os.WriteFile(nextFinish, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.await(firstEnded, -1, "")
+	s.await(secondEnded, 3, "waiting for running job local-")
 }
 
 func TestDocumentedLauncherInterruptedBeforeItsReceiptRunsNothing(t *testing.T) {
