@@ -85,6 +85,97 @@ is free:
   this script where an unload can fail.
 - **Background work:** do not let `COMMAND` leave a child behind.
 
+## Planned sessions with hosted CI
+
+Use this when you know ahead of time that the Studio is needed for AI work and CI
+should run on free hosted minutes meanwhile.
+[Hosted-first routing](reference.md#hosted-first-repositories) already sends the
+enrolled repositories' new jobs to an eligible hosted provider, and the drain
+keeps CI guests off the Studio. Neither the drain nor `with-studio` changes a
+route or a pause.
+
+This sequence does not show that AI work stays within the
+[5% limit](../openspec/changes/add-resource-aware-runner-routing/design.md),
+which includes the drain wait. A drain during a CI job waits for the whole job,
+and the [live trial failed](../openspec/changes/add-resource-aware-runner-routing/tasks.md#one-slot-qualification).
+It also covers only enrolled `CI_RUNNER` values and `zerobill host` guests. Check
+other routes and any other runner on the Studio yourself.
+
+Before the session:
+
+1. In the latest check of the applied controller, every enrolled `CI_RUNNER` has
+   provider `github` or `blacksmith`, with no error or warning for it. Confirm the
+   value with `gh variable get CI_RUNNER --repo OWNER/REPO`, and that the
+   provider still rejects paid usage. If any of this fails, do not plan on hosted
+   CI for this session.
+2. No job is queued on the pool label, your `hosted_first_label` such as
+   `zerobill-shared`. A queued job keeps its label, so a hosted route does not
+   move it: let it run first. Run the [job check](#job-check) for each enrolled
+   repository. It sees only jobs GitHub has created, and a run queued while
+   `CI_RUNNER` held the pool label can still add a `needs` job on it, so let such
+   runs finish too.
+3. Note the existing `Holders` in the host's `ledger.json` and `paused` in the
+   controller's log, so you leave them as they are.
+
+Then hold one drain for the whole session, so CI does not start between jobs.
+Set `DRAIN_SOCKET` and `DRAIN_KEY` as for the
+[launcher script](#launcher-script):
+
+```sh
+session="planned-$(date +%s)"
+echo "$session" # keep it: only this name ends your drain
+zerobill drain acquire studio "$DRAIN_SOCKET" "$DRAIN_KEY" "$session" 2h
+```
+
+If `acquire` exits with any other status, load nothing and run `resume` with
+`$session`. After exit status 0, and before you start any AI work, run the
+[job check](#job-check) again. If a job is queued on the pool label or a check
+does not complete, load nothing, run `resume` and start over. Then run each job
+through `with-studio`.
+
+During the session, ZeroBill can still change a route. If no hosted provider is
+eligible, new jobs queue on the pool label and wait for the drain to end, unless
+another pool host takes them. GitHub cancels a job that waits 24 hours for a
+self-hosted runner.
+
+After the session, once no AI process holds memory:
+
+1. Run `zerobill drain resume studio "$DRAIN_SOCKET" "$DRAIN_KEY" "$session"`.
+2. Check that `Holders` no longer lists your name. Other holders keep CI closed
+   until their owners resume them.
+3. With no holder left, check that jobs waiting on the pool label start, and that
+   the pauses match what you noted.
+
+### Job check
+
+Replace `OWNER/REPO` and run this for one repository. It prints the status and
+labels of each unfinished job:
+
+```sh
+bash <<'EOF'
+set -euo pipefail
+repo=OWNER/REPO
+for state in requested pending waiting queued in_progress; do
+  runs=$(gh api --paginate "repos/$repo/actions/runs?status=$state&per_page=100" \
+    --jq '.workflow_runs[].id')
+  for run in $runs; do
+    gh api --paginate "repos/$repo/actions/runs/$run/jobs?per_page=100" \
+      --jq '.jobs[] | select(.status != "completed") | "\(.status) \(.labels | join(","))"'
+  done
+done
+echo "check complete: $repo"
+EOF
+```
+
+Without the `check complete` line, an empty list proves nothing.
+
+### Why `pause shared` is not part of it
+
+`zerobill pause shared` does not move jobs to hosted runners. While a hosted
+provider is eligible it changes nothing, and without one it routes new jobs to
+`zerobill-wait` instead of the pool. Those jobs do not run when you resume the
+drain.
+
 ## What a receipt means
 
 `acquire` succeeds when all of these hold:
@@ -102,9 +193,11 @@ no guest committed or listed, it takes up to three samples early instead of
 waiting for that interval, which starts again after each. A receipt needs the
 same three samples and inventory either way. On macOS `top` and `iostat` each
 watch for a second, so each sample takes at least two seconds, and the launcher
-checks for the receipt once a second. This behaviour has not been timed on a
-real host. No sample is taken early while a guest remains: the drain waits for
-that guest to finish and leave, and early samples may run after it has.
+checks for the receipt once a second. One
+[idle Studio timing](../openspec/changes/add-resource-aware-runner-routing/tasks.md#one-slot-qualification)
+exists, which is not a workload p95. No sample is taken early while a guest
+remains: the drain waits for that guest to finish and leave, and early samples
+may run after it has.
 
 The host may answer a read with a sample it
 finished before the drain, and after the clock is set back that sample can be

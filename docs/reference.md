@@ -149,6 +149,10 @@ Enrollment changes one variable, `CI_RUNNER`, in the listed repositories:
 Every other repository and variable keeps its existing order and numbers. Public
 repositories are ignored.
 
+Pausing `shared` therefore does not move work to a hosted provider. To free the
+Studio for AI work, see
+[planned sessions with hosted CI](local-drain.md#planned-sessions-with-hosted-ci).
+
 ### Limit writes to enrolled variables
 
 Use `zerobill run --apply-hosted-variables` for a hosted-first pilot. The normal

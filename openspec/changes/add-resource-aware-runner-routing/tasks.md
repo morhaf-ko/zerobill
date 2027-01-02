@@ -95,7 +95,16 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   Both were over the bound. The nearest-rank p95 of 20 samples is the 19th, so two slow runs already fail it even if the other 18 are faster. This is not a measured loaded p95. No set of 20 paired runs finished and no Blender comparison ran. Unannounced pressure, light AI work, the Immich and Colima limits and the hosted infrastructure queue, with no samples taken, are unproven.
 
-  **Offline change after the run, not yet on Studio.** A drain of an empty host now takes its three receipt samples early instead of at the five-second interval. This shortens idle drains only, including the idle drain inside a CI-held baseline, so a new baseline is needed and its 5% bound would be lower. It does not shorten a drain during a job. The two runs above were requested with about 15 and 18 seconds of the job left, and they exceeded the old bound by 20.3 and 26.3 seconds. The job's remaining time alone is more than the 0.75 seconds the bound allowed over the baseline p95, and accepted work is never interrupted. R6 stays unchecked.
+  **Offline change after the run, not on Studio at the time.** A drain of an empty host now takes its three receipt samples early instead of at the five-second interval. This shortens idle drains only, including the idle drain inside a CI-held baseline, so a new baseline is needed and its 5% bound would be lower. It does not shorten a drain during a job. The two runs above were requested with about 15 and 18 seconds of the job left, and they exceeded the old bound by 20.3 and 26.3 seconds. The job's remaining time alone is more than the 0.75 seconds the bound allowed over the baseline p95, and accepted work is never interrupted. R6 stays unchecked.
+
+  **2027-01-02: idle launcher timed with the #99 build.** `with-studio /usr/bin/true` ran on an idle Studio with zero guests while the `studio-ai` holder kept CI closed. Each build gave five valid samples.
+
+  | Build | Samples in seconds | Median |
+  | --- | --- | --- |
+  | `f4d7816` (#88), the original | 12.08, 15.08, 15.08, 15.08, 15.08 | 15.08 |
+  | `e9d10b7` (#99) | 8.07, 9.07, 9.07, 9.08, 9.07 | 9.07 |
+
+  The median was 39.9% lower. The builds differ by more than #99, so this does not isolate its effect. It is not a workload p95 and gives no new 5% bound. The first temporary launch plist repeated the program argument, so no host started and nothing was measured. The plist object was fixed and compared before the five valid samples, and the original was restored. R6 stays unchecked and R8 stays no-go.
 
 ### R8: one-slot go or no-go
 
