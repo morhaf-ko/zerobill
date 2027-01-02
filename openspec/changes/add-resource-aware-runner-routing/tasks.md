@@ -8,7 +8,7 @@ Every step records queue time, guest startup, job start, finish, actual runner a
 
 The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and R2, needs a new approval.
 
-- [ ] R1. Drain Studio, update its host and controller to the build from #89, then run the one-slot baseline in one idle 15-minute window with two read-only full checks on a temporary branch.
+- [x] R1. Drain Studio, update its host and controller to the build from #89, then run the one-slot baseline in one idle 15-minute window with two read-only full checks on a temporary branch.
   - Pass: both checks succeed once on the pilot runner, times are recorded, and guests and registrations reach zero.
   - Stop: pressure, uncertain drain or cleanup, a failed or repeated check, or the window ends.
   - Rollback: restore the previous build, one slot and the AI hold. Leave queued jobs in place.
@@ -21,13 +21,26 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or R2 pass and does not complete R3, which follows the windows.
 
-  R1 and R2 stay unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
+  R1 and R2 stayed unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
 
-  **Stop record for a retry.** The interruption came from the temporary external loop, so the fix stays in that loop and the approved #89 build is unchanged. The [pilot stop record](../../../docs/testing.md#pilot-stop-record) keeps the same four conditions and prints a fixed code, UTC time, threshold and readings for each. Offline samples exercised every condition, unavailable inputs and the preflight hold. Nothing has run on Studio, and the cause of the 2027-01-02 interruption remains unattributed.
+  **Stop record for a retry.** The interruption came from the temporary external loop, so the fix stays in that loop and the approved #89 build is unchanged. The [pilot stop record](../../../docs/testing.md#pilot-stop-record) keeps the same four conditions and prints a fixed code, UTC time, threshold and readings for each. Offline samples exercised every condition, unavailable inputs and the preflight hold. Nothing had run on Studio when this was recorded, and the cause of the 2027-01-02 interruption remains unattributed.
+
+  **2027-01-02: #89 one-slot baseline passed.** The run used `df95214` with one slot. Both checks queued at 06:02:16 UTC, and both succeeded once. The pair took 125 seconds from queue to the last finish. Times are UTC.
+
+  | Check | Guest starting | Configured observed | Job ran |
+  | --- | --- | --- | --- |
+  | First | 06:02:48 | 06:03:01 | 06:03:04 to 06:03:23 |
+  | Second | 06:03:47 | 06:03:59 | 06:04:03 to 06:04:21 |
+
+  Cleanup was verified with the checks listed under R2.
 - [ ] R2. Only after R1 passes, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
   - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
   - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
   - Rollback: restore one slot and record the blocker.
+
+  **2027-01-02: stopped before dispatch.** An AI process was detected at 06:06:13 UTC, during the two-slot warmup. The AI hold was retained, and R2 had no jobs or registrations. No two-slot comparison ran, so R2 stays unchecked and the pilot comparison is incomplete.
+
+  Cleanup was verified after both R1 and this attempt: no guests, slot records, registrations, pending runs or temporary branch, and the temporary copy was deleted. The original one slot, launch plists, configs, AI hold and drain receipt were verified. The hosted route stayed `ubuntu-latest`.
 - [ ] R3. Clean up after the windows and restore one slot and the AI hold.
   - Pass: the temporary branch is gone, guests, registrations and charges are zero, one slot and the AI hold are verified, and routes are unchanged.
   - Stop: any guest, registration or charge cannot be accounted for.
