@@ -41,7 +41,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Rollback: keep the AI hold closed, retain the charges and report the blocker. Never force a guest down.
 
   **2027-01-02: cleanup passed.** The timed rollback was disarmed after the restore. Verification found zero guests, slot records, registrations and pending jobs, with the temporary branch and base copy gone. The original configs, launch plists and one slot, the AI hold and a fresh drain receipt were verified. The hosted route was unchanged and paid usage was zero.
-- [ ] R4. Finish the safety checks, offline first and then on a real guest. Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown. Compare 4 GiB Studio guests with the 5 GiB baseline and reject routes whose minimum a matching slot cannot guarantee at full concurrency. Test disabled-by-default conservative accounting with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return. Verify Immich and Colima in separate Lima homes, including no Colima autostart, the single-VM case, and that a missing VM, changed disk device or inode, size or autostart identifier, changed process, restart, name overlap or competing CI autostart blocks admission. Test growth reservation and that matching counts alone release nothing.
+- [x] R4. Finish the safety checks, offline first and then on a real guest. Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown. Compare 4 GiB Studio guests with the 5 GiB baseline and reject routes whose minimum a matching slot cannot guarantee at full concurrency. Test disabled-by-default conservative accounting with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return. Verify Immich and Colima in separate Lima homes, including no Colima autostart, the single-VM case, and that a missing VM, changed disk device or inode, size or autostart identifier, changed process, restart, name overlap or competing CI autostart blocks admission. Test growth reservation and that matching counts alone release nothing.
   - Pass: `go vet ./...` and `go test -race ./...` cover each offline case, and both live gates below are recorded.
   - Stop: any case admits unsafe work or releases an unproven charge.
   - Rollback: keep one slot and conservative accounting disabled where it is not yet proven.
@@ -64,13 +64,23 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   | Two Tart slots, one exiting while the other runs | `hostmeter`: `TartReleasesOnlyTheExitedCloneOfTwo`. `supervisor`: `ConservativeAccountingWaitsForAGenuineRelease` |
   | Growth reservation; matching counts release nothing | `hostmeter`: `TartReservesBothLimaHomes`, `StudioLendsBesideADeclaredBackgroundVM`, `DarwinConservativeAccountingReleasesByNoCount`, `DarwinVouchesForNoRunningVMByCounts`, `TartChargeUntilExit` |
 
-  **Live gates still open, so R4 stays unchecked.** Neither has live evidence, and each needs approval.
-  - "Compare 4 GiB Studio guests with the 5 GiB baseline": no recorded comparison exists. The fixtures fix guest sizes and cannot measure one against the other. It needs a measured run, or an operator decision to change the clause.
-  - Isolation on a real guest: the tests pin flags and wiring only. The [assignment trial](../../../docs/testing.md#studio-linux-assignment-trial) required host, LAN and IPv6 denial from inside its one passing job. No record covers denied host files, credentials or management sockets, or caches across two real jobs. This is outside what `go test` can show and remains a live gate.
+  **2027-01-02: live gates passed.** The same two full Node checks ran one after the other on one 2-CPU slot, with the #89 controller and the #95 diagnostic host, once at each guest size. Times are UTC.
+
+  | Guest | Queued | Guest and starting observed | Job ran | Queue to last finish |
+  | --- | --- | --- | --- | --- |
+  | 4 GiB | 08:17:19 | `zb-27` 08:17:36, `zb-28` 08:18:36 | 08:17:50 to 08:18:08, 08:18:51 to 08:19:10 | 111 seconds |
+  | 5 GiB | 09:00:30 | `zb-29` 09:00:49, `zb-30` 09:01:49 | 09:01:05 to 09:01:24, 09:02:03 to 09:02:21 | 111 seconds |
+
+  The first 5 GiB preparation timed out before dispatch and its automatic rollback was verified. The row above is a fresh preparation of the same workflow.
+
+  All four jobs passed and saw the expected guest size. They found no host paths or shared mounts, none of the listed credentials, forwarded variables or management sockets, and no earlier workspace, home, tool cache or npm markers. These checks cover fixed lists of names, not every route to the host. Network denial was not probed again: it rests on the [assignment trial](../../../docs/testing.md#studio-linux-assignment-trial), which required host, LAN and IPv6 denial from inside its passing job. The equal pair times support no speed claim.
+
 - [ ] R5. Verify the one-slot canary on Studio. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare a timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff.
   - Pass: listeners, startup files, DHCP, privileges and repository routes are verified after the canary and after a rehearsed restore.
   - Stop: an unverified VM, a competing autostart or conflicting disk ownership.
   - Rollback: restore the previous listeners, startup settings and routing without stopping background services.
+
+  **2027-01-02: partial, so R5 stays unchecked.** Live disk identities matched during and after the runs. A dry run that left out Colima was correctly refused, but only in the operator's own check. The 600-second DHCP setting, the restricted helper's ACL and checksum and the launch files were verified. No maintenance pause or legacy CI shutdown ran, so the refusal of a real pause, the recheck after shutdown and the full canary and restore pass are unproven.
 - [ ] R6. Test local priority. During an active job queue a second job and request an AI drain, then clear it. Verify at most one safe guest during light AI work. Include unannounced pressure. Run 20 paired AI and render trials per workload.
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
@@ -78,14 +88,25 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Scope: these trials run at one slot and qualify one slot only.
 
   **Partial live evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
+
+  **2027-01-02: failed, stopped early.** The test ran synthetic speech through local Whisper with the existing `with-studio` script and timed each run including the drain, under the existing completion-only drain policy. With CI held, 20 idle samples gave a nearest-rank p95 of 14.9181 seconds, so the 5% bound was 15.6641 seconds.
+
+  Two checks queued at 09:13:27 UTC, ran on `zb-31` from 09:14:06 to 09:14:24 and on `zb-32` from 09:15:14 to 09:15:34, and both passed. Guest startup was not captured for these two. AI work was requested during each job, at 09:14:09 and 09:15:16, and took 35.974 and 41.984 seconds.
+
+  Both were over the bound. The nearest-rank p95 of 20 samples is the 19th, so two slow runs already fail it even if the other 18 are faster. This is not a measured loaded p95. No set of 20 paired runs finished and no Blender comparison ran. Unannounced pressure, light AI work, the Immich and Colima limits and the hosted infrastructure queue, with no samples taken, are unproven.
+
 ### R8: one-slot go or no-go
 
-- [ ] R8. Record an explicit one-slot go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
+- [x] R8. Record an explicit one-slot go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
   - Go: R1, R3, R4, R5 and R6 passed. One slot and the one pilot repository stay. No route, repository or capacity is promoted. Only then may [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/tasks.md) start, with its own approvals.
   - No-go: any of them failed or is unproven. Name each blocker. The follow-up stays closed.
   - Pass: the record matches the evidence above and routes, the sole polling scheduler and zero paid minutes are verified.
   - Stop: evidence for a claimed result is missing.
   - Rollback: keep the last proven capacity and record no-go.
+
+  **2027-01-02: no-go.** One slot is not qualified. R1, R3 and R4 passed. R5 is partial and R6 failed, and both are open blockers. Capacity stays at one slot, and [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/tasks.md) stays closed.
+
+  After all runs, the original host, controller, configs and launch plists were restored. Verified: one polling scheduler at 30 seconds for Studio only, the AI hold and its receipt, no occupied slots, guests, registrations, unfinished runs or temporary branches, the route still `ubuntu-latest` and no billable entries in GitHub's timing for all three runs. `openspec validate --all --strict` passed.
 
 ## Completed evidence
 

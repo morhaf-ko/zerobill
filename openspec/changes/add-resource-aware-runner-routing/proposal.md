@@ -4,7 +4,7 @@
 
 An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. Studio is the only local CI host in this rollout.
 
-The supporting code exists, and one private Linux job path and a one-slot baseline have passed on Studio. What is missing is proof that one disposable runner is safe to keep: real-guest isolation, a rehearsed canary and measured local priority.
+The supporting code exists, and one private Linux job path, the one-slot baseline and the safety checks, real-guest ones included, have passed on Studio. One slot is still not qualified: the canary is only partly proven, local priority failed and the one-slot decision is no-go. [tasks.md](tasks.md#one-slot-qualification) holds the evidence.
 
 ## What Changes
 
@@ -17,10 +17,10 @@ The supporting code exists, and one private Linux job path and a one-slot baseli
 ## Milestones
 
 1. **One-slot baseline.** Passed on 2027-01-02 (R1), with cleanup (R3).
-2. **Safety.** Offline checks pass. The real-guest and 4 GiB against 5 GiB checks remain (R4).
-3. **Canary.** Verify the one-slot canary and a rehearsed restore (R5).
-4. **Local priority.** AI and render work stays within the 5% limits and drains return memory (R6).
-5. **Decision.** Record an explicit one-slot go or no-go (R8).
+2. **Safety.** Passed on 2027-01-02: offline, real-guest and 4 GiB against 5 GiB checks (R4).
+3. **Canary.** Partial. The one-slot canary and rehearsed restore are not fully verified (R5).
+4. **Local priority.** Failed. The target stays: AI and render work within the 5% limits and drains that return memory (R6).
+5. **Decision.** No-go for one-slot qualification, so the concurrency change stays closed (R8).
 
 ## Backlog
 
