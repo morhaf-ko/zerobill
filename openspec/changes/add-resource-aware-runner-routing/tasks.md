@@ -41,10 +41,21 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   **2027-01-02: stopped before dispatch.** An AI process was detected at 06:06:13 UTC, during the two-slot warmup. The AI hold was retained, and R2 had no jobs or registrations. No two-slot comparison ran, so R2 stays unchecked and the pilot comparison is incomplete.
 
   Cleanup was verified after both R1 and this attempt: no guests, slot records, registrations, pending runs or temporary branch, and the temporary copy was deleted. The original one slot, launch plists, configs, AI hold and drain receipt were verified. The hosted route stayed `ubuntu-latest`.
-- [ ] R3. Clean up after the windows and restore one slot and the AI hold.
+
+  **2027-01-02: two-slot attempt without concurrency.** The run used `df95214` with two slots of 1 CPU and 4 GiB each and two identical checks. Both queued at 06:26:42 UTC and succeeded once. Times are UTC.
+
+  | Check | Guest starting | Configured observed | Job ran |
+  | --- | --- | --- | --- |
+  | First | 06:26:55 | 06:27:06 | 06:27:10 to 06:27:27 |
+  | Second | 06:27:47 | 06:27:58 | 06:28:02 to 06:28:20 |
+
+  The pair took 98 seconds, against 125 in R1. The jobs did not overlap: 35 seconds separate the first finish from the second start. This shows no concurrency and supports no speed claim, so R2 stays unchecked. While one was held, the host reported memory and attribution. The evidence does not show the exact limiting quantity.
+- [x] R3. Clean up after the windows and restore one slot and the AI hold.
   - Pass: the temporary branch is gone, guests, registrations and charges are zero, one slot and the AI hold are verified, and routes are unchanged.
   - Stop: any guest, registration or charge cannot be accounted for.
   - Rollback: keep the AI hold closed, retain the charges and report the blocker. Never force a guest down.
+
+  **2027-01-02: cleanup passed.** The timed rollback was disarmed after the restore. Verification found zero guests, slot records, registrations and pending jobs, with the temporary branch and base copy gone. The original configs, launch plists and one slot, the AI hold and a fresh drain receipt were verified. The hosted route was unchanged and paid usage was zero.
 - [ ] R4. Finish the offline safety checks. Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown. Compare 4 GiB Studio guests with the 5 GiB baseline and reject routes whose minimum a matching slot cannot guarantee at full concurrency. Test disabled-by-default conservative accounting with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return. Verify Immich and Colima in separate Lima homes, including no Colima autostart, the single-VM case, and that a missing VM, changed disk device or inode, size or autostart identifier, changed process, restart, name overlap or competing CI autostart blocks admission. Test growth reservation and that matching counts alone release nothing.
   - Pass: `go vet ./...` and `go test -race ./...` cover each case.
   - Stop: any case admits unsafe work or releases an unproven charge.
