@@ -6,7 +6,7 @@ Every step records queue time, guest startup, job start, finish, actual runner a
 
 ## Remaining pilot
 
-R1 to R3 are covered by the [current live approval](design.md#current-live-approval): no new credentials, paid jobs or route changes, and stop on pressure or uncertain cleanup. R4 onwards needs a new approval for each live step.
+The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and R2, needs a new approval.
 
 - [ ] R1. Drain Studio, update its host and controller to the build from #89, then run the one-slot baseline in one idle 15-minute window with two read-only full checks on a temporary branch.
   - Pass: both checks succeed once on the pilot runner, times are recorded, and guests and registrations reach zero.
@@ -34,7 +34,7 @@ R1 to R3 are covered by the [current live approval](design.md#current-live-appro
   - Pass: listeners, startup files, DHCP, privileges and repository routes are verified after the canary and after a rehearsed restore.
   - Stop: an unverified VM, a competing autostart or conflicting disk ownership.
   - Rollback: restore the previous listeners, startup settings and routing without stopping background services.
-- [ ] R6. Test local priority. During an active job queue a second job and request an AI drain, then clear it. Include unannounced pressure. Run 20 paired AI and render trials per workload.
+- [ ] R6. Test local priority. During an active job queue a second job and request an AI drain, then clear it. Verify at most one safe guest during light AI work. Include unannounced pressure. Run 20 paired AI and render trials per workload.
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
   - Rollback: close admission, let accepted jobs finish and restore the AI hold.

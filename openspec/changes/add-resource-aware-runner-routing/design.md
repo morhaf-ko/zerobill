@@ -99,16 +99,18 @@ Use the same application commit, two identical read-only full checks on a tempor
 
 Two slots pass only if both jobs succeed once, their intervals overlap, the pair finishes sooner than on one slot and cleanup is verified. An earlier sequential sleep test, an interrupted Node pair and later runs without overlap do not qualify. If local demand returns, record the interruption, drain safely and exclude the run.
 
-## Current live approval
+## Closed live approval
 
-The operator approved only this sequence:
+This approval is historical and closed. The interrupted R1 attempt on 2027-01-02 ended it, and it gives no authority to retry R1 or to run R2. Any further live step needs a new approval.
+
+The operator had approved only this sequence:
 
 1. Drain, then update the Studio host and controller to the build from #89.
 2. One idle 15-minute window: one-slot baseline with two read-only full checks on a temporary branch.
 3. Only if that succeeds, one matching 15-minute window on two slots with two read-only full checks.
 4. Clean up, restore one slot and the AI hold.
 
-No new credentials, paid jobs or route changes. Stop on pressure or uncertain cleanup. Anything else needs a new approval.
+Its limits were: no new credentials, paid jobs or route changes, stop on pressure or uncertain cleanup, and a new approval for anything else.
 
 ## Rollout and rollback
 
