@@ -4,21 +4,20 @@ Distribute eligible private work across free hosted capacity and trusted local h
 
 ## ADDED Requirements
 
-### Requirement: Isolate native job recovery
+### Requirement: Finish one private Linux pilot without changing routes
 
-The trial SHALL use one private repository, a dedicated label and one scheduler. It SHALL preserve production routes and defer hosted overflow experiments.
+The pilot SHALL use one scheduler, verified polling and one private Linux test repository with zero standby VMs. It SHALL preserve existing routes, spending blocks and free hosted fallback. It SHALL NOT use paid fallback, cancel jobs to reroute them or require new credentials.
 
-#### Scenario: Restart after acceptance and before startup
+#### Scenario: A pilot job completes
 
-- **WHEN** the controller restarts with an uncertain acquisition result and no safe capacity
-- **THEN** it SHALL withhold starts and reconcile accepted work against existing commitments
-- **AND** if it cannot establish safe recovery without loss or duplicate execution, it SHALL stop the trial and report no-go
+- **WHEN** a pilot job finishes
+- **THEN** the operator verifies which runner ran that job and records its queue, guest startup, job start, finish and cleanup times
 
-#### Scenario: Trial ends with queued work
+#### Scenario: Capacity runs out
 
-- **WHEN** the operator ends the trial
-- **THEN** reconcile assignments and fence the trial scheduler before restoring polling for that label
-- **AND** never move, cancel or rerun queued jobs or allow paid fallback
+- **WHEN** jobs queue and no safe slot is free
+- **THEN** they stay queued on their label until capacity returns
+- **AND** no route changes, paid fallback or cancellation moves them
 
 ### Requirement: Qualify a workload before expanding access
 
@@ -52,7 +51,7 @@ ZeroBill SHALL keep one writer per owner, isolate state, access and billing by s
 
 ### Requirement: Prefer verified free capacity for enrolled Linux jobs
 
-Outside the isolated trial, hosted-first Linux routes SHALL prefer compatible free hosted providers using existing usage ordering, holds and pauses, followed by the shared local primary. Zero reserve SHALL require confirmed provider spending blocks. The controller SHALL account for in-flight usage and shared billing once. It SHALL preserve verified writes and existing recovery safeguards.
+Outside the pilot, hosted-first Linux routes SHALL prefer compatible free hosted providers using existing usage ordering, holds and pauses, followed by the shared local primary. Zero reserve SHALL require confirmed provider spending blocks. The controller SHALL account for in-flight usage and shared billing once. It SHALL preserve verified writes and existing recovery safeguards.
 
 #### Scenario: A provider approaches exhaustion
 
@@ -85,7 +84,7 @@ Outside the isolated trial, hosted-first Linux routes SHALL prefer compatible fr
 #### Scenario: A hosted outage affects queued work
 
 - **WHEN** a verified outage changes routing for future jobs
-- **THEN** queued jobs retain their labels. The trial never cancels or reruns them. Existing guarded recovery remains available outside the trial
+- **THEN** queued jobs retain their labels. The pilot never cancels or reruns them. Existing guarded recovery remains available outside the pilot
 
 ### Requirement: Select Studio as the only local CI host
 
@@ -128,22 +127,11 @@ The controller SHALL offer work without Studio only when the operator sets the e
 
 ### Requirement: Discover demand from zero
 
-The controller SHALL evaluate the native scale set client against verified polling before choosing one scheduler per pool. Both paths SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure restrictions and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
-
-#### Scenario: A native session reconnects after capacity drops
-
-- **WHEN** a scale set reports assigned work including running jobs after a reconnect
-- **THEN** the controller reconciles aggregate assignments against active, starting and idle capacity once before requesting starts
-- **AND** it preserves accepted jobs, withholds unsafe starts and never activates a parallel polling scheduler
-
-#### Scenario: A pool fails native qualification
-
-- **WHEN** native cold starts, owner isolation, recovery or the efficiency comparison fails
-- **THEN** use verified polling only after draining and fencing the old scheduler, or keep the existing deployment if neither qualifies
+The controller SHALL discover demand by verified polling with one scheduler per pool. It SHALL support zero warm runners, enforce owner scope, deduplicate capacity across hosts, respect infrastructure restrictions and serve competing eligible owners fairly. Hosted policy changes SHALL remain independent of capacity activation.
 
 #### Scenario: Hosted policy rolls back
 
-- **WHEN** hosted-first selection fails the private canary
+- **WHEN** hosted-first selection fails a private canary
 - **THEN** restore verified previous routes without disabling local admission safeguards or spending protection
 
 #### Scenario: A polling pool receives duplicate or missing events
@@ -156,58 +144,6 @@ The controller SHALL evaluate the native scale set client against verified polli
 
 - **WHEN** both owners have compatible waiting jobs and slots become free repeatedly
 - **THEN** after any legacy infrastructure reservations, eligible owners alternate with oldest eligible work first and blocked profiles do not prevent smaller eligible work
-
-### Requirement: Restrict deferred learned sizing to compatible future work
-
-ZeroBill SHALL isolate history by verified workload and environment, evaluate all possible matches before offering a smaller listener and preserve queued and running assignments. Predictions SHALL remain advisory until the operator approves a passing trial.
-
-#### Scenario: A light check shares a label with a build
-
-- **WHEN** a check fits 2 GiB and a build eligible for the same listener needs 4 GiB
-- **THEN** the controller refuses a 2 GiB listener on that label even if only the check is visible
-- **AND** it excludes any host unable to guarantee the shared requirement
-
-#### Scenario: A workflow changes or observations expire
-
-- **WHEN** a matrix variant changes, identity is ambiguous or comparable history is stale or incomplete
-- **THEN** the controller retains a safe approved baseline or withholds admission if none fits
-- **AND** it never borrows evidence from another scope or resizes queued or active work
-
-#### Scenario: Learning saves memory but delays jobs
-
-- **WHEN** paired trials reduce committed memory but increase p95 completion time
-- **THEN** automatic sizing remains disabled or rolls back to safe fixed sizing for future demand
-
-### Requirement: Route without sufficient learning history
-
-Jobs enrolled in the deferred hosted-first policy SHALL retain hosted-first eligibility and require a verified compatible local baseline until 20 fresh comparable successes support downsizing. Unknown or invalid history SHALL never imply that the smallest guest fits.
-
-#### Scenario: A new workflow has no samples
-
-- **WHEN** hosted allowances are unavailable and Studio's approved 5 GiB baseline fits the workload and host budget
-- **THEN** the first job may use that baseline and never requires a learned recommendation to start
-- **AND** if no safe baseline fits, the job waits with a reported reason
-
-#### Scenario: A rare job runs on a replacement host
-
-- **WHEN** old samples no longer match the hardware or dependencies and hosted runs lack equivalent measurements
-- **THEN** no such sample contributes to the 20 successes and prior safety exclusions still apply
-
-### Requirement: Bound disposable learning history
-
-The controller SHALL retain at most 20 observations per profile, 2,000 profiles and 32 MiB of main learning database per owner. It SHALL bound auxiliary disk use and in-memory reads separately and clean daily and before limits are exceeded.
-
-#### Scenario: A profile expires or the store fills
-
-- **WHEN** samples reach 90 days or an incoming observation would exceed a limit
-- **THEN** expired evidence cannot influence sizing, inactive profiles expire after 90 days and least recently observed profiles are evicted as needed
-- **AND** a duplicate attempt neither extends retention nor consumes a second slot
-
-#### Scenario: An interrupted write leaves history unavailable
-
-- **WHEN** storage cannot recover a complete valid history or lacks space for safe writes
-- **THEN** the controller reports degraded learning and uses only verified safe routes without clearing existing exclusions or interrupting accepted jobs
-- **AND** a concurrent memory failure still requires an independent exclusion write or an immediate block on affected local starts if the write fails
 
 ### Requirement: Trial decisions before activation
 

@@ -6,7 +6,7 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ### Requirement: Bound the on-demand Linux trial
 
-Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each of at most three disposable guests. Each guest SHALL serve at most one job.
+Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each of at most three disposable guests. Each guest SHALL serve at most one job. One slot SHALL be the baseline, and a higher count SHALL apply only after its comparison passes.
 
 #### Scenario: Cold demand arrives
 
@@ -26,12 +26,23 @@ Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured o
 
 ### Requirement: Qualify idle concurrency separately from local pressure
 
-The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot and two idle 1-vCPU slots at the same revision, memory per guest and cache state. Advancement requires both jobs to finish once, positive overlap on two slots, shorter total elapsed time and verified cleanup. The separate AI and render trials SHALL retain the 5% limits and the larger concurrency checks.
+One slot SHALL be the proven baseline. The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot and two idle 1-vCPU slots at the same revision, memory per guest and cache state. Advancement requires both jobs to finish once, overlap on two slots, shorter total elapsed time than one slot and verified cleanup. Three slots SHALL NOT be tested before two slots pass. The separate AI and render trials SHALL retain the 5% limits. The rollout SHALL never interrupt accepted work.
+
+#### Scenario: Two slots are faster without overlap
+
+- **WHEN** the two-slot pair takes less time than the one-slot pair but the second job starts after the first finishes
+- **THEN** the comparison fails, one slot is restored and the blocker is recorded
 
 #### Scenario: Capacity disappears during the idle test
 
 - **WHEN** local work interrupts the trial or a job is cancelled
-- **THEN** record an inconclusive comparison, preserve accepted work, restore the previous settings and do not promote the configuration
+- **THEN** record an inconclusive comparison, preserve accepted work, restore the last proven capacity and do not promote the configuration
+
+#### Scenario: A comparison fails
+
+- **WHEN** a job fails or runs twice, there is no overlap, the pair is not faster or cleanup cannot be verified
+- **THEN** restore the last proven capacity and record the blocker
+- **AND** never record the comparison as a success
 
 ### Requirement: Give local work priority on Studio
 
@@ -83,8 +94,8 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 #### Scenario: Linux capacity runs independently of learning
 
 - **WHEN** no learning database is installed and verified fixed-size work queues
-- **THEN** bounded Linux admission can start from zero using host evidence and safety records alone
-- **AND** learning or Apple rollback cannot remove host limits
+- **THEN** bounded Linux admission can start from zero using host evidence alone
+- **AND** Apple rollback cannot remove host limits
 
 #### Scenario: An AI launcher requests exclusive access
 
@@ -136,42 +147,6 @@ With conservative accounting enabled, Studio SHALL verify Immich and Colima inde
 
 - **WHEN** VM and instance counts match but any of that proof is absent
 - **THEN** Studio SHALL retain the charge
-
-### Requirement: Learn safe Studio Linux profiles
-
-The supervisor SHALL use trusted whole-attempt measurements including services, check observed peaks and CPU needs, and account separately for VM overhead. Learned choices SHALL respect host pressure, approved profile limits and persistent exclusions. Apple workloads SHALL remain outside Linux sizing.
-
-#### Scenario: A trial crosses a profile boundary
-
-- **WHEN** 20 complete comparable successful attempts have a p95 of 1.7 GiB and no peak above 4 GiB
-- **THEN** the 25% trial margin rules out 2 GiB and recommends 4 GiB if CPU and matching requirements permit
-
-#### Scenario: A single peak exceeds the prediction
-
-- **WHEN** 19 eligible attempts peak at 1.5 GiB and the twentieth peaks at 3 GiB
-- **THEN** the supervisor refuses a reduction to 2 GiB despite the lower p95 estimate
-
-#### Scenario: A workload exhausts memory
-
-- **WHEN** a workload exhausts memory at 4 GiB in applied mode while another matching 4 GiB listener is idle or registering
-- **THEN** the supervisor blocks 4 GiB and smaller profiles immediately for future matching jobs even after restart
-- **AND** it immediately closes admission for affected work, withdraws idle listeners where supported, reconciles racing assignments and lets accepted jobs finish
-- **AND** it never retries the failed job and withholds admission with an alert if no safe profile fits
-
-### Requirement: Preserve safety independently of learning history
-
-The controller SHALL keep durable per-owner exclusions outside disposable history, with at most 2,000 bounded workload records and reserved capacity to block the owner. Cleanup, a new profile version or a restart SHALL NOT clear exclusions.
-
-#### Scenario: A restored safety record cannot be verified
-
-- **WHEN** safety state is missing after initialization, stale, corrupt, full or cannot persist a new exclusion
-- **THEN** block new affected local starts, including after restart, and alert until verified reconciliation
-- **AND** block the whole owner's local starts when scope is uncertain, preserve accepted jobs and keep eligible hosted routes available
-
-#### Scenario: Learning history is discarded
-
-- **WHEN** a profile with a confirmed memory failure expires or is evicted
-- **THEN** its excluded sizes remain unavailable until reviewed requalification
 
 ### Requirement: Reclaim guests safely
 

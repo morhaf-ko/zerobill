@@ -2,30 +2,38 @@
 
 ## Why
 
-An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. Studio is the only local CI host in this rollout. An unrecognized background VM can block a start even when the Mac has spare memory.
+An online runner can be busy, and a quiet Linux guest can hide growing AI or render demand on its Mac host. Two GitHub owners could each see the same spare memory and allocate it twice. Studio is the only local CI host in this rollout.
 
-Evaluate GitHub’s Scale Set Client with zero standby VMs in one private Linux repository. First check whether the client can recover accepted jobs after a restart without starting guests during an AI drain. If recovery is uncertain, stop and retain the polling pilot. Keep production unchanged. Defer five runners, learned sizing, SQLite and Apple expansion.
+The supporting code exists and one private Linux job path works on one slot. What is missing is a finished pilot: a measured baseline, a passing concurrency comparison and verified local priority.
 
 ## What Changes
 
-- Cover private personal and organization repositories without moving ownership. Give each owner independent authority and billing state. Keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
-- Isolate the trial under one scheduler and a dedicated label. Defer hosted overflow experiments. Never move queued jobs or allow paid work.
-- Outside the trial, retain existing policy. The deferred hosted-first evaluation would opt compatible private Linux CI into hosted-first routing. Consume confirmed included capacity under enforced spending blocks, then use a shared local label. For the Studio-only rollout, keep Casa retired. Infrastructure uses only verified free hosted capacity and waits when none is available. Preserve existing defaults and restrictions for other installations.
-- Start up to three disposable guests only on verified demand. Use one physical budget for both owners, Linux and macOS. Verify Immich and Colima before pausing CI. Budget them separately, give AI and 3D work priority and return to zero on drain.
-- Later, learn Studio Linux memory needs from comparable job attempts. Report recommendations first. Enable automatic sizing for future jobs only after a controlled trial beats fixed sizing without harming completion times, reliability or local work.
-- Keep the dedicated unsigned Apple trial separate from Linux sizing. Preserve the fixed Apple label with no automatic paid fallback.
-- For deferred learning, evaluate one embedded SQLite database per owner on the controller's persistent VPS volume for disposable learning history. Verify bounded storage, performance and static release builds before adopting a driver. Preserve existing controller state and store safety exclusions independently.
-- Use a verified baseline for new or infrequent jobs. Reclaim stale measurements automatically without weakening memory protections or interrupting accepted jobs.
+- Finish one private Linux pilot on Studio with one scheduler and one test repository.
+- Keep verified polling, zero standby VMs and free hosted fallback. Keep existing routes and spending blocks.
+- Keep one slot as the baseline. Start up to three disposable guests only on verified demand, and only after each step passes.
+- Keep private personal and organization scopes separate, and keep public Linux CI on GitHub-hosted `ubuntu-latest` outside controller management.
+- Give AI and 3D work priority and return to zero guests on drain.
 
 ## Milestones
 
-Qualify the Studio Linux path first with one private repository and one disposable guest. Concurrency, hosted billing enhancements, learned sizing and Apple builds follow as separate milestones after that path is verified.
+1. **One-slot baseline.** Update Studio to the current build and record two full checks from queue to cleanup.
+2. **Two slots.** Accept only with overlapping jobs and a faster pair than one slot.
+3. **Local priority.** Verify AI and render work stays within the 5% limits and drains return memory.
+4. **Three slots and decision.** Test three only after two pass, then record go or no-go.
 
-1. **Native feasibility.** Compare GitHub's Scale Set Client with existing polling. Choose one scheduler per pool and retain a tested rollback path.
-2. **Dynamic capacity.** Deliver on-demand Linux guests and local AI priority with fixed sizes, independent of SQLite and hosted-policy changes.
-3. **Cost optimization.** Evaluate verified hosted-first selection separately for eligible private Linux work. Enforce spending protection throughout all five milestones.
-4. **Resource optimization.** Trial bounded learning and compatible job classes. Keep fixed sizing available independently.
-5. **Apple workloads.** Trial one isolated macOS guest within Studio's shared budget. Keep it disabled until independently approved.
+## Backlog
+
+None of these is an active task or a requirement of this change. Each needs its own proposal. Earlier wording is in this change at commit `df95214`.
+
+- Native scale sets. The offline decision is no-go.
+- Warm runners.
+- Learned sizing, including other Linux profiles and persistent memory exclusions.
+- SQLite history.
+- macOS and Apple guests. The disabled profile and its accounting stay.
+- Casa changes. Existing modes keep their current behaviour.
+- Repository expansion, including the hosted-first canary and a second owner.
+
+No commercial work is planned.
 
 ## Capabilities
 
@@ -40,4 +48,4 @@ None. The shared label is an opt-in primary pool. Existing fallback, polling and
 
 ## Impact
 
-Future work touches owner configuration, discovery, collection, pure policy, verified writes, status, host supervision and operator runbooks. Host provisioning and Apple image preparation require separate approval. This proposal changes no live routing or credentials.
+Remaining work is host and controller operation, measurement and fixes for one measured bottleneck at a time. Live steps need operator approval. This proposal changes no live routing or credentials.
