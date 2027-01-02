@@ -80,6 +80,21 @@ Outside the pilot, hosted-first Linux routes SHALL prefer compatible free hosted
 - **WHEN** a verified outage changes routing for future jobs
 - **THEN** queued jobs retain their labels. The pilot never cancels or reruns them. Existing guarded recovery remains available outside the pilot
 
+### Requirement: Tell unknown usage from exhaustion
+
+Missing, stale, incomplete or unbounded usage SHALL be treated as unknown. An allowance SHALL be called exhausted only on fresh, complete usage. Neither state SHALL permit new hosted work on that provider. The operator SHALL check provider state and any Studio hold with the existing checks.
+
+#### Scenario: No hosted provider is available while Studio is held
+
+- **WHEN** every hosted provider is unknown, exhausted or otherwise ineligible and Studio is held for AI work
+- **THEN** the hold stays, no guest starts and new selections use only the pool label, or `zerobill-wait` where local work is prohibited
+- **AND** the operator records unknown usage as unknown, never as exhausted, and does not assume that a route change moves queued jobs
+
+#### Scenario: A failed read leaves a hosted label in place
+
+- **WHEN** a required usage read fails while a variable holds a hosted label
+- **THEN** no write occurs and the existing warning says that the route can still reach that provider
+
 ### Requirement: Select Studio as the only local CI host
 
 Explicit Studio-only mode SHALL accept only the pinned Studio identity and its own dispatch state. It SHALL preserve owner boundaries, lease checks, drain and freeze semantics. It SHALL exclude infrastructure from local demand and SHALL NOT contact Casa or require its capacity report. Existing two-host and Casa-only modes SHALL retain their defaults and restrictions.
