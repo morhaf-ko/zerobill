@@ -541,6 +541,29 @@ func TestReceiptNeedsAnInventoryAfterTheDrainAndADrainOnDisk(t *testing.T) {
 	}
 }
 
+// A host with a guest keeps its sampling interval through a drain.
+func TestOnlyADrainOfAnEmptyHostAsksForEarlySamples(t *testing.T) {
+	h := newHarness(t)
+	h.running(1)
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	if h.s.AwaitsSamples() {
+		t.Fatal("early samples asked for beside a guest")
+	}
+
+	h = newHarness(t)
+	if err := h.drain("ai", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, true, true, false} {
+		if got := h.s.AwaitsSamples(); got != want {
+			t.Fatalf("awaits %v, want %v", got, want)
+		}
+		h.tick()
+	}
+}
+
 func TestHoldersAreBounded(t *testing.T) {
 	h := newHarness(t)
 	for i := range maxHolders {

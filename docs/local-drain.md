@@ -97,8 +97,16 @@ is free:
 
 It does not say how much memory is free. Check that the model fits.
 
-The host agent samples every five seconds, so an empty host gives the receipt
-about 10 to 15 seconds after the drain. It may answer a read with a sample it
+The host agent samples every five seconds. While a drain waits for a host with
+no guest committed or listed, it takes up to three samples early instead of
+waiting for that interval, which starts again after each. A receipt needs the
+same three samples and inventory either way. On macOS `top` and `iostat` each
+watch for a second, so each sample takes at least two seconds, and the launcher
+checks for the receipt once a second. This behaviour has not been timed on a
+real host. No sample is taken early while a guest remains: the drain waits for
+that guest to finish and leave, and early samples may run after it has.
+
+The host may answer a read with a sample it
 finished before the drain, and after the clock is set back that sample can be
 stamped later than the drain. Timestamps therefore cannot order the two, but
 counting can: the first sample read may have been finished before the drain and

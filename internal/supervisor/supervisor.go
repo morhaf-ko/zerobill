@@ -272,6 +272,8 @@ type Supervisor struct {
 	// latest drain or Open, and sampled is the At of the last one counted.
 	samples int
 	sampled time.Time
+	// drained holds one signal that a drain was applied, for the caller of Tick.
+	drained chan struct{}
 }
 
 // Validate is Open's check of a config. It reads and changes nothing.
@@ -321,7 +323,7 @@ func Open(cfg Config, path string, host Host) (*Supervisor, error) {
 		lock.Close()
 		return nil, err
 	}
-	return &Supervisor{cfg: cfg, host: host, path: path, lock: lock, state: state, leases: map[int64]Lease{}, clock: time.Now, opened: time.Now()}, nil
+	return &Supervisor{cfg: cfg, host: host, path: path, lock: lock, state: state, leases: map[int64]Lease{}, drained: make(chan struct{}, 1), clock: time.Now, opened: time.Now()}, nil
 }
 
 // Retry is the operator's recovery once the cause of failed starts is fixed: it

@@ -20,7 +20,8 @@ Every five seconds, call `Collect` and then `supervisor.Tick(ctx, time.Now())`
 from the same loop. `Sample` returns the last collection, dated when it began.
 The supervisor rejects an observation dated after the time passed to `Tick`, so
 measuring inside `Sample` would always look stale. It also rejects one that turns
-15 seconds old while it reads the host.
+15 seconds old while it reads the host. The host agent also does this early
+while a [drain of an empty host](local-drain.md#what-a-receipt-means) waits.
 
 `hostagent.Run` in `internal/hostagent` is that loop, beside the controller
 connection. It collects and ticks whether or not the controller answers, ticks

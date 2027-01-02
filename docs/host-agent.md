@@ -346,7 +346,8 @@ verified active-job drain and resume on one slot.
   reaches anything else.
 - It measures and ticks every five seconds, whether or not the controller
   answers. It takes no lease and gives no drain receipt before 30 seconds of
-  history.
+  history. A drain of an empty host takes its
+  [receipt samples early](local-drain.md#what-a-receipt-means).
 - With `launcher_public_key`, it serves `drain.sock` for the
   [local drain](local-drain.md). Without it, no socket exists. macOS limits the
   socket path to about 100 bytes.

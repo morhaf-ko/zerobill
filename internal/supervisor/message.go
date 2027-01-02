@@ -233,6 +233,10 @@ func (s *Supervisor) Drain(now time.Time, raw, sig []byte) error {
 		// Only an inventory sampled after this can prove the host is free.
 		s.mark(now)
 		s.samples, s.sampled = 0, time.Time{}
+		select {
+		case s.drained <- struct{}{}:
+		default: // one is already waiting
+		}
 	}
 	err := s.save()
 	// An unsaved drain still applies; an unsaved resume must not.
@@ -259,6 +263,18 @@ func (s *Supervisor) Released(now time.Time, holder string) bool {
 		s.emptyAt.After(s.state.Cutoff) && now.Sub(s.emptyAt) >= 0 && now.Sub(s.emptyAt) < sampleFresh &&
 		s.since(s.inventoried) < sampleFresh &&
 		s.save() == nil // writes only if an earlier write failed
+}
+
+// Drained signals that a drain was applied since the last receive.
+func (s *Supervisor) Drained() <-chan struct{} { return s.drained }
+
+// AwaitsSamples reports that a drain of a host with no guest committed or listed
+// still lacks distinct samples for its receipt, so the next one is worth taking
+// early. It changes nothing about what a receipt needs.
+func (s *Supervisor) AwaitsSamples() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lock != nil && len(s.state.Holders) > 0 && len(s.state.Guests) == 0 && s.strays == 0 && s.samples < receiptSamples
 }
 
 // DrainState is what a launcher needs to address its next request and to tell

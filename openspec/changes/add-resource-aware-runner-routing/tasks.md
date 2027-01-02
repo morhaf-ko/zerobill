@@ -95,6 +95,8 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   Both were over the bound. The nearest-rank p95 of 20 samples is the 19th, so two slow runs already fail it even if the other 18 are faster. This is not a measured loaded p95. No set of 20 paired runs finished and no Blender comparison ran. Unannounced pressure, light AI work, the Immich and Colima limits and the hosted infrastructure queue, with no samples taken, are unproven.
 
+  **Offline change after the run, not yet on Studio.** A drain of an empty host now takes its three receipt samples early instead of at the five-second interval. This shortens idle drains only, including the idle drain inside a CI-held baseline, so a new baseline is needed and its 5% bound would be lower. It does not shorten a drain during a job. The two runs above were requested with about 15 and 18 seconds of the job left, and they exceeded the old bound by 20.3 and 26.3 seconds. The job's remaining time alone is more than the 0.75 seconds the bound allowed over the baseline p95, and accepted work is never interrupted. R6 stays unchecked.
+
 ### R8: one-slot go or no-go
 
 - [x] R8. Record an explicit one-slot go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
