@@ -1,6 +1,6 @@
 # Tasks
 
-**Closed on 2027-01-02 without a result.** Neither comparison passed and the on-demand pool stays at one slot. [simplify-studio-rules](../../simplify-studio-rules/proposal.md) explains why. The unchecked tasks stay unchecked and will not run.
+**Closed on 2027-01-02 without a result.** Neither comparison passed and the on-demand pool stays at one slot. [use-runscaler-on-studio](../../use-runscaler-on-studio/proposal.md) explains why. The unchecked tasks stay unchecked and will not run.
 
 Nothing here may start until the [one-slot change](../2027-01-02-add-resource-aware-runner-routing/tasks.md) records go at [R8](../2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go). Task IDs R2 and R7 come from that change, and their text and records moved here. The records are live evidence unless a paragraph says offline.
 

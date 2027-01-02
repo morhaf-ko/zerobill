@@ -14,11 +14,16 @@ When the same runners carry the primary and the fallback label, the service SHAL
 - **WHEN** a job has waited on the primary label past the queue timeout and no hosted tier has free minutes
 - **THEN** new jobs queue on the fallback label and the same runners finish them
 
-### Requirement: Bound local CI by a fixed size
+### Requirement: Bound local CI and release its memory
 
-A Mac shared with AI work SHALL run its CI in VMs with a fixed number, CPU count and memory size. AI work SHALL NOT wait for CI. The VMs SHALL NOT reach the host, the local network or host credentials, and SHALL serve one owner's private repositories only.
+A Mac shared with AI work SHALL run each CI job in its own VM, deleted after the job, with a fixed limit on the number, CPU count and memory of VMs. It SHALL keep no VM once demand has ended and any configured warm period has passed. AI work SHALL NOT wait for CI. The VMs SHALL NOT reach the host, the local network or host credentials, and SHALL serve private repositories only.
 
 #### Scenario: AI work starts while every runner is busy
 
-- **WHEN** AI work starts while all local runners have a job
-- **THEN** the AI work starts at once and the jobs finish within the VMs' fixed size
+- **WHEN** AI work starts while the maximum number of VMs each run a job
+- **THEN** the AI work starts at once and the jobs finish within the VMs' limits
+
+#### Scenario: There is no work
+
+- **WHEN** no job is assigned and the warm period has passed
+- **THEN** no CI VM exists on the Mac
