@@ -69,12 +69,6 @@ Outside the pilot, hosted-first Linux routes SHALL prefer compatible free hosted
 - **WHEN** a job requires at least 4 GiB and any matching Studio slot cannot guarantee it at full concurrency
 - **THEN** the controller rejects shared enrollment for that route
 
-#### Scenario: Five jobs queue together
-
-- **WHEN** Studio-only mode has exhausted hosted allowances and three healthy Studio slots can serve five eligible queued Linux jobs
-- **THEN** three jobs can overlap on one label and the remaining two wait until capacity returns
-- **AND** all five finish once without intervening variable changes, cancellations or paid fallback
-
 #### Scenario: No safe capacity remains
 
 - **WHEN** Studio-only mode has exhausted hosted capacity and Studio has no available slots

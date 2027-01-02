@@ -6,17 +6,12 @@ Let hosts lend idle resources to CI and reclaim them without interrupting jobs.
 
 ### Requirement: Bound the on-demand Linux trial
 
-Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each of at most three disposable guests. Each guest SHALL serve at most one job. One slot SHALL be the baseline, and a higher count SHALL apply only after its comparison passes.
+Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured overhead for each disposable guest. Each guest SHALL serve at most one job. The qualification SHALL configure one slot. A higher count SHALL require a separately qualified change.
 
 #### Scenario: Cold demand arrives
 
 - **WHEN** Studio can safely advertise capacity but has no verified unmet demand
 - **THEN** keep zero guests until demand arrives and recheck capacity before each start
-
-#### Scenario: Three jobs compete for capacity
-
-- **WHEN** three eligible jobs arrive with sufficient capacity
-- **THEN** count concurrency as proven only if the latest start precedes the earliest finish and each job succeeds once
 
 #### Scenario: Light AI work becomes heavy
 
@@ -24,25 +19,20 @@ Studio SHALL keep zero standby VMs and charge 4 GiB and two CPUs plus measured o
 - **THEN** stop new starts immediately, preserve unstarted assignments and let active jobs finish
 - **AND** withhold the drain receipt until registrations, guests and charges reach zero and memory return is verified
 
-### Requirement: Qualify idle concurrency separately from local pressure
+### Requirement: Decide one slot before any scale-up
 
-One slot SHALL be the proven baseline. The rollout SHALL compare two identical successful jobs on one idle 2-vCPU slot and two idle 1-vCPU slots at the same revision, memory per guest and cache state. Advancement requires both jobs to finish once, overlap on two slots, shorter total elapsed time than one slot and verified cleanup. Three slots SHALL NOT be tested before two slots pass. The separate AI and render trials SHALL retain the 5% limits. The rollout SHALL never interrupt accepted work.
+The qualification SHALL end in a recorded one-slot go or no-go. Go requires the one-slot baseline, verified cleanup, offline and real-guest safety checks including the 4 GiB against 5 GiB comparison, the canary and rehearsed restore, and 20 paired AI and render trials per workload within every 5% limit. The rollout SHALL never interrupt accepted work.
 
-#### Scenario: Two slots are faster without overlap
+#### Scenario: Only offline evidence exists
 
-- **WHEN** the two-slot pair takes less time than the one-slot pair but the second job starts after the first finishes
-- **THEN** the comparison fails, one slot is restored and the blocker is recorded
+- **WHEN** fixture tests pass but a live gate has no recorded result
+- **THEN** the gate stays open and the decision is not go
 
-#### Scenario: Capacity disappears during the idle test
+#### Scenario: Every gate passes
 
-- **WHEN** local work interrupts the trial or a job is cancelled
-- **THEN** record an inconclusive comparison, preserve accepted work, restore the last proven capacity and do not promote the configuration
-
-#### Scenario: A comparison fails
-
-- **WHEN** a job fails or runs twice, there is no overlap, the pair is not faster or cleanup cannot be verified
-- **THEN** restore the last proven capacity and record the blocker
-- **AND** never record the comparison as a success
+- **WHEN** all gates pass with zero paid minutes, unchanged routes and one polling scheduler
+- **THEN** go keeps one slot and the pilot repository only
+- **AND** it grants no new route, repository, capacity or live approval
 
 ### Requirement: Give local work priority on Studio
 
@@ -63,7 +53,7 @@ Studio SHALL reserve zero fixed capacity. The host SHALL atomically account for 
 #### Scenario: Standard Linux trial
 
 - **WHEN** Studio has no existing commitments, CPU permits three standard 4 GiB guests and 15, 10, 5 or less than 4 GiB remains for guest RAM after deductions
-- **THEN** the total permitted Linux counts are three, two, one and zero respectively, subject to verified demand
+- **THEN** the budget permits at most three, two, one and zero guests respectively, subject to verified demand and the configured slot count
 
 #### Scenario: Existing guests are partially resident
 

@@ -1,12 +1,14 @@
 # Tasks
 
-Remaining tests come first, in order. Completed evidence follows. Backlog items are in [proposal.md](proposal.md#backlog) and are not tasks.
+This change qualifies one disposable Studio Linux runner: it starts on verified demand, keeps zero standby VMs and returns to zero for AI work. Remaining tests come first, in order. Completed evidence follows. Backlog items are in [proposal.md](proposal.md#backlog) and are not tasks.
+
+Two and three slots are not tasks here. R2, R7 and their records moved unchanged in substance to [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/tasks.md), which starts only after [R8](#r8-one-slot-go-or-no-go) records go. IDs are not renumbered.
 
 Every step records queue time, guest startup, job start, finish, actual runner and cleanup. Change one measured bottleneck at a time. Stop on the first safety failure or after three unsuccessful iterations. A failed comparison restores the last proven capacity, records the blocker and stays unchecked.
 
-## Remaining pilot
+## One-slot qualification
 
-The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and R2, needs a new approval.
+The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It allowed no new credentials, paid jobs or route changes, and required a stop on pressure or uncertain cleanup. Every live step, including an R1 retry and the moved [R2](../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison), needs a new approval.
 
 - [x] R1. Drain Studio, update its host and controller to the build from #89, then run the one-slot baseline in one idle 15-minute window with two read-only full checks on a temporary branch.
   - Pass: both checks succeed once on the pilot runner, times are recorded, and guests and registrations reach zero.
@@ -19,7 +21,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   **Manual cleanup after the rollback.** The operator separately approved cancelling the stranded trial run, and only that run. Before cancelling, the parent thread that coordinates this pilot rechecked that it held one unfinished job with no assignment. Afterwards it verified that the first job was still successful, the other was cancelled without ever being assigned, no runners remained and no workflow was queued, pending, requested, waiting or running. This is recorded from that report. It was a manual step: ZeroBill cancelled nothing, it grants no further cancellation authority and it does not make R1 pass.
 
-  **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or R2 pass and does not complete R3, which follows the windows.
+  **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or [R2](../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison) pass and does not complete R3, which follows the windows.
 
   R1 and R2 stayed unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
 
@@ -32,53 +34,19 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   | First | 06:02:48 | 06:03:01 | 06:03:04 to 06:03:23 |
   | Second | 06:03:47 | 06:03:59 | 06:04:03 to 06:04:21 |
 
-  Cleanup was verified with the checks listed under R2.
-- [ ] R2. Only after R1 passes, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
-  - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
-  - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
-  - Rollback: restore one slot and record the blocker.
-
-  **2027-01-02: stopped before dispatch.** An AI process was detected at 06:06:13 UTC, during the two-slot warmup. The AI hold was retained, and R2 had no jobs or registrations. No two-slot comparison ran, so R2 stays unchecked and the pilot comparison is incomplete.
-
-  Cleanup was verified after both R1 and this attempt: no guests, slot records, registrations, pending runs or temporary branch, and the temporary copy was deleted. The original one slot, launch plists, configs, AI hold and drain receipt were verified. The hosted route stayed `ubuntu-latest`.
-
-  **2027-01-02: two-slot attempt without concurrency.** The run used `df95214` with two slots of 1 CPU and 4 GiB each and two identical checks. Both queued at 06:26:42 UTC and succeeded once. Times are UTC.
-
-  | Check | Guest starting | Configured observed | Job ran |
-  | --- | --- | --- | --- |
-  | First | 06:26:55 | 06:27:06 | 06:27:10 to 06:27:27 |
-  | Second | 06:27:47 | 06:27:58 | 06:28:02 to 06:28:20 |
-
-  The pair took 98 seconds, against 125 in R1. The jobs did not overlap: 35 seconds separate the first finish from the second start. This shows no concurrency and supports no speed claim, so R2 stays unchecked. While one was held, the host reported memory and attribution. The evidence does not show the exact limiting quantity.
-
-  **Offline review of that hold: no fault proven, no code change.** This reads the code at the #93 revision and replays it on the synthetic Mac. Nothing ran on Studio.
-
-  - **Demand was real.** `memory` is reported only for a queued job that no guest has claimed. Both jobs queued at once, and the second guest started 20 seconds after the first job finished.
-  - **`attribution` is expected at guest transitions.** Conservative accounting allows another start beside a running guest only once its runner is online and until its job ends. While the guest boots or exits, further starts wait. This is a deliberate gate, not a defect.
-  - **`memory` follows the [conservative budget](../../../docs/studio-attribution.md#capacity-cost).** A second start needs idle available memory of at least `M + B + 2c + r + max(D, k·r)`: OS margin `M`, background VM reservations `B`, full charge `c` per guest including overhead, the first guest's resident memory `r`, declared growth `D`, and `k = max(1, horizon / history span)`. This assumes no other local rise. The guest's `r` counts in available memory and again as measured growth, on top of its full charge. With history shorter than the horizon, the rise is scaled up further. A temporary replay with one guest holding 4 GiB, no background VM and `k` of about 3 refused the second start with `memory`. With `k` of 1 the same host started it.
-  - **Not known.** The run recorded no available memory, growth, history span or `r`, so it cannot show whether the second slot lacked room or only appeared to. Removing any term without a proven `r` could admit into memory that does not exist, so the gates stay.
-
-  **Read-only follow-up on the idle host.** Reported by the thread that coordinates this pilot. The preflight was clear with zero guests. Available memory was between `M + B + 2c + D` and `M + B + 3c + max(D, c)`, so the result is inconclusive about the held tick. The retained event order showed `attribution` both before and after the `memory` refusal.
-
-  **2027-01-02: diagnostic window stopped by an AI process.** One window ran with the host at `235c2fd` (#95), the #89 baseline controller and two slots of 1 CPU and 4 GiB each. Both checks queued at 07:46:12 UTC. The first guest was starting at 07:46:28 and observed configured at 07:46:39, and its job ran from 07:46:44 to 07:47:06 and succeeded. An AI process at 07:47:43 stopped the test before a second guest started.
-
-  - **With the first charge held,** the `memory` refusal would still have been 7275 MiB short with no forecast growth above the fixed reservations. Forecast growth alone therefore cannot explain it.
-  - **After the first charge was released,** a refusal with zero guests was 1245 MiB short. That decision would have fit without projected growth.
-  - **Not known.** These figures do not show physical memory exhaustion or a defect.
-
-  Cleanup was verified: no guests, registrations, charges or pending jobs, and the temporary branch and copy were removed. Only the unassigned job was cancelled. The original builds and configs, the AI drain receipt, one configured slot, the unchanged hosted route and zero paid usage were verified. Only one job ran, so this supports no speed claim and R2 stays unchecked. No further unchanged retry.
+  Cleanup was verified with the checks listed in the [moved R2 record](../qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison).
 - [x] R3. Clean up after the windows and restore one slot and the AI hold.
   - Pass: the temporary branch is gone, guests, registrations and charges are zero, one slot and the AI hold are verified, and routes are unchanged.
   - Stop: any guest, registration or charge cannot be accounted for.
   - Rollback: keep the AI hold closed, retain the charges and report the blocker. Never force a guest down.
 
   **2027-01-02: cleanup passed.** The timed rollback was disarmed after the restore. Verification found zero guests, slot records, registrations and pending jobs, with the temporary branch and base copy gone. The original configs, launch plists and one slot, the AI hold and a fresh drain receipt were verified. The hosted route was unchanged and paid usage was zero.
-- [ ] R4. Finish the offline safety checks. Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown. Compare 4 GiB Studio guests with the 5 GiB baseline and reject routes whose minimum a matching slot cannot guarantee at full concurrency. Test disabled-by-default conservative accounting with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return. Verify Immich and Colima in separate Lima homes, including no Colima autostart, the single-VM case, and that a missing VM, changed disk device or inode, size or autostart identifier, changed process, restart, name overlap or competing CI autostart blocks admission. Test growth reservation and that matching counts alone release nothing.
-  - Pass: `go vet ./...` and `go test -race ./...` cover each case.
+- [ ] R4. Finish the safety checks, offline first and then on a real guest. Supervise one-job registrations with verified scope and isolated caches. Test credential and network isolation, denied host access, racing withdrawals, job completion and quarantine on ambiguous shutdown. Compare 4 GiB Studio guests with the 5 GiB baseline and reject routes whose minimum a matching slot cannot guarantee at full concurrency. Test disabled-by-default conservative accounting with one, two and three guests, simultaneous requests, an unrelated VM, missing or stale evidence, pressure, AI drains and memory return. Verify Immich and Colima in separate Lima homes, including no Colima autostart, the single-VM case, and that a missing VM, changed disk device or inode, size or autostart identifier, changed process, restart, name overlap or competing CI autostart blocks admission. Test growth reservation and that matching counts alone release nothing.
+  - Pass: `go vet ./...` and `go test -race ./...` cover each offline case, and both live gates below are recorded.
   - Stop: any case admits unsafe work or releases an unproven charge.
   - Rollback: keep one slot and conservative accounting disabled where it is not yet proven.
 
-  **Offline evidence by clause.** No case admitted unsafe work or released an unproven charge. Tests are named without their `Test` prefix. Packages are under `internal/`.
+  **Offline evidence by clause (fixtures only, nothing live).** No case admitted unsafe work or released an unproven charge. Tests are named without their `Test` prefix. Packages are under `internal/`.
 
   | Clause | Tests |
   | --- | --- |
@@ -96,10 +64,10 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   | Two Tart slots, one exiting while the other runs | `hostmeter`: `TartReleasesOnlyTheExitedCloneOfTwo`. `supervisor`: `ConservativeAccountingWaitsForAGenuineRelease` |
   | Growth reservation; matching counts release nothing | `hostmeter`: `TartReservesBothLimaHomes`, `StudioLendsBesideADeclaredBackgroundVM`, `DarwinConservativeAccountingReleasesByNoCount`, `DarwinVouchesForNoRunningVMByCounts`, `TartChargeUntilExit` |
 
-  **Why R4 stays unchecked.**
+  **Live gates still open, so R4 stays unchecked.** Neither has live evidence, and each needs approval.
   - "Compare 4 GiB Studio guests with the 5 GiB baseline": no recorded comparison exists. The fixtures fix guest sizes and cannot measure one against the other. It needs a measured run, or an operator decision to change the clause.
-  - Isolation on a real guest: the tests pin flags and wiring only. The [assignment trial](../../../docs/testing.md#studio-linux-assignment-trial) required host, LAN and IPv6 denial from inside its one passing job. No record covers denied host files, credentials or management sockets, or caches across two real jobs. This is outside the `go test` pass condition and remains a live gate.
-- [ ] R5. Verify the fixed-slot canary on Studio. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare a timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff.
+  - Isolation on a real guest: the tests pin flags and wiring only. The [assignment trial](../../../docs/testing.md#studio-linux-assignment-trial) required host, LAN and IPv6 denial from inside its one passing job. No record covers denied host files, credentials or management sockets, or caches across two real jobs. This is outside what `go test` can show and remains a live gate.
+- [ ] R5. Verify the one-slot canary on Studio. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare a timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff.
   - Pass: listeners, startup files, DHCP, privileges and repository routes are verified after the canary and after a rehearsed restore.
   - Stop: an unverified VM, a competing autostart or conflicting disk ownership.
   - Rollback: restore the previous listeners, startup settings and routing without stopping background services.
@@ -107,13 +75,14 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
   - Rollback: close admission, let accepted jobs finish and restore the AI hold.
+  - Scope: these trials run at one slot and qualify one slot only.
 
-  **Partial evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
-- [ ] R7. Only after R2, R4, R5 and R6 pass, test three slots with five paired five-job bursts and hosted allowances exhausted.
-  - Pass: three jobs overlap, two wait, all five finish once, throughput improves, p95 queue time is no worse and no paid minutes are used.
-  - Stop: any safety failure or three unsuccessful iterations.
-  - Rollback: restore two slots and record the blocker.
-- [ ] R8. Record the pilot's go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
+  **Partial live evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
+### R8: one-slot go or no-go
+
+- [ ] R8. Record an explicit one-slot go or no-go with timings, the proven capacity and open blockers. Run `openspec validate --all --strict`.
+  - Go: R1, R3, R4, R5 and R6 passed. One slot and the one pilot repository stay. No route, repository or capacity is promoted. Only then may [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/tasks.md) start, with its own approvals.
+  - No-go: any of them failed or is unproven. Name each blocker. The follow-up stays closed.
   - Pass: the record matches the evidence above and routes, the sole polling scheduler and zero paid minutes are verified.
   - Stop: evidence for a claimed result is missing.
   - Rollback: keep the last proven capacity and record no-go.
@@ -133,15 +102,6 @@ Fixture results alone do not qualify live use.
   **Earlier warm trial rejected.** Run `go test -race ./internal/registration -run TestSupervisorDrainAcrossAssignmentAndRestart`. A demand-started listener stayed idle after its queue cleared. The loopback service exposed job 8 during SDK removal and returned 204. After the supervisor, Linux host and registrar reopened their records, the guest kept running. The fixture reported completion. The ledger recorded one served attempt. Job 9 queued again without a replacement. The charge stayed while the probe reported 512 MiB. At zero the supervisor acknowledged the drain with no registrations, guests or charges left.
 
   The fixture supplies the completion and memory samples. It cannot prove exactly-once execution or rule out an assignment hidden until after shutdown. The [SDK removal contract](../../../docs/sdk-withdrawal.md#what-it-rests-on) gives no such guarantee. Keep zero standby and wait for natural exit and deregistration unless the service can prove that removal excludes racing assignments.
-
-### Idle comparisons so far
-
-None of these qualifies concurrency.
-
-- The earlier sequential sleep jobs did not overlap, and the cancelled Node pair never started.
-- One idle slot (task 2.5a below) completed two Node jobs in 140 seconds.
-- Two slots completed the same pair in 105 seconds. Both jobs passed once, but the second started 20 seconds after the first finished. GitHub API timeouts delayed cleanup. Both guests and registrations cleared.
-- The latest full checks both succeeded. One slot took 119 seconds and two took 84 seconds. The second job started 13 seconds after the first ended, so the shorter time does not prove overlap. One slot stays as rollback.
 
 ### Implementation and offline checks
 

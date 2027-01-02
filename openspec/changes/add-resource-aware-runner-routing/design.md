@@ -6,7 +6,7 @@ ZeroBill 0.15 selects repository variables. An online primary remains usable unt
 
 ## Goals / Non-Goals
 
-Finish one private Linux pilot on Studio. Keep verified polling, zero standby VMs and free hosted fallback. Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee a fourth job runs on a particular host or that active jobs release memory instantly.
+Qualify one disposable Studio Linux runner for one private repository: start it on verified demand, keep zero standby VMs and return to zero guests for AI work. Keep verified polling and free hosted fallback. Running two or three at once is a separate change, [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/design.md), which depends on this one's [R8 go](tasks.md#r8-one-slot-go-or-no-go). Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee that active jobs release memory instantly.
 
 ## Decisions
 
@@ -48,7 +48,7 @@ Enroll repositories explicitly after inventorying all consumers including reusab
 
 Reuse provider pauses, existing 15-minute hosted switching hold, quota comparison and verified writes. An exhausted or unsafe tier loses eligibility immediately. A zero reserve permits using the last included minutes only with verified provider-side blocking of paid work. Attribute usage to the actual billing account and period. Never pool unrelated allowances or multiply a shared subscription. Serialize shared billing claims or disable that provider for additional owners. Deduct outstanding estimates once and reconcile them against reported usage. Treat missing provider entitlement, unknown job cost or stale usage as ineligible for new hosted work. A failed required read still blocks writes. Alert on stale hosted variables since an old value can remain live. A hard spending block can reject a queued job. Preserve the existing guarded recovery path and report ineligible runs. No silent retries or new paid routes.
 
-Studio serves the local Linux label. GitHub can assign any compatible idle listener, so require every matching slot to guarantee the job minimum at full concurrency. With hosted allowances exhausted and three healthy slots, the first three of five compatible jobs can overlap. The remaining two wait on the same label until slots return. If Studio is drained or unavailable, start nothing. Keep an eligible local queue even at zero warm slots. Use the waiting route for future selections when local work is prohibited. A hosted allowance reset affects future selections only. Preserve existing grace periods, verified replacements, journal and eligibility checks. Saturation, sleeping guests and pressure alone never trigger recovery cancellation.
+Studio serves the local Linux label. GitHub can assign any compatible idle listener, so require every matching slot to guarantee the job minimum at full concurrency. Jobs beyond the free slots wait on the same label until slots return. If Studio is drained or unavailable, start nothing. Keep an eligible local queue even at zero warm slots. Use the waiting route for future selections when local work is prohibited. A hosted allowance reset affects future selections only. Preserve existing grace periods, verified replacements, journal and eligibility checks. Saturation, sleeping guests and pressure alone never trigger recovery cancellation.
 
 Select Studio alone explicitly. Reuse the controller, authenticated leases and polling. Pin only Studio’s certificate, reject a second host or a conflicting mode and isolate dispatch state by mode. Require a fresh Studio guarantee after controller startup or a host reboot. Do not query Casa, count infrastructure jobs or require a Casa report. Remove the Casa memory ceiling only for this mode. Keep the existing two-host default and dedicated Casa-only option intact for legacy installations. Legacy deployments keep their restricted routes, infrastructure reservations, two-container 5 GiB ceiling, pressure checks and separate approval and benchmark for a third lightweight slot. A missing pin never selects a different mode.
 
@@ -73,7 +73,7 @@ With background VMs running, releasing a CI guest needs positive proof: the gues
 | Heavy Linux | 6 GiB | 3 | Measured build need, capped by the same budget |
 | macOS ARM64 | 8 or 10 GiB | 4 | One disposable guest for unsigned builds and simulator tests |
 
-The pilot uses only the Standard Linux row. The other rows are backlog. Charge measured VM overhead on top. Trial Apple overhead starts at 2 GiB and one CPU. The disabled runner profile currently models 12 GiB plus overhead. Keep it as a comparison and require a reviewed configuration change before activation. Test 10 GiB first, then 8 GiB. If both fail, defer activation pending sizing review. Never shrink a running VM.
+This change configures one slot on the Standard Linux row. The other rows are backlog. The counts below are admission arithmetic, covered offline under R4, not a configured or qualified capacity. Charge measured VM overhead on top. Trial Apple overhead starts at 2 GiB and one CPU. The disabled runner profile currently models 12 GiB plus overhead. Keep it as a comparison and require a reviewed configuration change before activation. Test 10 GiB first, then 8 GiB. If both fail, defer activation pending sizing review. Never shrink a running VM.
 
 With no existing commitments and 15 GiB safely available after Linux overhead, three standard guests fit if six CPUs are available. With 10 GiB, two fit. With less than 4 GiB, no standard guest fits. A 10 GiB Apple guest plus 2 GiB overhead leaves 3 GiB from a 15 GiB budget before Linux overhead. It cannot coexist with a standard guest there. Cap Linux at three, macOS at one, and enforce the combined CPU and memory envelope even when both owners request work simultaneously. Untrusted jobs cannot request arbitrary sizes. Start with a uniform standard pool. Add other sizes only with verified class-specific matching, otherwise GitHub could send a build to a small guest.
 
@@ -93,11 +93,9 @@ Replace unconditional VM boot with supervisor startup only during approved activ
 - Kubernetes would still need local admission for native Mac workloads.
 - A later route change cannot move a queued job. Report aging work and verify the hosted-only infrastructure queue separately.
 
-## Pilot comparison
+## One-slot baseline
 
-Use the same application commit, two identical read-only full checks on a temporary branch, clean caches and 4 GiB per guest. Run them first on one 2-vCPU slot, then on two 1-vCPU slots. Use the same host, background services, network policy and spending blocks. Verify the workflow hashes on the host and controller before dispatch. Start only with no active AI or render workload, normal pressure and enough measured capacity. Record the time from dispatch to the last completion, each job's queue time, guest startup, start, finish and actual runner, the overlap of the two job intervals and the time to zero guests and registrations. Compare the setups as a whole. A single pair can show overlap but cannot establish a sustained throughput gain.
-
-Two slots pass only if both jobs succeed once, their intervals overlap, the pair finishes sooner than on one slot and cleanup is verified. An earlier sequential sleep test, an interrupted Node pair and later runs without overlap do not qualify. If local demand returns, record the interruption, drain safely and exclude the run.
+[R1](tasks.md#one-slot-qualification) is the baseline: two identical read-only full checks of one application commit on a temporary branch, clean caches, one 2-vCPU slot with 4 GiB. It passed on 2027-01-02. The two-slot comparison against it is in the [follow-up design](../qualify-studio-runner-concurrency/design.md#two-slot-comparison).
 
 ## Closed live approval
 
@@ -114,8 +112,10 @@ Its limits were: no new credentials, paid jobs or route changes, stop on pressur
 
 ## Rollout and rollback
 
-Run fixture tests before live steps and preserve billing blocks throughout. Test three slots only after two pass, with at least five paired five-job batches against v0.15 with equivalent caches and hosted tiers exhausted. Require three overlapping jobs in each healthy batch, two queued jobs that finish as slots return, all five finishing once, higher median successful jobs per hour and no worse p95 queue time. Measure cold starts separately.
+Run fixture tests before live steps and preserve billing blocks throughout. Offline results cover code paths only. They never stand in for the live gates in R4, R5 and R6.
 
 Test local priority with 20 paired runs per AI and render workload against CI disabled, including drain wait. Require at most 5% worse p95 time, Immich and Colima service latency and hosted infrastructure queue p95 within 5% of baseline, no OOM, persistent swap growth, interrupted jobs or paid minutes, and zero guests after idle cleanup.
+
+[R8](tasks.md#r8-one-slot-go-or-no-go) then records go or no-go for one slot.
 
 **Rollback.** Freeze new enrollment, keep verified routes with the same owner writer, serve queued labels until clear, drain the affected guests and restore the last proven capacity and prior supervision. Preserve pauses, recovery records and billing blocks. Escalate stranded jobs without cancelling them.
