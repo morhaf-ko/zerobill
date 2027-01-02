@@ -1,6 +1,6 @@
 # Tasks
 
-Nothing here may start until the [one-slot change](../add-resource-aware-runner-routing/tasks.md) records go at [R8](../add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go). Task IDs R2 and R7 come from that change, and their text and records moved here. The records are live evidence unless a paragraph says offline.
+Nothing here may start until the [one-slot change](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md) records go at [R8](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go). Task IDs R2 and R7 come from that change, and their text and records moved here. The records are live evidence unless a paragraph says offline.
 
 Every step records queue time, guest startup, job start, finish, actual runner and cleanup. Change one measured bottleneck at a time. Stop on the first safety failure or after three unsuccessful iterations. A failed comparison restores the last proven capacity, records the blocker and stays unchecked.
 
@@ -10,7 +10,7 @@ A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted be
 
 ## R2: two-slot comparison
 
-- [ ] R2. Only after the one-slot change's [R8](../add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go) records go, with R1 passed, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
+- [ ] R2. Only after the one-slot change's [R8](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go) records go, with R1 passed, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
   - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
   - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
   - Rollback: restore one slot and record the blocker.
@@ -58,6 +58,6 @@ A pass in R2 or R7 qualifies idle concurrency only. The count is not accepted be
 None of these qualifies concurrency.
 
 - The earlier sequential sleep jobs did not overlap, and the cancelled Node pair never started.
-- One idle slot ([task 2.5a](../add-resource-aware-runner-routing/tasks.md#implementation-and-offline-checks)) completed two Node jobs in 140 seconds.
+- One idle slot ([task 2.5a](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#implementation-and-offline-checks)) completed two Node jobs in 140 seconds.
 - Two slots completed the same pair in 105 seconds. Both jobs passed once, but the second started 20 seconds after the first finished. GitHub API timeouts delayed cleanup. Both guests and registrations cleared.
 - The latest full checks both succeeded. One slot took 119 seconds and two took 84 seconds. The second job started 13 seconds after the first ended, so the shorter time does not prove overlap. One slot stays as rollback.

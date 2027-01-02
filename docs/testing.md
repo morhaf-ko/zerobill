@@ -511,7 +511,7 @@ stayed inactive and the host account received `closed` for `release zb-1`.
 
 ## Pilot stop record
 
-Use this for [R1](../openspec/changes/add-resource-aware-runner-routing/tasks.md#one-slot-qualification) and [R2](../openspec/changes/qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison) on Studio with the #89 build. Its `host run` lines carry
+Use this for [R1](../openspec/changes/archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification) and [R2](../openspec/changes/qualify-studio-runner-concurrency/tasks.md#r2-two-slot-comparison) on Studio with the #89 build. Its `host run` lines carry
 no time and `pressure` does not say which condition fired, so the pilot's
 existing external loop records why it stops. Replace that loop's combined test
 with `guard`. This adds no second monitor and changes no condition. Each live

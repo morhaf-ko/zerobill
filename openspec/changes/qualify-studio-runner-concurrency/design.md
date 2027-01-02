@@ -2,7 +2,7 @@
 
 ## Context
 
-The [one-slot design](../add-resource-aware-runner-routing/design.md) owns the architecture, routing, budget, drain and rollback rules. They apply here unchanged. This document adds only what two and three slots need.
+The [one-slot design](../archive/2027-01-02-add-resource-aware-runner-routing/design.md) owns the architecture, routing, budget, drain and rollback rules. They apply here unchanged. This document adds only what two and three slots need.
 
 ## Goals / Non-Goals
 
@@ -10,9 +10,9 @@ Decide with live evidence whether Studio can run two, then three, disposable one
 
 ## Preconditions for the next window
 
-1. The one-slot change records go at [R8](../add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go).
+1. The one-slot change records go at [R8](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#r8-one-slot-go-or-no-go).
 2. R2 has had three windows without a passing comparison ([records](tasks.md#r2-two-slot-comparison)). Reconsider the architecture first: decide whether the [conservative budget](../../../docs/studio-attribution.md#capacity-cost) can admit a second guest on this host at all. Record the decision and the relevant input that changes. Never repeat a window unchanged. Never remove a budget term without proof of what it charges.
-3. A new live approval. The [earlier one](../add-resource-aware-runner-routing/design.md#closed-live-approval) is closed. A request keeps its limits: no new credentials, paid jobs or route changes, stop on pressure or uncertain cleanup, and a new approval for anything else.
+3. A new live approval. The [earlier one](../archive/2027-01-02-add-resource-aware-runner-routing/design.md#closed-live-approval) is closed. A request keeps its limits: no new credentials, paid jobs or route changes, stop on pressure or uncertain cleanup, and a new approval for anything else.
 
 The request also settles how many local-priority trials a higher count needs ([open question](#open-questions)).
 
@@ -30,7 +30,7 @@ Test three slots only after two pass, with at least five paired five-job batches
 
 ## Rollout and rollback
 
-Run fixture tests before live steps and preserve billing blocks throughout. A failed R2 restores one slot. A failed R7 restores the last count accepted for use beside local work. Otherwise follow the [one-slot rollback](../add-resource-aware-runner-routing/design.md#rollout-and-rollback).
+Run fixture tests before live steps and preserve billing blocks throughout. A failed R2 restores one slot. A failed R7 restores the last count accepted for use beside local work. Otherwise follow the [one-slot rollback](../archive/2027-01-02-add-resource-aware-runner-routing/design.md#rollout-and-rollback).
 
 ## Risks / Trade-offs
 
@@ -39,4 +39,4 @@ Run fixture tests before live steps and preserve billing blocks throughout. A fa
 
 ## Open Questions
 
-- [R6](../add-resource-aware-runner-routing/tasks.md#one-slot-qualification) measures local priority at one slot. How many paired AI and render trials must repeat at two and three slots? Settle this in the first live approval request. Until then a higher count is not accepted for use beside local work.
+- [R6](../archive/2027-01-02-add-resource-aware-runner-routing/tasks.md#one-slot-qualification) measures local priority at one slot. How many paired AI and render trials must repeat at two and three slots? Settle this in the first live approval request. Until then a higher count is not accepted for use beside local work.

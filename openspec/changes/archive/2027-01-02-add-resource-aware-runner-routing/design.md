@@ -6,7 +6,7 @@ ZeroBill 0.15 selects repository variables. An online primary remains usable unt
 
 ## Goals / Non-Goals
 
-Qualify one disposable Studio Linux runner for one private repository: start it on verified demand, keep zero standby VMs and return to zero guests for AI work. Keep verified polling and free hosted fallback. Running two or three at once is a separate change, [qualify-studio-runner-concurrency](../qualify-studio-runner-concurrency/design.md), which depends on this one's [R8 go](tasks.md#r8-one-slot-go-or-no-go). Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee that active jobs release memory instantly.
+Qualify one disposable Studio Linux runner for one private repository: start it on verified demand, keep zero standby VMs and return to zero guests for AI work. Keep verified polling and free hosted fallback. Running two or three at once is a separate change, [qualify-studio-runner-concurrency](../../qualify-studio-runner-concurrency/design.md), which depends on this one's [R8 go](tasks.md#r8-one-slot-go-or-no-go). Minimize paid usage and idle Studio time while protecting local work. Measure successful completions and tail latency. A high runner count can make builds slower. Avoid repository transfers, public self-hosted CI, signing keys, forced job cancellation and a new cluster. The controller cannot guarantee that active jobs release memory instantly.
 
 ## Decisions
 
@@ -14,15 +14,15 @@ Qualify one disposable Studio Linux runner for one private repository: start it 
 
 | Option | When free minutes last | When they run out | Effect on Studio | Decision |
 | --- | --- | --- | --- | --- |
-| Hosted CI only, with a spending block | Jobs run at no cost | Private jobs stop until the allowance resets | None | The baseline, and enough if no shortfall appears |
-| Existing polling with one Studio slot | The same hosted routes | New jobs can wait for the Studio slot | AI work can wait for a running job. R6 failed | Keep as built and do not extend |
+| Hosted CI only, with a spending block | Jobs run at no cost | Private jobs stop until the allowance resets | None | The baseline. Not enough for the owner with a [shortfall](tasks.md#usage-check-before-more-runner-work) |
+| Existing polling with one Studio slot | The same hosted routes | New jobs can wait for the Studio slot | Unexpected AI work waits for a running job | Keep. One slot is [qualified](tasks.md#r8-one-slot-go-or-no-go) |
 | GitHub scale sets | The same hosted routes | The same Studio slot | The same wait for a running job | [No-go](#native-scale-set-client-no-go): a lost acquisition reply cannot be resolved |
 
 Scale sets could start jobs sooner, but they add no free minutes and do not shorten a drain.
 
-**Freeze.** Do no further runner work until [R9](tasks.md#usage-check-before-more-runner-work) is complete for every owner and shows a shortfall for at least one. This covers new R5 and R6 windows, scaling and the backlog. Missing months are unknown and do not lift the freeze. A shortfall only allows the operator to consider the next step, which still needs its own approval. If no owner has a shortfall, hosted CI alone meets the need and the operator decides whether to close this change.
+**Freeze.** Further runner work was frozen until [R9](tasks.md#usage-check-before-more-runner-work) was complete for every owner and showed a shortfall for at least one. It did on 2027-01-02. That only allows the operator to consider a next step, such as scaling or a backlog item, which still needs its own approval.
 
-### Frozen pilot architecture
+### Pilot architecture
 
 Keep the current architecture: one scheduler (the existing polling controller), one private Linux test repository and disposable one-job guests on Studio. Add no component during the pilot. For every job record queue time, guest startup, job start, finish and cleanup. Change one measured bottleneck at a time and repeat the same comparison. Stop on the first safety failure, or after three unsuccessful iterations and reconsider the architecture.
 
@@ -74,7 +74,7 @@ If no hosted provider is available while Studio is held for AI work, keep the ho
 
 A failed required read still blocks writes, so a variable can stay on a hosted label. The existing warning covers this. Only the provider's spending block prevents a charge then.
 
-`run` reads the controller's config and not its state, so it cannot see a Studio hold. The operator checks the hold by hand with the existing [planned session checks](../../../docs/local-drain.md#planned-sessions-with-hosted-ci). This adds no telemetry or combined report.
+`run` reads the controller's config and not its state, so it cannot see a Studio hold. The operator checks the hold by hand with the existing [planned session checks](../../../../docs/local-drain.md#planned-sessions-with-hosted-ci). This adds no telemetry or combined report.
 
 Studio serves the local Linux label. GitHub can assign any compatible idle listener, so require every matching slot to guarantee the job minimum at full concurrency. Jobs beyond the free slots wait on the same label until slots return. If Studio is drained or unavailable, start nothing. Keep an eligible local queue even at zero warm slots. Use the waiting route for future selections when local work is prohibited. A hosted allowance reset affects future selections only. Preserve existing grace periods, verified replacements, journal and eligibility checks. Saturation, sleeping guests and pressure alone never trigger recovery cancellation.
 
@@ -111,7 +111,7 @@ Sample macOS pressure, compression, swap growth, CPU headroom, I/O and declared 
 
 | Request | What happens | What it still needs |
 | --- | --- | --- |
-| Planned | The operator takes one [session drain](../../../docs/local-drain.md#planned-sessions-with-hosted-ci), gets its receipt before AI work is ready and holds it until the session ends | A fresh receipt for every nested launch |
+| Planned | The operator takes one [session drain](../../../../docs/local-drain.md#planned-sessions-with-hosted-ci), gets its receipt before AI work is ready and holds it until the session ends | A fresh receipt for every nested launch |
 | Unexpected | AI work is ready before a session receipt exists. Admission closes at once, and the work waits for any running job | The same fresh receipt |
 
 This split is for procedure and measurement. It adds no setting or priority, and neither type skips a safety check or interrupts an accepted job.
@@ -140,7 +140,7 @@ Replace unconditional VM boot with supervisor startup only during approved activ
 
 ## One-slot baseline
 
-[R1](tasks.md#one-slot-qualification) is the baseline: two identical read-only full checks of one application commit on a temporary branch, clean caches, one 2-vCPU slot with 4 GiB. It passed on 2027-01-02. The two-slot comparison against it is in the [follow-up design](../qualify-studio-runner-concurrency/design.md#two-slot-comparison).
+[R1](tasks.md#one-slot-qualification) is the baseline: two identical read-only full checks of one application commit on a temporary branch, clean caches, one 2-vCPU slot with 4 GiB. It passed on 2027-01-02. The two-slot comparison against it is in the [follow-up design](../../qualify-studio-runner-concurrency/design.md#two-slot-comparison).
 
 ## Closed live approval
 
@@ -159,7 +159,7 @@ Its limits were: no new credentials, paid jobs or route changes, stop on pressur
 
 Run fixture tests before live steps and preserve billing blocks throughout. Offline results cover code paths only. They never stand in for the live gates in R4, R5 and R6.
 
-Test local priority with 10 planned runs per AI and render workload [paired with CI held](#planned-and-unexpected-ai-requests), including drain wait, and record the unexpected wait separately. Require at most 5% worse p95 time, Immich and Colima service latency and hosted infrastructure queue p95 within 5% of baseline, no OOM, persistent swap growth, interrupted jobs or paid minutes, and zero guests after idle cleanup.
+Test local priority with 10 planned runs per AI and render workload [paired with CI held](#planned-and-unexpected-ai-requests), including drain wait, and record the unexpected wait separately. Require at most 5% worse p95 time, Immich and Colima service latency within 5% of baseline, no OOM, persistent swap growth, interrupted jobs or paid minutes, and zero guests after idle cleanup.
 
 [R8](tasks.md#r8-one-slot-go-or-no-go) then records go or no-go for one slot.
 
