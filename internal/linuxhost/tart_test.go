@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,6 +31,17 @@ func (f tartFixture) TartOwners(_ context.Context, starting bool) (map[string]in
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	return map[string]int{"lane": pid}, err
+}
+
+// These flags are all that keeps a job off the host, its peers and the LAN, and
+// they share no directory with it.
+func TestTartGuestIsIsolated(t *testing.T) {
+	want := []string{"/opt/bin/tart", "run", "lane", "--no-graphics", "--no-audio", "--no-clipboard", "--net-softnet",
+		"--net-softnet-block=@host,@peers,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/4,240.0.0.0/4,out proto tcp port 53,out proto udp port 53,in 0.0.0.0/0",
+		"--net-softnet-allow=out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53"}
+	if got := TartCommand("/opt/bin/tart", "lane").Args; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
 }
 
 func TestTartOneJob(t *testing.T) {
