@@ -1049,6 +1049,16 @@ func TestStudioOnlyRequiresFreshProofAndSharesThreeSlots(t *testing.T) {
 		t.Fatalf("unsampled: %+v", r)
 	}
 	w.hostTick()
+	// A route that needs more than a Studio slot guarantees gets no offer.
+	w.cfg.Needs["linux"] = 1 << 20
+	w.restart()
+	if r := w.steps(4); len(r.Offers) != 0 ||
+		!slices.ContainsFunc(r.Alerts, func(a string) bool { return strings.Contains(a, "cannot guarantee") }) {
+		t.Fatalf("unguaranteed route: %+v", r)
+	}
+	w.guests(0, 0)
+	w.cfg.Needs["linux"] = 4096
+	w.restart()
 	r := w.steps(4)
 	if len(r.Offers) != 3 || r.Offers[second[0]] != Studio {
 		t.Fatalf("offers: %+v", r)

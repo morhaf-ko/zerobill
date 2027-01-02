@@ -501,6 +501,57 @@ func TestTartChargeUntilExit(t *testing.T) {
 
 }
 
+// One clone exits while the other still runs: only the exited one reads zero, and
+// not before its VM process is gone.
+func TestTartReleasesOnlyTheExitedCloneOfTwo(t *testing.T) {
+	const second = "tart-clone-2"
+	v := newVZFixture(t)
+	t.Setenv("TART_HOME", v.tart)
+	disk := filepath.Join(v.tart, "vms", second, "disk.img")
+	v.must(os.Mkdir(filepath.Join(v.tart, "vms", "clean"), 0700))
+	v.must(os.Mkdir(filepath.Dir(disk), 0700))
+	v.must(os.WriteFile(disk, []byte(second), 0600))
+	cfg := darwinConfig(t.TempDir())
+	cfg.ConservativeAccounting, cfg.LimaBase = true, ""
+	cfg.Tart = &linuxhost.Tart{Home: v.tart, Base: "clean", Path: "/opt/bin/tart"}
+	cfg.Slots = []linuxhost.Slot{{Instance: clone, CPUs: 2, MemoryMiB: 4096}, {Instance: second, CPUs: 2, MemoryMiB: 4096}}
+	f := darwinFixture()
+	f.commands["ps"], f.commands["lsof"] = vzCensus(303, 404), v.openPath(303, v.tartDisk())+v.openPath(404, disk)
+	running := map[string]bool{clone: true, second: true}
+	readers := f.readers()
+	run := readers.Run
+	readers.Run = func(ctx context.Context, in []byte, path string, args ...string) ([]byte, error) {
+		if path != cfg.Tart.Path {
+			return run(ctx, in, path, args...)
+		}
+		state := "stopped"
+		if running[args[1]] {
+			state = "running"
+		}
+		return []byte(fmt.Sprintf(`{"OS":"linux","State":"%s","CPU":2,"Memory":4096,"Running":%t}`, state, running[args[1]])), nil
+	}
+	m, err := New(cfg, readers)
+	v.must(err)
+	read := func() (reading, error) { return m.darwin(context.Background()) }
+	got, err := read()
+	v.must(err)
+	if len(got.resident) != 0 || !got.unmeasured[clone] || !got.unmeasured[second] {
+		t.Fatalf("both running: %+v", got)
+	}
+	running[clone] = false
+	f.commands["lsof"] = v.openPath(404, disk)
+	if got, err = read(); err == nil {
+		t.Fatalf("released while the exited clone's process is listed: %+v", got)
+	}
+	f.commands["ps"] = vzCensus(404)
+	got, err = read()
+	v.must(err)
+	held, zero := got.resident[clone]
+	if _, other := got.resident[second]; !zero || held != 0 || other || !got.unmeasured[second] || !got.vmsAccounted {
+		t.Fatalf("one exited: %+v", got)
+	}
+}
+
 func TestTartReservesBothLimaHomes(t *testing.T) {
 	v, other := newVZFixture(t), newVZFixture(t)
 	t.Setenv("TART_HOME", v.tart)
@@ -595,5 +646,37 @@ func TestTartReservesBothLimaHomes(t *testing.T) {
 		if _, err := m.TartOwners(context.Background(), false); err == nil {
 			t.Errorf("cleanup allowed %s", name)
 		}
+	}
+
+	// The second home's VM blocks admission too, not only cleanup.
+	f.commands["ps"] = vzCensus(101, 202)
+	f.commands["lsof"] = v.open(101, primary.Name) + other.open(202, second.Name)
+	for name, change := range map[string]func(listed, pinned *BackgroundVM){
+		"unchanged":    func(*BackgroundVM, *BackgroundVM) {},
+		"wrong home":   func(l, _ *BackgroundVM) { l.LimaHome = v.home },
+		"resized":      func(l, _ *BackgroundVM) { l.MemoryMiB++ },
+		"autostart":    func(l, _ *BackgroundVM) { l.Autostart = "unexpected" },
+		"missing":      func(l, _ *BackgroundVM) { l.Name = "other" },
+		"other disk":   func(_, p *BackgroundVM) { p.Inode++ },
+		"other device": func(_, p *BackgroundVM) { p.Device++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			listed, pinned := *second, *second
+			secondListing = listing(second)
+			bad := cfg
+			bad.AdditionalBackground = &pinned
+			m, err := New(bad, readers)
+			v.must(err)
+			warm(t, m, f)
+			change(&listed, &pinned)
+			secondListing = listing(&listed)
+			advanceTicks(f)
+			_ = m.Collect(context.Background())
+			got, err := m.Sample(context.Background())
+			admits := err == nil && got.VMsAccounted && !got.Autostart
+			if admits != (name == "unchanged") {
+				t.Fatalf("admits %v: %+v, %v", admits, got, err)
+			}
+		})
 	}
 }

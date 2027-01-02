@@ -509,6 +509,112 @@ stayed inactive and the host account received `closed` for `release zb-1`.
   --net-softnet-allow='out proto tcp 1.1.1.1/32 port 53,out proto udp 1.1.1.1/32 port 53,out proto tcp 9.9.9.9/32 port 53,out proto udp 9.9.9.9/32 port 53'
   ```
 
+## Pilot stop record
+
+Use this for R1 and R2 on Studio with the #89 build. Its `host run` lines carry
+no time and `pressure` does not say which condition fired, so the pilot's
+existing external loop records why it stops. Replace that loop's combined test
+with `guard`. This adds no second monitor and changes no condition. Each live
+step still needs its own approval.
+
+`guard` reads three private paths and values from the loop: `LEDGER`, the host
+agent's `ledger.json`, `HOST_LOG`, the file holding `host run`'s standard output,
+and for a window `SWAP_START`, the output of `swap_used` when it opened. It also
+requires `AI_PROJECT_MARKER`, literal text found in the local AI project's command
+path. Set it privately in the loop and do not commit it. Without it, `guard`
+reports `input-unavailable` and does not clear.
+
+```sh
+swap_used() {
+  LC_ALL=C sysctl -n vm.swapusage | sed -n 's/.*used = \([0-9]*\.[0-9]*\)M.*/\1/p'
+}
+
+# guard preflight|window: prints nothing when clear. Returns 1 otherwise.
+guard() {
+  at=$(date -u +%FT%TZ) verdict=STOP bad=0
+  [ "$1" = preflight ] && verdict=HOLD
+  say() { echo "$at $verdict $*"; bad=1; }
+
+  level=$(sysctl -n kern.memorystatus_vm_pressure_level) || level=
+  case $level in
+    1) ;;
+    2 | 4) say "code=memory-level threshold=!=1 reading=$level" ;;
+    *) say "code=input-unavailable input=memory-level" ;;
+  esac
+
+  swap=$(swap_used) || swap=
+  if [ -z "$swap" ]; then
+    say "code=input-unavailable input=swap"
+  elif [ "$1" = window ]; then
+    case $SWAP_START in
+      '' | *[!0-9.]*) say "code=input-unavailable input=swap-start" ;;
+      *) awk -v now="$swap" -v start="$SWAP_START" 'BEGIN { exit !(now > start) }' &&
+        say "code=swap-growth threshold=>${SWAP_START}M reading=${swap}M" ;;
+    esac
+  fi
+
+  case $(jq -r '.Recovering | if type == "boolean" then . else error("type") end' "$LEDGER" 2>/dev/null) in
+    false) ;;
+    true) say "code=ledger-recovering threshold=true reading=true" ;;
+    *) say "code=input-unavailable input=ledger" ;;
+  esac
+
+  [ -n "$AI_PROJECT_MARKER" ] || say "code=input-unavailable input=ai-project-marker"
+
+  # Match the whole command path: the LTX executable is named just "python".
+  if procs=$(LC_ALL=C ps -axww -o pcpu=,rss=,comm=) && [ -n "$procs" ]; then
+    printf '%s\n' "$procs" | AI_PROJECT_MARKER=$AI_PROJECT_MARKER LC_ALL=C awk -v at="$at" -v verdict="$verdict" '
+      BEGIN { marker = ENVIRON["AI_PROJECT_MARKER"] }
+      function see(label, rule) {
+        n[label]++; limit[label] = rule
+        if ($1 + 0 > cpu[label]) cpu[label] = $1 + 0
+        if ($2 + 0 > rss[label]) rss[label] = $2 + 0
+      }
+      /[.]venv.*python/ { see("venv-python", "present") }
+      marker != "" && index($0, marker) { see("ai-project", "present") }
+      /Twinmotion/ { see("twinmotion", "present") }
+      /ComfyUI/ { see("comfyui", "present") }
+      /mlx/ { see("mlx", "present") }
+      /Blender/ && ($1 > 5 || $2 > 1000000) { see("blender", "cpu>5|rss_kib>1000000") }
+      END {
+        for (label in n) {
+          printf "%s %s code=ai-process name=%s threshold=%s count=%d max_cpu=%.1f max_rss_kib=%d\n",
+            at, verdict, label, limit[label], n[label], cpu[label], rss[label]
+          hit = 1
+        }
+        exit hit
+      }' || bad=1
+  else
+    say "code=input-unavailable input=processes"
+  fi
+
+  # The supervisor's own reason is context, not one of the triggers above.
+  if [ "$bad" = 1 ]; then
+    last=$(grep '"event":"tick"' "$HOST_LOG" 2>/dev/null | tail -n 1)
+    reason=$(printf '%s\n' "$last" | sed -n 's/.*"reason":"\([a-z ]*\)".*/\1/p' | tr ' ' -)
+    [ -n "$last" ] || reason=unavailable
+    echo "$at INFO supervisor_reason=${reason:-none}"
+  fi
+  return "$bad"
+}
+```
+
+- **Preflight:** run `guard preflight` until it prints nothing. A `HOLD` is not a
+  stop. In particular, wait out `ledger-recovering` and do not edit the ledger.
+  Then set `SWAP_START=$(swap_used)` and dispatch.
+- **Window:** call `guard window` from the existing loop at its existing
+  interval. On the first nonzero return, append its lines to the private pilot
+  record and run the existing drain first. Never stop or kill a job or guest.
+- **Other stops:** the loop's conditions do not replace R1's and R2's. Record
+  uncertain drain or cleanup, a failed or repeated check and the end of the
+  window as they happen, with `date -u`.
+
+The output holds fixed codes, UTC times and readings, never paths, arguments or
+the marker.
+`supervisor_reason` comes from the last `tick` line and has no time of its own,
+so it says what the supervisor last reported, not why the loop stopped. If no
+`STOP` line explains a stop, record it as unattributed.
+
 ## Apple guest gates
 
 No Apple host driver ships, and no command starts an Apple guest. The tests in

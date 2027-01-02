@@ -17,7 +17,13 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
 
   Rollback verified, which does not pass the comparison: prior binaries, one slot and the AI hold restored, zero guests and registrations, temporary branch removed and hosted route unchanged.
 
+  **Manual cleanup after the rollback.** The operator separately approved cancelling the stranded trial run, and only that run. Before cancelling, the parent thread that coordinates this pilot rechecked that it held one unfinished job with no assignment. Afterwards it verified that the first job was still successful, the other was cancelled without ever being assigned, no runners remained and no workflow was queued, pending, requested, waiting or running. This is recorded from that report. It was a manual step: ZeroBill cancelled nothing, it grants no further cancellation authority and it does not make R1 pass.
+
+  **Restoration confirmed.** The parent thread also confirmed that the controller and host launch plists and configs were restored byte for byte, with both services running. It found one configured slot, no slot records or guests, the original base disk identity and no clones, the AI hold in place, the hosted route unchanged, no registrations and no unfinished runs. This closes out the interrupted attempt. It is no R1 or R2 pass and does not complete R3, which follows the windows.
+
   R1 and R2 stay unchecked, and no two-slot run took place. No live approval carries over to a retry. In the next test, every stop must name the condition that triggered it.
+
+  **Stop record for a retry.** The interruption came from the temporary external loop, so the fix stays in that loop and the approved #89 build is unchanged. The [pilot stop record](../../../docs/testing.md#pilot-stop-record) keeps the same four conditions and prints a fixed code, UTC time, threshold and readings for each. Offline samples exercised every condition, unavailable inputs and the preflight hold. Nothing has run on Studio, and the cause of the 2027-01-02 interruption remains unattributed.
 - [ ] R2. Only after R1 passes, run the matching two-slot comparison in one 15-minute window with two read-only full checks.
   - Pass: both succeed once, their intervals overlap, the pair beats the R1 time and cleanup is verified.
   - Stop: pressure, uncertain cleanup, a failed or repeated check, or the window ends.
@@ -30,6 +36,28 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Pass: `go vet ./...` and `go test -race ./...` cover each case.
   - Stop: any case admits unsafe work or releases an unproven charge.
   - Rollback: keep one slot and conservative accounting disabled where it is not yet proven.
+
+  **Offline evidence by clause.** No case admitted unsafe work or released an unproven charge. Tests are named without their `Test` prefix. Packages are under `internal/`.
+
+  | Clause | Tests |
+  | --- | --- |
+  | One-job registrations with verified scope | `registration`: `OneJobAcrossRestart`, `OpenRejectsSharedOrBroadScopes`, `RegisterRefusals`. `supervisor`: `ScopeIsRecheckedBeforeAndAfterRegistration`. `linuxhost`: `TartOneJob` |
+  | Isolated caches | `linuxhost`: `TartOneJob` (own clone, deleted after verified exit, unowned clone refused), `LimaBaseAndCloneMustBeIsolated`. `supervisor`: `UnknownGuestsAreNeverTouched` |
+  | Credential and network isolation, denied host access | `linuxhost`: `TartGuestIsIsolated` (exact Softnet flags, no shared directory). `supervisor`: `GuestCarriesNoCredential`. `hostagent`: `ColdHost` (no secret in output) |
+  | Racing withdrawals | `supervisor`: `AssignmentRacingWithdrawalIsKept`. `registration`: `JobRacingRemoval`, `GuestAssignedBeforeStartIsKept`, `JobShownAfterRemovalKeepsTheGuest`, `SupervisorDrainAcrossAssignmentAndRestart`. `linuxhost`: `StudioDrainWaitsForRegisteredListener`, `StudioDrainDuringRegistration` |
+  | Job completion | `supervisor`: `CompletedGuestIsDiscardedAndItsJobNotServedTwice`. `registration`: `OneJobThroughTheLinuxHost`. `hostmeter`: `QueuedJobStartsAndItsMemoryIsReleased` |
+  | Quarantine on ambiguous shutdown | `supervisor`: `AmbiguousShutdownQuarantines`. `linuxhost`: `ShutdownIsRetainedUntilProven`, `UnknownOutcomeKeepsTheListenerExcluded` |
+  | Reject unguaranteed minimums | `dispatch`: `StudioOnlyRequiresFreshProofAndSharesThreeSlots` (Studio-only case), `AHostThatCannotGuaranteeTheProfileBlocksTheSharedLabel`, `EveryProfileOnTheLabelMustFitTheLargestJob`. `supervisor`: `AGuaranteeIsRecheckedBeforeStartingOrKeeping` |
+  | Conservative accounting off by default; one, two and three guests; simultaneous requests | `supervisor`: `ByDefaultAnUnreadableGuestHoldsFurtherStarts`, `ConservativeAccountingFillsSlotsOnlyWithTheWholeHeadroom`, `SimultaneousRequestsForTheLastHeadroomStartOneGuest`. `hostagent`: `ConservativeAccountingIsOptIn` |
+  | Unrelated VM, missing or stale evidence, pressure, AI drains, memory return | `supervisor`: `ConservativeAccountingStillHolds`, `ConservativeAccountingReleasesNothingWhileAVMIsUnaccounted`, `ConservativeAccountingWaitsForAGenuineRelease`. `hostmeter`: `StudioStartsThreeGuestsOneAtATimeAndReleasesNoneEarly` |
+  | Immich and Colima in separate Lima homes, no Colima autostart, each change that blocks admission | `hostmeter`: `TartReservesBothLimaHomes` (second home at admission: home, size, autostart, missing VM, disk device and inode; process restart; duplicate name and disk) |
+  | Single-VM case and a competing CI autostart | `hostmeter`: `BackgroundVMVouchesOnlyWhenVerified`, `BackgroundVMChangeWarmsUpAgain`, `BackgroundVMDeclarationIsRefused` |
+  | Two Tart slots, one exiting while the other runs | `hostmeter`: `TartReleasesOnlyTheExitedCloneOfTwo`. `supervisor`: `ConservativeAccountingWaitsForAGenuineRelease` |
+  | Growth reservation; matching counts release nothing | `hostmeter`: `TartReservesBothLimaHomes`, `StudioLendsBesideADeclaredBackgroundVM`, `DarwinConservativeAccountingReleasesByNoCount`, `DarwinVouchesForNoRunningVMByCounts`, `TartChargeUntilExit` |
+
+  **Why R4 stays unchecked.**
+  - "Compare 4 GiB Studio guests with the 5 GiB baseline": no recorded comparison exists. The fixtures fix guest sizes and cannot measure one against the other. It needs a measured run, or an operator decision to change the clause.
+  - Isolation on a real guest: the tests pin flags and wiring only. The [assignment trial](../../../docs/testing.md#studio-linux-assignment-trial) required host, LAN and IPv6 denial from inside its one passing job. No record covers denied host files, credentials or management sockets, or caches across two real jobs. This is outside the `go test` pass condition and remains a live gate.
 - [ ] R5. Verify the fixed-slot canary on Studio. Before pausing CI, reconcile all VM processes and disks, validate free hosted routing and prepare a timed rollback. Verify an unknown VM prevents the pause. Recheck after legacy shutdown and before handoff.
   - Pass: listeners, startup files, DHCP, privileges and repository routes are verified after the canary and after a rehearsed restore.
   - Stop: an unverified VM, a competing autostart or conflicting disk ownership.
@@ -38,6 +66,8 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
   - Rollback: close admission, let accepted jobs finish and restore the AI hold.
+
+  **Partial evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
 - [ ] R7. Only after R2, R4, R5 and R6 pass, test three slots with five paired five-job bursts and hosted allowances exhausted.
   - Pass: three jobs overlap, two wait, all five finish once, throughput improves, p95 queue time is no worse and no paid minutes are used.
   - Stop: any safety failure or three unsuccessful iterations.
