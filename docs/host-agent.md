@@ -329,8 +329,9 @@ verified active-job drain and resume on one slot.
   To find assignments it reads one page of workflow runs first. If fewer than
   100 distinct runs account for the entire history, it checks the unfinished
   runs directly. Otherwise it also reads the five status lists so an older
-  rerun cannot disappear behind newer runs. Queue admission still checks all
-  five lists.
+  rerun cannot disappear behind newer runs. Queue admission uses the same shortcut for one
+  repository without an infrastructure label. Multi-repository and
+  infrastructure scans still check all five lists.
 - Opening it contacts nothing. On exit the adapter ends its background launches
   before the registrar closes.
 - A registration in flight holds its owner's turn, so a tick, and with it

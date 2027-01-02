@@ -62,7 +62,7 @@ func (e *enrolledQueue) serve(t *testing.T) *fake {
 	}
 	serve("/repos/acme/app", func(*http.Request) any { return e.repo })
 	serve("/repos/acme/app/actions/runs", func(r *http.Request) any {
-		if r.URL.Query().Get("status") == e.run["status"] {
+		if status := r.URL.Query().Get("status"); status == "" || status == e.run["status"] {
 			return verifiedListing("workflow_runs", e.run)
 		}
 		return verifiedListing[m]("workflow_runs")
@@ -197,7 +197,7 @@ func TestVerifiedQueueOrdersOldestFirstAndDropsAWholeUnverifiedRepository(t *tes
 	// One run the operator did not review hides the verified one too.
 	f.routes["/repos/acme/app/actions/runs"] = func(w http.ResponseWriter, r *http.Request) {
 		var runs []m
-		if r.URL.Query().Get("status") == "queued" {
+		if status := r.URL.Query().Get("status"); status == "" || status == "queued" {
 			runs = []m{e.run, {"id": 6, "run_attempt": 1, "status": "queued", "event": "push", "path": ciPath, "head_sha": "abc",
 				"head_repository": m{"id": 99}}}
 		}
@@ -469,6 +469,8 @@ func TestBlockedJobsAreCheckedButNotDemand(t *testing.T) {
 				switch r.URL.Query().Get("status") {
 				case "queued":
 					page = verifiedListing("workflow_runs", e.run)
+				case "":
+					page = verifiedListing("workflow_runs", e.run, blocked)
 				case status:
 					page = verifiedListing("workflow_runs", blocked)
 				}
@@ -675,5 +677,15 @@ func TestRunnerJobsUsesCompleteHistoryOnly(t *testing.T) {
 				t.Fatalf("jobs=%v gap=%q err=%v reads=%d", jobs, gap, err, f.hits[path])
 			}
 		})
+	}
+}
+
+func TestSingleRepoAdmissionReadsOneCompleteRunPage(t *testing.T) {
+	e := newEnrolledQueue()
+	f := e.serve(t)
+	const path = "/repos/acme/app/actions/runs"
+	q, err := f.collector("acme").VerifiedQueue(sharedScope)
+	if err != nil || len(q.Jobs) != 1 || q.Jobs[0].JobID != 8 || f.hits[path] != 1 {
+		t.Fatalf("jobs=%v err=%v run list reads=%d", q.Jobs, err, f.hits[path])
 	}
 }

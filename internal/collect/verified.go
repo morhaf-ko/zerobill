@@ -93,13 +93,17 @@ func (c *Collector) VerifiedQueue(s QueueScope) (Queue, error) {
 		ids[t.ID] = true
 	}
 	// Every call reads the queue again, and each repository once.
+	list := c.liveQueue
+	if len(s.Repos) == 1 && s.InfraLabel == "" {
+		list = c.runnerQueue
+	}
 	queues := map[string]repoQueue{}
 	read := func(repo string) (repoQueue, error) {
 		key := strings.ToLower(repo)
 		if live, ok := queues[key]; ok {
 			return live, nil
 		}
-		live, err := c.liveQueue(repo)
+		live, err := list(repo)
 		if err == nil {
 			queues[key] = live
 		}
