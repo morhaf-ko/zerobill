@@ -14,7 +14,7 @@ The supporting code exists, and one private Linux job path, the one-slot baselin
 
 - **Freeze further runner work** until R9 shows that free hosted allowances fall short.
 - Treat missing usage data and an exhausted allowance as different states, with a safe response when Studio is also held.
-- Judge planned and unexpected AI requests separately, both within the 5% end-to-end limit.
+- Keep planned AI requests within the 5% end-to-end limit. Let unexpected ones wait for the running job and record that wait.
 - Qualify one disposable Studio Linux runner for one private test repository with one scheduler.
 - Start it only on verified demand, with zero standby VMs, and return to zero guests for AI and 3D work.
 - Keep verified polling and free hosted fallback. Keep existing routes and spending blocks.

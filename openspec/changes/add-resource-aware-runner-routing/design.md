@@ -116,9 +116,11 @@ Sample macOS pressure, compression, swap growth, CPU headroom, I/O and declared 
 
 This split is for procedure and measurement. It adds no setting or priority, and neither type skips a safety check or interrupts an accepted job.
 
-The 5% limit applies to each type on its own samples, so a fast planned result cannot hide a slow unexpected one. Time runs from when the AI work is ready to when it ends, including every drain wait in between. If the session receipt is late, the request counts as unexpected. Record the session drain's own wait beside the planned samples. Unexpected samples must include requests made while a CI job runs.
+**The 5% limit applies to planned requests only.** The operator changed this on 2027-01-02. An unexpected request waits for the running job, and [R6](tasks.md#one-slot-qualification) measured that wait at more than 5%. No scheduler can meet both that limit and the rule that accepted jobs are never interrupted, and the second rule stays. Report the unexpected wait beside the planned result, with no limit, and never pool the two.
 
-The budget stays at 20 paired trials per workload. Declare the split before the first trial: 10 planned and 10 unexpected. Three limits apply, all nearest-rank p95 within 5% of baseline: the pooled 20, where it is the 19th value, and each type's 10, where it is the slowest one. Ten samples support this trial decision only and guarantee nothing about AI work in general. A type with fewer than 10 samples is unproven. This design authorizes no extra trials or windows.
+Time runs from when the AI work is ready to when it ends, including every drain wait in between. If the session receipt is late, the request counts as unexpected. Record the session drain's own wait beside the planned samples. Unexpected samples must be requested while a CI job runs.
+
+Each workload gets 10 planned requests paired with 10 baseline runs. The planned nearest-rank p95, which at 10 samples is the slowest run, must be within 5% of the baseline p95. Both arms use the same launcher, so both include its own drain wait. In the baseline arm the operator holds CI with nothing queued. In the planned arm only the session drain holds Studio while a real job waits on the pool label. Run half the baseline before and half after the planned block, so drift shows. Ten samples support this trial decision only and guarantee nothing about AI work in general.
 
 A planned session does not need hosted capacity to protect AI work. Without verified free hosted capacity, new CI waits until the session ends.
 
@@ -157,7 +159,7 @@ Its limits were: no new credentials, paid jobs or route changes, stop on pressur
 
 Run fixture tests before live steps and preserve billing blocks throughout. Offline results cover code paths only. They never stand in for the live gates in R4, R5 and R6.
 
-Test local priority with 20 paired runs per AI and render workload against CI disabled, including drain wait. Require at most 5% worse p95 time, Immich and Colima service latency and hosted infrastructure queue p95 within 5% of baseline, no OOM, persistent swap growth, interrupted jobs or paid minutes, and zero guests after idle cleanup.
+Test local priority with 10 planned runs per AI and render workload [paired with CI held](#planned-and-unexpected-ai-requests), including drain wait, and record the unexpected wait separately. Require at most 5% worse p95 time, Immich and Colima service latency and hosted infrastructure queue p95 within 5% of baseline, no OOM, persistent swap growth, interrupted jobs or paid minutes, and zero guests after idle cleanup.
 
 [R8](tasks.md#r8-one-slot-go-or-no-go) then records go or no-go for one slot.
 
