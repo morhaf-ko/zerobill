@@ -118,7 +118,7 @@ This split is for procedure and measurement. It adds no setting or priority, and
 
 The 5% limit applies to each type on its own samples, so a fast planned result cannot hide a slow unexpected one. Time runs from when the AI work is ready to when it ends, including every drain wait in between. If the session receipt is late, the request counts as unexpected. Record the session drain's own wait beside the planned samples. Unexpected samples must include requests made while a CI job runs.
 
-The budget stays at 20 paired trials per workload in total. The recorded p95 method uses 20 samples, so this budget can prove at most one type per workload. A type with fewer samples is unproven and keeps R8 at no-go. This design authorizes no extra trials; proving the second type needs a separate approval.
+The budget stays at 20 paired trials per workload. Declare the split before the first trial: 10 planned and 10 unexpected. Three limits apply, all nearest-rank p95 within 5% of baseline: the pooled 20, where it is the 19th value, and each type's 10, where it is the slowest one. Ten samples support this trial decision only and guarantee nothing about AI work in general. A type with fewer than 10 samples is unproven. This design authorizes no extra trials or windows.
 
 A planned session does not need hosted capacity to protect AI work. Without verified free hosted capacity, new CI waits until the session ends.
 

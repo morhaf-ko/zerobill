@@ -107,7 +107,7 @@ The [live approval for R1 to R3](design.md#closed-live-approval) is closed. It a
   - Pass: accepted work finishes, the queued job waits and later runs once, memory returns before the drain receipt, and the design's 5% limits hold for local work, Immich, Colima and hosted infrastructure queues.
   - Stop: an interrupted job, OOM, persistent swap growth, paid minutes or a limit exceeded.
   - Rollback: close admission, let accepted jobs finish and restore the AI hold.
-  - Scope: these trials run at one slot and qualify one slot only. The 20 trials per workload are the whole budget. Report [planned and unexpected requests](design.md#planned-and-unexpected-ai-requests) separately, and record a type with fewer than 20 samples as unproven. That authorizes no extra trials. Nested launches keep their own receipts.
+  - Scope: these trials run at one slot and qualify one slot only. The 20 trials per workload are the whole budget, declared beforehand as 10 [planned and 10 unexpected](design.md#planned-and-unexpected-ai-requests). The pooled 20 and each group of 10 must meet the 5% limit. A type with fewer than 10 samples is unproven. No extra trials or windows are authorized. Nested launches keep their own receipts.
 
   **Partial live evidence, reused.** The [isolated driver retest on 1 January 2027](../../../docs/testing.md#studio-linux-assignment-trial) drained during an active job on one real slot, kept a second job queued until resume, and saw the first registration and clone removed before the receipt. That covers only the active-job drain and resume sequence. Light-AI admission, unannounced pressure, memory return under AI load, the 5% limits and the 20 paired trials are all unproven.
 
