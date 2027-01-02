@@ -98,6 +98,8 @@ Self-hosted routing is paused today. Keep it paused until runscaler accepts jobs
 
 **Image.** The test image has Docker, Buildx and amd64 emulation. The organization's jobs also expect what the earlier runners had: PostgreSQL 18, browser libraries, `ffmpeg`, `rsync`, a current `gh`, and Node and Bun. Add them with the packages and acceptance checks the organization already uses for its runners. Jobs have passwordless sudo inside their own VM.
 
+**Found while preparing.** The test image is Ubuntu 24.04, and the earlier runners were 26.04. Of the listed packages, only PostgreSQL 18 and its client are missing from 24.04; the PostgreSQL project's own repository has both. `runscaler validate` asks GitHub about the set, so it passes only with a real token. Tasks 3.1 and 3.2 stay open.
+
 **Earlier runners.** Three older runner VMs on the Mac are stopped and their start-up is disabled, so they hold no memory. Leave them as they are for the recorded week, as a way back. The spare machine's runners are retired from routing. Use new labels, so none of these can take a job meant for runscaler.
 
 **Service.** Run runscaler as a login service, like the services it replaces. Its stop timeout must be longer than runscaler's own drain, or the system kills it while jobs run.
